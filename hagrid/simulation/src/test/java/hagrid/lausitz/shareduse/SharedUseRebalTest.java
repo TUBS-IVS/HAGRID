@@ -91,7 +91,7 @@ class SharedUseRebalTest {
 
         // Composed baseline (adds MinCostFlow rebalancing with PreviousIterationDemand -> a stock
         // ZonalDemandEstimator binding exists to override) + Shared-Use additions.
-        DrtConfigComposer.composeConfig(config, "UNUSED_for_door2door.shp", fleet.toString());
+        DrtConfigComposer.composeConfig(config, "UNUSED_for_door2door.shp", fleet.toString(), 12);
         DrtConfigGroup drtCfg = MultiModeDrtConfigGroup.get(config).getModalElements().iterator().next();
         drtCfg.setOperationalScheme(DrtConfigGroup.OperationalScheme.door2door);
         drtCfg.setDrtServiceAreaShapeFile(null);

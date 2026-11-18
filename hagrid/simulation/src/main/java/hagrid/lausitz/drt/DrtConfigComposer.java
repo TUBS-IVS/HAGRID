@@ -59,8 +59,12 @@ public final class DrtConfigComposer {
      * Composes DRT config groups into {@code config} and also registers a
      * {@link ScoringConfigGroup.ModeParams} for the {@code drt} leg mode so that
      * CharyparNagel scoring does not crash on the first scored DRT leg.
+     *
+     * @param drtThreads {@code DrtConfigGroup.numberOfThreads} of the DRT group created here
+     *                   (not applied to a pre-existing group, see the warning below)
      */
-    public static void composeConfig(Config config, String serviceAreaShp, String fleetFile) {
+    public static void composeConfig(Config config, String serviceAreaShp, String fleetFile,
+                                     int drtThreads) {
         DvrpConfigGroup dvrp = ConfigUtils.addOrGetModule(config, DvrpConfigGroup.class);
         dvrp.setNetworkModes(Set.of(TransportMode.drt));
 
@@ -73,6 +77,7 @@ public final class DrtConfigComposer {
             drt.setSimulationType(DrtConfigGroup.SimulationType.fullSimulation);
             drt.setDrtServiceAreaShapeFile(serviceAreaShp);
             drt.setVehiclesFile(fleetFile);
+            drt.setNumberOfThreads(drtThreads);
 
             DrtOptimizationConstraintsParams constraints = drt.addOrGetDrtOptimizationConstraintsParams();
             DrtOptimizationConstraintsSetImpl set =

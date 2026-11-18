@@ -14,6 +14,7 @@ import org.matsim.api.core.v01.TransportMode;
 import org.matsim.api.core.v01.network.*;
 import org.matsim.api.core.v01.population.*;
 import org.matsim.contrib.drt.routing.DrtRoute;
+import org.matsim.contrib.drt.run.MultiModeDrtConfigGroup;
 import org.matsim.core.config.ConfigUtils;
 import org.matsim.core.network.NetworkUtils;
 import org.matsim.core.network.io.NetworkWriter;
@@ -41,6 +42,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @DisplayName("DrtScenarioBuilder")
 class DrtScenarioBuilderTest {
+
+    /** Deliberately != the default (12), so a dropped or defaulted drtThreads shows up. */
+    private static final int DRT_THREADS = 8;
 
     /** Size of the square service area (metres). All fixture nodes are inside this box. */
     private static final double AREA_SIZE = 2000.0;
@@ -94,7 +98,8 @@ class DrtScenarioBuilderTest {
                 outDir,
                 "DRT_TEST_BUILD",
                 0,
-                seed);
+                seed,
+                DRT_THREADS);
 
         // Override operational scheme to door2door so no real shapefile is needed.
         // (The Config was already built by LausitzDrtConfigurator; the scenario was loaded from it.)
@@ -128,6 +133,12 @@ class DrtScenarioBuilderTest {
         assertThat(scenario.getConfig().global().getRandomSeed())
                 .as("runner seed must reach config.global().randomSeed on the DRT path")
                 .isEqualTo(seed);
+
+        // (e) drtThreads travels builder -> configurator -> composer into the DRT group.
+        assertThat(MultiModeDrtConfigGroup.get(scenario.getConfig()).getModalElements()
+                .iterator().next().getNumberOfThreads())
+                .as("drtThreads must reach DrtConfigGroup.numberOfThreads on the DRT path")
+                .isEqualTo(DRT_THREADS);
     }
 
     // -------------------------------------------------------------------------

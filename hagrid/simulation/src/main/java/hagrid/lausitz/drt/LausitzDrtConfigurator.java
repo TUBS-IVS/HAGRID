@@ -84,6 +84,21 @@ public final class LausitzDrtConfigurator {
     }
 
     /**
+     * 11-arg overload with the default DRT thread count
+     * ({@link hagrid.core.simulation.HAGRIDSimulationConfig#DEFAULT_DRT_THREADS}); kept for tests. The production path
+     * ({@code DrtScenarioBuilder.build(cfg)}) always passes {@code cfg.getDrtThreads()}.
+     */
+    public static Config build(String baseConfigPath, String drtNetworkFile, String plansFile,
+                               String serviceAreaShp, String fleetFile,
+                               String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
+                               String outputDir, String runId, int lastIteration) {
+        return build(baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile,
+                railScheduleFile, railTransitVehiclesFile, vehicleTypesFile,
+                outputDir, runId, lastIteration,
+                hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
+    }
+
+    /**
      * Builds the fully-composed DRT config with optional rail PT intermodality.
      *
      * <p>When {@code railScheduleFile} is {@code null} or blank (DRT-only path): transit is
@@ -106,12 +121,13 @@ public final class LausitzDrtConfigurator {
      * @param outputDir              MATSim output directory
      * @param runId                  run id
      * @param lastIteration          last MATSim iteration
+     * @param drtThreads             {@code DrtConfigGroup.numberOfThreads}
      * @return a {@link Config} ready for {@code ScenarioUtils.createScenario}
      */
     public static Config build(String baseConfigPath, String drtNetworkFile, String plansFile,
                                String serviceAreaShp, String fleetFile,
                                String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
-                               String outputDir, String runId, int lastIteration) {
+                               String outputDir, String runId, int lastIteration, int drtThreads) {
 
         // 1) Load the native config. loadConfig only PARSES — it never fetches the
         //    remote SVN file refs (verified in the spike).
@@ -243,7 +259,7 @@ public final class LausitzDrtConfigurator {
                 config.scoring(), RIDE_SCORING_FACTOR);
 
         // 7) Compose the full-DVRP DRT (full sim + fleet + serviceAreaBased + drt scoring/subtour/leg).
-        DrtConfigComposer.composeConfig(config, serviceAreaShp, fleetFile);
+        DrtConfigComposer.composeConfig(config, serviceAreaShp, fleetFile, drtThreads);
 
         // 8) Intermodality: SwissRailRaptor walk + drt access/egress to rail stops (rail-on only).
         if (railEnabled) {

@@ -106,6 +106,14 @@ public class HAGRIDSimulationConfig {
     private final int fleetSize;
 
     /**
+     * Default for {@code drtThreads}: what a 12-core-capped JVM got before the key existed
+     * (MATSim defaults {@code DrtConfigGroup.numberOfThreads} to the available processors).
+     */
+    public static final int DEFAULT_DRT_THREADS = 12;
+
+    private final int drtThreads;
+
+    /**
      * Whether a DRT run also carries the offline-routed LMD carriers in the SAME Controler
      * (the "married" Baseline). Only meaningful when {@link #isDrtScenario()} is true.
      */
@@ -478,9 +486,9 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the urgency ramp's lead time (plan 2026-09-05). The overload above keeps
+     * Adds the urgency ramp's lead time (plan 2026-09-05). The overload above keeps
      * every pre-2026-09-05 caller compiling against the default lead, so a test or tool that does
-     * not care about the ramp does not have to name it.
+     * not care about the ramp does not have to name it. Uses {@link #DEFAULT_DRT_THREADS}.
      */
     public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
                           boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
@@ -491,6 +499,34 @@ public class HAGRIDSimulationConfig {
                           int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
                           Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
                           double budgetUrgencyLeadS) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                DEFAULT_DRT_THREADS);
+    }
+
+    /**
+     * Fullest form: adds the DRT thread count (Lausitz v2, spec section 4.6). Runtime setting,
+     * not part of the DRT inputs fingerprint.
+     *
+     * @param drtThreads {@code DrtConfigGroup.numberOfThreads}; must be &gt;= 1
+     * @throws IllegalArgumentException if {@code drtThreads} is &lt; 1
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads) {
+        if (drtThreads < 1) {
+            throw new IllegalArgumentException("drtThreads must be >= 1: " + drtThreads);
+        }
+        this.drtThreads = drtThreads;
         this.concept = Objects.requireNonNull(concept, "concept must not be null");
         this.date = Objects.requireNonNull(date, "date must not be null");
         if (maxIterations < 0) {
@@ -809,6 +845,11 @@ public class HAGRIDSimulationConfig {
      */
     public int getFleetSize() {
         return fleetSize;
+    }
+
+    /** DRT thread count ({@code drtThreads} key, default {@link #DEFAULT_DRT_THREADS}). */
+    public int getDrtThreads() {
+        return drtThreads;
     }
 
     /**

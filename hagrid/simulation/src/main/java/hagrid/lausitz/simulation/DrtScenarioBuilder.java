@@ -62,7 +62,8 @@ public final class DrtScenarioBuilder {
                 cfg.getOutputDirectoryAsString(),
                 cfg.getRunId(),
                 cfg.getMaxIterations(),
-                cfg.getSeed());
+                cfg.getSeed(),
+                cfg.getDrtThreads());
     }
 
     // ===================================================================
@@ -125,7 +126,7 @@ public final class DrtScenarioBuilder {
         Config config = LausitzDrtConfigurator.build(
                 baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile,
                 railScheduleFile, railTransitVehiclesFile, vehicleTypesFile,
-                outputDir, runId, lastIteration);
+                outputDir, runId, lastIteration);   // default DRT thread count (tests)
 
         return loadScenarioFromConfig(config, serviceAreaShp, railScheduleFile);
     }
@@ -139,16 +140,18 @@ public final class DrtScenarioBuilder {
      * {@code AbstractController} resets {@code MatsimRandom} from it every iteration.
      *
      * @param seed MATSim global random seed; vary for error-band replicate runs
+     * @param drtThreads {@code DrtConfigGroup.numberOfThreads} (the {@code drtThreads} runner key)
      */
     public static Scenario build(String baseConfigPath, String drtNetworkFile, String plansFile,
                                  String serviceAreaShp, String fleetFile,
                                  String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
-                                 String outputDir, String runId, int lastIteration, long seed) {
+                                 String outputDir, String runId, int lastIteration, long seed,
+                                 int drtThreads) {
 
         Config config = LausitzDrtConfigurator.build(
                 baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile,
                 railScheduleFile, railTransitVehiclesFile, vehicleTypesFile,
-                outputDir, runId, lastIteration);
+                outputDir, runId, lastIteration, drtThreads);
         config.global().setRandomSeed(seed);
 
         return loadScenarioFromConfig(config, serviceAreaShp, railScheduleFile);

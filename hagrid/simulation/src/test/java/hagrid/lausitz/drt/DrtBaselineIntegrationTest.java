@@ -75,7 +75,7 @@ class DrtBaselineIntegrationTest {
         work.setTypicalDuration(8 * 3600);
         config.scoring().addActivityParams(work);
 
-        DrtConfigComposer.composeConfig(config, "UNUSED_for_door2door.shp", fleet.toString());
+        DrtConfigComposer.composeConfig(config, "UNUSED_for_door2door.shp", fleet.toString(), 12);
         // For the smoke test, override to door2door so no real shapefile is needed.
         org.matsim.contrib.drt.run.MultiModeDrtConfigGroup.get(config).getModalElements()
                 .iterator().next().setOperationalScheme(

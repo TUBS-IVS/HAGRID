@@ -66,6 +66,7 @@ public final class RunMetadataWriter {
         m.put("matsim_iterations", cfg.getMaxIterations());
         m.put("jsprit_iterations", cfg.getJspritIterations());
         m.put("fleet_size", cfg.isDrtScenario() ? cfg.getFleetSize() : null);
+        m.put("drt_threads", cfg.isDrtScenario() ? cfg.getDrtThreads() : null);
         m.put("drt_with_freight", cfg.isDrtWithFreight());
         // I2/M5: chiThreshold/noParcels define the DRT_SHAREDUSE sweep point but are NOT part
         // of the runId — persisting them here is the only machine-readable binding between a

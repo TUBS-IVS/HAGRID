@@ -158,7 +158,7 @@ public final class SimulationRunnerUtils {
             "noParcels", "seed", "idleThreshold", "maxTourDuration", "openDepots",
             "maxJobsPerDistrict", "maxConcurrentFreight", "freightWindows", "budgetMode",
             "budgetSmoothing", "budgetHeadroom", "budgetUrgencyLeadS", "overwrite",
-            "writeDashboard");
+            "writeDashboard", "drtThreads");
 
     private static String unknownKeyMessage(String key) {
         for (String known : KNOWN_KEYS) {
@@ -227,6 +227,10 @@ public final class SimulationRunnerUtils {
         StudyArea studyArea = StudyArea.valueOf(
                 map.getOrDefault("studyArea", "HANNOVER").trim().toUpperCase());
         int fleetSize = positiveInt(map.getOrDefault("fleetSize", "50"), "fleetSize");
+        // DrtConfigGroup.numberOfThreads. Default 12 = what production got on a 12-core-capped JVM
+        // (MATSim's own default is the machine's core count, which made runs machine-dependent).
+        int drtThreads = positiveInt(map.getOrDefault("drtThreads",
+                Integer.toString(HAGRIDSimulationConfig.DEFAULT_DRT_THREADS)), "drtThreads");
         boolean drtWithFreight = bool(map.getOrDefault("freight", "true"), "freight");
         boolean kpiDashboard = bool(map.getOrDefault("kpiDashboard", "true"), "kpiDashboard");
         // chi-gate threshold (seconds): max acceptable DRIVE-only added vehicle time per parcel
@@ -380,18 +384,18 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={}",
+        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
-                budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, overwrite);
+                budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, overwrite, drtThreads);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
                 drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed,
                 idleThreshold, maxTourDuration, openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight, freightWindows,
-                budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS);
+                budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, drtThreads);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -864,6 +868,8 @@ public final class SimulationRunnerUtils {
                              default to LAUSITZ_HOYERSWERDA)
               fleetSize      DRT fleet size in vehicles (default 50; only used for DRT concepts)
               seed           MATSim global random seed (default 1337; vary for error-band replicates)
+              drtThreads     DRT optimiser thread count, DrtConfigGroup.numberOfThreads (default 12;
+                             positive int; runtime setting, not part of the DRT inputs fingerprint)
               freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular
               kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard

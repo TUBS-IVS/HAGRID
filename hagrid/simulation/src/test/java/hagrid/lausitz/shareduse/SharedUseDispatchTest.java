@@ -93,7 +93,7 @@ class SharedUseDispatchTest {
         config.controller().setOverwriteFileSetting(
                 OutputDirectoryHierarchy.OverwriteFileSetting.deleteDirectoryIfExists);
 
-        DrtConfigComposer.composeConfig(config, "UNUSED_for_door2door.shp", fleet.toString());
+        DrtConfigComposer.composeConfig(config, "UNUSED_for_door2door.shp", fleet.toString(), 12);
         // Smoke test: door2door so no real DRT service-area shapefile is needed.
         DrtConfigGroup drtCfg = MultiModeDrtConfigGroup.get(config).getModalElements().iterator().next();
         drtCfg.setOperationalScheme(DrtConfigGroup.OperationalScheme.door2door);

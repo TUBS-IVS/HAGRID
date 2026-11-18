@@ -21,7 +21,7 @@ class DrtConfigComposerTest {
     @DisplayName("composes a single full-simulation, service-area DRT mode")
     void composesDrtMode() {
         Config config = ConfigUtils.createConfig();
-        DrtConfigComposer.composeConfig(config, "input/drt/drt-service-area.shp", "out/fleet.xml");
+        DrtConfigComposer.composeConfig(config, "input/drt/drt-service-area.shp", "out/fleet.xml", 12);
 
         MultiModeDrtConfigGroup multi = MultiModeDrtConfigGroup.get(config);
         assertThat(multi.getModalElements()).hasSize(1);
@@ -35,10 +35,19 @@ class DrtConfigComposerTest {
     }
 
     @Test
+    @DisplayName("sets the DRT thread count from the argument, not the machine's core count")
+    void composeSetsNumberOfThreads() {
+        Config config = ConfigUtils.createConfig();
+        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 5);
+        DrtConfigGroup drt = MultiModeDrtConfigGroup.get(config).getModalElements().iterator().next();
+        assertThat(drt.getNumberOfThreads()).isEqualTo(5);
+    }
+
+    @Test
     @DisplayName("registers dvrp network mode = drt")
     void dvrpNetworkMode() {
         Config config = ConfigUtils.createConfig();
-        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml");
+        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
         assertThat(DvrpConfigGroup.get(config).getNetworkModes()).containsExactly(TransportMode.drt);
     }
 
@@ -46,7 +55,7 @@ class DrtConfigComposerTest {
     @DisplayName("adds drt to subtour mode choice")
     void drtInModeChoice() {
         Config config = ConfigUtils.createConfig();
-        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml");
+        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
         assertThat(Arrays.asList(config.subtourModeChoice().getModes())).contains(TransportMode.drt);
     }
 
@@ -54,7 +63,7 @@ class DrtConfigComposerTest {
     @DisplayName("does NOT configure PT intermodality (DRT-only)")
     void noIntermodality() {
         Config config = ConfigUtils.createConfig();
-        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml");
+        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
         // SwissRailRaptor module must not have been added with intermodal access/egress
         assertThat(config.getModules()).doesNotContainKey("swissRailRaptor");
     }
@@ -63,7 +72,7 @@ class DrtConfigComposerTest {
     @DisplayName("registers drt leg-mode scoring params so CharyparNagel can score DRT legs")
     void drtLegModeScoringParams() {
         Config config = ConfigUtils.createConfig();
-        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml");
+        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
         assertThat(config.scoring().getModes())
                 .as("drt leg mode must have a ModeParams entry after composeConfig")
                 .containsKey(TransportMode.drt);
@@ -76,7 +85,7 @@ class DrtConfigComposerTest {
         // A value != 0: with the default pt ASC of 0.0 a composer that never copied it would
         // still leave drt at its own default of 0.0 and pass.
         config.scoring().getModes().get(TransportMode.pt).setConstant(-1.3);
-        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml");
+        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
 
         var drtParams = config.scoring().getModes().get(TransportMode.drt);
         assertThat(drtParams.getConstant())
@@ -91,7 +100,7 @@ class DrtConfigComposerTest {
     @DisplayName("installModules: with fares composed and pt scoring present the PtAndDrtFareModule is installed")
     void fareModuleInstalledWhenFaresComposed() {
         Config config = ConfigUtils.createConfig();
-        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml");
+        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
         org.matsim.contrib.vsp.pt.fare.PtFareConfigGroup ptFare = ConfigUtils.addOrGetModule(
                 config, org.matsim.contrib.vsp.pt.fare.PtFareConfigGroup.class);
         org.matsim.contrib.vsp.pt.fare.FareZoneBasedPtFareParams zone =
@@ -115,7 +124,7 @@ class DrtConfigComposerTest {
     @DisplayName("installModules: without composed fares the PtAndDrtFareModule is skipped, and that is warned")
     void fareModuleSkippedWithoutFaresIsWarned() {
         Config config = ConfigUtils.createConfig();
-        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml");
+        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
 
         org.matsim.core.controler.Controler controler = new org.matsim.core.controler.Controler(
                 org.matsim.core.scenario.ScenarioUtils.createScenario(config));
@@ -131,7 +140,7 @@ class DrtConfigComposerTest {
     @DisplayName("configures demand-based MinCostFlow rebalancing with a square-grid zone system")
     void rebalancingAndZones() {
         Config config = ConfigUtils.createConfig();
-        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml");
+        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
         DrtConfigGroup drt = MultiModeDrtConfigGroup.get(config).getModalElements().iterator().next();
 
         var rebal = drt.getRebalancingParams();
@@ -169,7 +178,7 @@ class DrtConfigComposerTest {
         multi.addParameterSet(pre);
 
         try (hagrid.core.util.LogCapture log = hagrid.core.util.LogCapture.of(DrtConfigComposer.class)) {
-            DrtConfigComposer.composeConfig(config, "a.shp", "f.xml");
+            DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
             // the whole HAGRID composition (service area, fleet file, maxWaitTime,
             // rebalancing) is skipped here -- that must be visible in the log
             assertThat(log.warnings()).anyMatch(m -> m.contains("SKIPPED") && m.contains("drt"));
@@ -186,7 +195,7 @@ class DrtConfigComposerTest {
     void normalPathIsQuiet() {
         Config config = ConfigUtils.createConfig();
         try (hagrid.core.util.LogCapture log = hagrid.core.util.LogCapture.of(DrtConfigComposer.class)) {
-            DrtConfigComposer.composeConfig(config, "a.shp", "f.xml");
+            DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
             assertThat(log.warnings()).noneMatch(m -> m.contains("SKIPPED"));
         }
     }
