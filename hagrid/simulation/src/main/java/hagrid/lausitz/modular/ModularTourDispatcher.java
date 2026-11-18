@@ -149,10 +149,13 @@ public class ModularTourDispatcher {
     private final int[] projectedFreight = new int[PassengerLoadProfile.BIN_COUNT];
 
     /**
-     * The budget's two dispatch counters ({@code budget_blocked_dispatches} /
-     * {@code budget_overrides_expiry}, Task 6). NEVER null: when the caller supplies none - the
+     * The budget's dispatch counters ({@code budget_blocked_dispatches} per blocked ATTEMPT,
+     * {@code budget_overrides_expiry} and {@code budget_urgency_admits} per successful DISPATCH -
+     * counted only after the splicer accepted, audit MOD-02). The chain-ratio statistic does NOT
+     * live here any more: it sits in {@link ModularChainRatioStats}, bound independently of the
+     * budget (audit MOD-07). NEVER null: when the caller supplies none - the
      * older constructors, i.e. every budget-OFF path - this class allocates a private one, so the
-     * two getters below always have somewhere to read from and the increment sites need no null
+     * getters below always have somewhere to read from and the increment sites need no null
      * check. Storage lives HERE and nowhere else: when the module supplies the controller-scoped
      * singleton, that object IS this field, so the published CSV numbers and the numbers this
      * class's own tests assert cannot be two copies that drift apart. See
@@ -406,6 +409,8 @@ public class ModularTourDispatcher {
                 && (maxConcurrentFreight <= 0 || committed < maxConcurrentFreight)
                 && (double) idle.size() / fleetSize > idleThreshold) {
             ModularFreightTour tour = it.next();
+            boolean carriedByExpiryOverride = false;
+            boolean carriedByUrgencyRamp = false;
 
             if (profile != null) {
                 double urgency = urgencyOffset(tour, now, fleetSize);
@@ -419,23 +424,13 @@ public class ModularTourDispatcher {
                     budgetStats.recordBlockedDispatch();
                     continue;
                 }
-                // Admitted. Which of the three regimes carried it is what makes the arm
-                // interpretable, so both non-trivial ones are counted (plan §3): a run where
-                // urgencyAdmits is 0 never exercised the ramp, and a run where expiryOverrides is
-                // large is the old theta gate wearing a new name.
+                // Admitted. Which regime carried it is decided HERE (the budget state is the one
+                // the verdict was taken on) but COUNTED only after the splicer accepted (audit
+                // MOD-02): a tour the splicer refuses stays pending and would be counted again on
+                // every tick otherwise.
                 if (urgency > 0.0 && !budgetAdmitsSpan(tour, now, fleetSize, 0.0)) {
-                    if (Double.isInfinite(urgency)) {
-                        budgetStats.recordExpiryOverride();
-                        LOG.warn("Modular tour {} (mode {}) dispatched at {} AGAINST the capacity"
-                                + " budget: its honest deadline ({} s, chain {} s) has passed, so"
-                                + " there is no later opportunity. Expiry beats the budget - an"
-                                + " arm that drops parcels answers no question. Counted in"
-                                + " budget_overrides_expiry.",
-                                tour.tourId(), mode, now, dispatchDeadline(tour),
-                                chainDuration(tour));
-                    } else {
-                        budgetStats.recordUrgencyAdmit();
-                    }
+                    carriedByExpiryOverride = Double.isInfinite(urgency);
+                    carriedByUrgencyRamp = !carriedByExpiryOverride;
                 }
             }
 
@@ -446,6 +441,20 @@ public class ModularTourDispatcher {
                 idle.remove(vehicle);
                 it.remove();
                 committed++;
+                // Counted only now that the splicer accepted (audit MOD-02): both counters are
+                // numbers of DISPATCHES, so tours_dispatched bounds them.
+                if (carriedByExpiryOverride) {
+                    budgetStats.recordExpiryOverride();
+                    LOG.warn("Modular tour {} (mode {}) dispatched at {} AGAINST the capacity"
+                            + " budget: its honest deadline ({} s, chain {} s) has passed, so"
+                            + " there is no later opportunity. Expiry beats the budget - an"
+                            + " arm that drops parcels answers no question. Counted in"
+                            + " budget_overrides_expiry.",
+                            tour.tourId(), mode, now, dispatchDeadline(tour),
+                            chainDuration(tour));
+                } else if (carriedByUrgencyRamp) {
+                    budgetStats.recordUrgencyAdmit();
+                }
                 // Booked AFTER the splicer accepted, never before: a tour the splicer refuses is
                 // not occupying anything, and pre-booking it would let a rejected candidate crowd
                 // out the tours behind it for the rest of the day.

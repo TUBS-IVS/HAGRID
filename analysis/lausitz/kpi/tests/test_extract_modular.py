@@ -440,10 +440,9 @@ def _write_stats_with_budget(tmp_path, prefix, active, blocked=None, overrides=N
 def test_budget_rows_surfaced_when_the_budget_ran(tmp_path):
     """Task 6. The two counters must reach kpis_long.csv under their own names, with the
     units that carry their semantics: blocked dispatches are ATTEMPTS (one tour held all
-    morning contributes thousands), and so are the overrides -- Java counts one when the
-    budget admits the tour, BEFORE the splicer's verdict, so a tour the splicer refuses is
-    counted again on every tick. The values are unequal so a transposition fails here rather
-    than being published as a plausible pair."""
+    morning contributes thousands), the overrides are DISPATCHES -- Java counts one only
+    after the splicer accepted (audit MOD-02), so tours_dispatched bounds it. The values are
+    unequal so a transposition fails here rather than being published as a plausible pair."""
     _write_stats_with_budget(tmp_path, "B", active=1, blocked=7, overrides=3)
     rows = extract_modular.extract(tmp_path, "B")
     by_key = {(r["kpi_group"], r["kpi_name"]): r for r in rows}
@@ -452,7 +451,7 @@ def test_budget_rows_surfaced_when_the_budget_ran(tmp_path):
     assert by_key[("modular", "budget_blocked_dispatches")]["value"] == 7
     assert by_key[("modular", "budget_blocked_dispatches")]["unit"] == "attempts"
     assert by_key[("modular", "budget_overrides_expiry")]["value"] == 3
-    assert by_key[("modular", "budget_overrides_expiry")]["unit"] == "attempts"
+    assert by_key[("modular", "budget_overrides_expiry")]["unit"] == "dispatches"
 
 
 def test_budget_off_is_distinguishable_from_budget_on_but_never_bound(tmp_path):
@@ -509,8 +508,8 @@ def test_ramp_rows_surfaced_with_their_own_names(tmp_path):
               for r in extract_modular.extract(tmp_path, "R")}
 
     assert by_key[("modular", "budget_urgency_admits")]["value"] == 5
-    # per attempt, before the splicer's verdict -- not a count of dispatches
-    assert by_key[("modular", "budget_urgency_admits")]["unit"] == "attempts"
+    # per DISPATCH, counted after the splicer's verdict (audit MOD-02)
+    assert by_key[("modular", "budget_urgency_admits")]["unit"] == "dispatches"
     # unchanged and NOT merged with the ramp counter
     assert by_key[("modular", "budget_overrides_expiry")]["value"] == 3
     assert by_key[("modular", "chain_ratio_samples")]["value"] == 46

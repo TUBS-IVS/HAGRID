@@ -883,6 +883,80 @@ class ModularTourDispatcherTest {
     }
 
     /**
+     * Audit MOD-02. {@code budget_overrides_expiry} and {@code budget_urgency_admits} are numbers of
+     * DISPATCHES: a tour the budget admits (by the terminal override or by the ramp) but the splicer
+     * then refuses stays pending and is re-admitted on every tick, so counting at admission made
+     * both counters attempt counts that no dispatch figure could bound. The splicer is forced to
+     * refuse by a far vehicle ({@code vehB}, ~300 km) whose service ends at 75000 s (before the tour's own latestEnd of 75600 s): the budget's
+     * deadline cap is {@code min(latestEnd, max serviceEnd)} so the budget still admits at the
+     * deadline, while the routed excursion cannot finish before the vehicle's service end.
+     */
+    @Test
+    @DisplayName("budget: an admitted-then-spliced-away tour is not counted as override or ramp admit (audit MOD-02)")
+    void admittedThenRejectedIsNotCounted() {
+        ModularFreightTour t = tour("dhl_t0", "dhl", 0, T0);
+        double serviceEnd = 75000.0;
+        double deadline = serviceEnd - bootstrapChain(t);
+        Map<Integer, Integer> busy = new LinkedHashMap<>();
+        for (int bin = 78; bin <= 90; bin++) {
+            busy.put(bin, 1);
+        }
+
+        // (a) terminal override admits, splicer refuses -> NOT counted
+        Fleet farFleet = fakeFleet(orderedFleet(shortServiceVehicle(vehBLink, "vehB", serviceEnd)));
+        assertThat(scheduler.schedule(shortServiceVehicle(vehBLink, "vehB", serviceEnd), t, deadline))
+                .as("fixture sanity: the splicer really refuses the far vehicle").isEmpty();
+        ModularTourDispatcher refusedOverride = new ModularTourDispatcher("drt", List.of(t), 0.0, 0,
+                List.of(), oneIteration(busy), 0.0, farFleet, scheduleInquiry, scheduler, network,
+                events);
+        at(refusedOverride, deadline);
+        assertThat(dispatchSequence()).isEmpty();
+        assertThat(refusedOverride.budgetOverridesExpiry())
+                .as("budget admitted, splicer refused: nothing was dispatched").isZero();
+        assertThat(refusedOverride.budgetBlockedDispatches()).isZero();
+
+        // (b) the ramp admits, splicer refuses -> NOT counted (fleet 4, headroom 0.5, 2 busy)
+        Map<Integer, Integer> busy2 = new LinkedHashMap<>();
+        for (int bin = 78; bin <= 90; bin++) {
+            busy2.put(bin, 2);
+        }
+        Fleet farFleet4 = fakeFleet(orderedFleet(
+                shortServiceVehicle(vehBLink, "vehB1", serviceEnd),
+                shortServiceVehicle(vehBLink, "vehB2", serviceEnd),
+                shortServiceVehicle(vehBLink, "vehB3", serviceEnd),
+                shortServiceVehicle(vehBLink, "vehB4", serviceEnd)));
+        ModularTourDispatcher refusedRamp = new ModularTourDispatcher("drt", List.of(t), 0.0, 0,
+                List.of(), oneIteration(busy2), 0.5, null, null, 3600.0, farFleet4,
+                scheduleInquiry, scheduler, network, events);
+        at(refusedRamp, deadline - 1500.0);
+        assertThat(refusedRamp.budgetBlockedDispatches())
+                .as("fixture sanity: the ramp, not a plain budget refusal, decided this tick").isZero();
+        assertThat(dispatchSequence()).isEmpty();
+        assertThat(refusedRamp.budgetUrgencyAdmits()).isZero();
+        assertThat(refusedRamp.budgetOverridesExpiry()).isZero();
+
+        // (c) same two situations with a vehicle at the depot: dispatched -> counted once each
+        ModularTourDispatcher okOverride = new ModularTourDispatcher("drt", List.of(t), 0.0, 0,
+                List.of(), oneIteration(busy), 0.0,
+                fakeFleet(orderedFleet(shortServiceVehicle(vehALink, "vehA1", serviceEnd))),
+                scheduleInquiry, scheduler, network, events);
+        at(okOverride, deadline);
+        assertThat(okOverride.budgetOverridesExpiry()).isEqualTo(1);
+
+        ModularTourDispatcher okRamp = new ModularTourDispatcher("drt", List.of(t), 0.0, 0,
+                List.of(), oneIteration(busy2), 0.5, null, null, 3600.0,
+                fakeFleet(orderedFleet(
+                        shortServiceVehicle(vehALink, "vehA1", serviceEnd),
+                        shortServiceVehicle(vehALink, "vehA2", serviceEnd),
+                        shortServiceVehicle(vehALink, "vehA3", serviceEnd),
+                        shortServiceVehicle(vehALink, "vehA4", serviceEnd))),
+                scheduleInquiry, scheduler, network, events);
+        at(okRamp, deadline - 1500.0);
+        assertThat(okRamp.budgetUrgencyAdmits()).isEqualTo(1);
+        assertThat(okRamp.budgetOverridesExpiry()).isZero();
+    }
+
+    /**
      * The lead window is the ramp's only parameter, and it must actually govern WHEN the crossing
      * happens. Identical fixture to {@link #rampAdmitsInsideTheLeadWindow}, identical probe at
      * slack 1500 - but with a lead of 1800 s instead of 3600 s the urgency there is

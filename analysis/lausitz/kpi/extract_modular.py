@@ -75,7 +75,8 @@ Task 6 (self-referential capacity budget, plan 2026-09-04) added a tenth thing:
     `budget_blocked_dispatches` counts ATTEMPTS, not tours -- when the budget is tight every
     pending tour is re-checked every simstep, so one tour held all morning contributes
     thousands. It is a pressure measure and must never be read against tours_planned; the unit
-    string says "attempts" for exactly that reason. `budget_overrides_expiry` is the honesty
+    string says "attempts" for exactly that reason. `budget_overrides_expiry` (a DISPATCH count,
+    see item 11) is the honesty
     check on the arm: a high count means the budget was overridden into decoration and the run
     is really the old theta gate wearing a new name. Together with tours_rejected_at_splice
     ("the tour never fit") and tours_expired_pending ("the gate was too tight") they are the
@@ -95,11 +96,12 @@ The honest-envelope plan (2026-09-05, METHODS-LOG 2.58) added an eleventh:
     budget_overrides_expiry, which is now the terminal branch (deadline already passed) -- the
     two must not be summed, since a large override count still means the budget was decorative.
 
-    Both counters are incremented per ATTEMPT, when the budget admits the tour and BEFORE the
-    splicer gives its verdict. A tour the splicer then refuses stays pending and is counted
-    again on every dispatch tick until it leaves or expires, so neither number is a count of
-    dispatches and neither may be read against tours_dispatched; the unit string says
-    "attempts", as for budget_blocked_dispatches.
+    Both counters are incremented per DISPATCH since audit MOD-02 (2026-11-18): the budget
+    verdict is taken first, but the count is booked only after the splicer accepted the tour.
+    Before that fix they were booked at admission, so a tour the splicer refused was counted
+    again on every dispatch tick and neither number could be read against tours_dispatched.
+    Both are now bounded by tours_dispatched and carry the unit "dispatches". Only
+    budget_blocked_dispatches stays per ATTEMPT (unit "attempts").
 
     `chain_ratio_p90` / `chain_ratio_max` are the observed routedDurationS divided by the
     scheduler's free-flow lower bound, i.e. the measurement that retires
@@ -396,7 +398,7 @@ def _rows_from_stats(stats, core, run_dir, prefix):
                             int(stats["budget_blocked_dispatches"]), "attempts",
                             "modular_tour_stats (per ATTEMPT, not per tour - see module docstring)"))
             rows.append(row("modular", "budget_overrides_expiry",
-                            int(stats["budget_overrides_expiry"]), "attempts",
+                            int(stats["budget_overrides_expiry"]), "dispatches",
                             "modular_tour_stats (high = the budget was decorative)"))
             # 2026-09-05 (METHODS-LOG 2.58). .get() with a None default here and NOT stats[...]
             # -- unlike the two counters above, because a budget_active;1 CSV written between
@@ -405,7 +407,7 @@ def _rows_from_stats(stats, core, run_dir, prefix):
             # like the pre-Task-6 CSVs the block above tolerates.
             if stats.get("budget_urgency_admits") is not None:
                 rows.append(row("modular", "budget_urgency_admits",
-                                int(stats["budget_urgency_admits"]), "attempts",
+                                int(stats["budget_urgency_admits"]), "dispatches",
                                 "modular_tour_stats (0 = the urgency ramp never bound)"))
 
     # The ratio pair is present only when something was dispatched; chain_ratio_samples carries
