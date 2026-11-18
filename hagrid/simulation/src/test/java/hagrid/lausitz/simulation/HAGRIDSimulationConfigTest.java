@@ -445,6 +445,69 @@ class HAGRIDSimulationConfigTest {
         }
     }
 
+    /** Present-but-different version: what every Teilplan-B bump of ARTIFACT_VERSION hits. */
+    @Test
+    @DisplayName("artifactVersion present but different -> abort naming it and the re-prepare instruction")
+    void rejectsFingerprintWithOtherArtifactVersion(@TempDir Path tempDir) throws Exception {
+        System.setProperty("hagrid.pipeline.root", tempDir.toAbsolutePath().toString());
+        try {
+            HAGRIDSimulationConfig cfg = drtConfig(20);
+            stubDrtInputs(tempDir, cfg);
+            Path fp = Path.of(cfg.getDrtInputsFingerprint());
+            DrtInputsFingerprint.write(cfg, fp);
+            java.util.Properties old = new java.util.Properties();
+            try (java.io.Reader r = Files.newBufferedReader(fp)) { old.load(r); }
+            old.setProperty("artifactVersion", "v1");
+            try (java.io.Writer w = Files.newBufferedWriter(fp)) { old.store(w, "old version"); }
+
+            List<String> mismatches = DrtInputsFingerprint.mismatches(cfg, fp);
+            assertThat(mismatches).anyMatch(m -> m.contains("artifactVersion") && m.contains("prepared=v1"));
+            assertThat(mismatches).anyMatch(m -> m.contains("Re-run PrepareLausitzDrtInputs"));
+            assertThatThrownBy(cfg::validateInputFiles)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("artifactVersion")
+                    .hasMessageContaining("Re-run PrepareLausitzDrtInputs");
+        } finally {
+            System.clearProperty("hagrid.pipeline.root");
+        }
+    }
+
+    @Test
+    @DisplayName("1d with noParcels=false: changed demand .dbf -> drift")
+    void detectsDemandChangeForModularWithParcels(@TempDir Path tempDir) throws Exception {
+        System.setProperty("hagrid.pipeline.root", tempDir.toAbsolutePath().toString());
+        try {
+            HAGRIDSimulationConfig cfg = modularConfig(20);
+            stubSharedUseInputs(tempDir, cfg);
+            Path fp = Path.of(cfg.getDrtInputsFingerprint());
+            DrtInputsFingerprint.write(cfg, fp);
+            Files.writeString(dbfOf(cfg.getLmdDemandShapefile()), "dhl_tag=9");
+            assertThat(DrtInputsFingerprint.mismatches(cfg, fp))
+                    .anyMatch(m -> m.contains("source.lmdDemandShp"));
+        } finally {
+            System.clearProperty("hagrid.pipeline.root");
+        }
+    }
+
+    @Test
+    @DisplayName("1c with noParcels=true: no demand hash, demand change is not drift")
+    void sharedUseWithoutParcelsHasNoDemandHash(@TempDir Path tempDir) throws Exception {
+        System.setProperty("hagrid.pipeline.root", tempDir.toAbsolutePath().toString());
+        try {
+            HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(
+                    "DRT_SHAREDUSE", LocalDate.of(2025, 5, 13), 1, 1,
+                    false, 0.0, 0.0, "fp", StudyArea.LAUSITZ_HOYERSWERDA, 20,
+                    true, true, 600.0, true);
+            stubSharedUseInputs(tempDir, cfg);
+            Path fp = Path.of(cfg.getDrtInputsFingerprint());
+            DrtInputsFingerprint.write(cfg, fp);
+            Files.writeString(dbfOf(cfg.getLmdDemandShapefile()), "dhl_tag=9");
+            assertThat(DrtInputsFingerprint.mismatches(cfg, fp)).isEmpty();
+        } finally {
+            System.clearProperty("hagrid.pipeline.root");
+        }
+    }
+
     private static HAGRIDSimulationConfig baselineConfig(boolean drtWithFreight, boolean noParcels) {
         return new HAGRIDSimulationConfig(
                 "DRT_BASELINE", LocalDate.of(2025, 5, 13), 1, 1,
