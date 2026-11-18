@@ -17,6 +17,7 @@ import freight_events
 import kpi_writer
 import pax_only
 import revenue
+import service_peak
 import timeseries
 from common import row as common_row
 from events_cache import STREAMS, CacheStreams, ensure_streams, has_any_cache
@@ -75,7 +76,8 @@ def _served_quantities(rows, run_dir, meta):
 #: the previous build's file, and render.load_run_data showed it next to the
 #: fresh headline KPIs (review 2026-10-02 #6).
 CONDITIONAL_OUTPUTS = ("kpis_provider.csv", "kpi_vehicles.csv",
-                       "kpi_emissions_vehicles.csv", "map_data.json")
+                       "kpi_emissions_vehicles.csv", "map_data.json",
+                       service_peak.PROFILE_FILE)
 
 
 def _nan_partial_totals(emis_rows):
@@ -165,6 +167,19 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None):
     for predicate, extract_fn in EXTRACTORS:
         if predicate(run_dir, meta):
             rows += extract_fn(run_dir, meta.prefix, streams=parcel_streams)
+    # Bedienspitze (spec 4.9, Task A16): 5-min service profile from the task
+    # sequence + passenger ids. Needs the reconstruction; a DRT run without its
+    # drt stream gets a meta row instead of a peak of 0. A freight-only run's
+    # empty drt cache reconstructs to zero vehicles -> nothing to profile.
+    if recon is not None and recon["per_veh"]:
+        sp_df, sp_tot = service_peak.profile_and_totals(recon, drt_cache)
+        service_peak.write_profile(sp_df, out)
+        rows += service_peak.kpi_rows(sp_df, sp_tot)
+    elif is_drt:
+        rows.append(common_row(
+            "meta", "service_peak_missing", 1, "flag",
+            "no DRT event reconstruction: " + (stream_missing.get("drt") or no_stream)))
+
     # Promote the Shared-Use pax-only corrections to the canonical KPI names
     # BEFORE economics runs -- economics._get("drt_rides") must see the
     # pax-only ride count, not the parcel-contaminated one.

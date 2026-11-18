@@ -8,7 +8,7 @@ sequential blue; ink/grid tokens), light + dark via prefers-color-scheme."""
 import html
 import importlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pandas as pd
@@ -163,6 +163,9 @@ _VEHICLES_COLUMNS = ["run_id", "role", "vehicle_id", "provider", "vehicle_type",
                       "distance_km", "duration_h", "travel_h", "parcels", "stops",
                       "load_factor", "excluded", "occupied_h", "active_h", "shift_h",
                       "ratio_active"]
+#: service_peak.COLUMNS (spec 4.9 Bedienspitze); written by build_kpis.
+_SERVICE_PROFILE_COLUMNS = ["slot_start_s", "slot_end_s", "passenger", "freight",
+                            "rebalancing", "homing", "idle", "off_duty", "mixed_diag"]
 
 
 def _read_csv_or_empty(path, columns):
@@ -177,6 +180,10 @@ class RunData:
     iterations: pd.DataFrame
     distributions: pd.DataFrame
     vehicles: pd.DataFrame
+    #: 5-min service profile (service_profile_5min.csv). Defaulted so callers that
+    #: build a RunData by hand (tests, the comparison view) need not pass it.
+    service_profile: pd.DataFrame = field(
+        default_factory=lambda: pd.DataFrame(columns=_SERVICE_PROFILE_COLUMNS))
 
 
 def load_run_data(analysis_dir):
@@ -192,6 +199,8 @@ def load_run_data(analysis_dir):
         distributions=_read_csv_or_empty(
             analysis_dir / "kpi_distributions.csv", _DISTRIBUTIONS_COLUMNS),
         vehicles=_read_csv_or_empty(analysis_dir / "kpi_vehicles.csv", _VEHICLES_COLUMNS),
+        service_profile=_read_csv_or_empty(
+            analysis_dir / "service_profile_5min.csv", _SERVICE_PROFILE_COLUMNS),
     )
 
 

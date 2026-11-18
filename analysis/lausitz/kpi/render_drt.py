@@ -177,6 +177,19 @@ def _tiles(data):
                         tip="DVRP-Flotte aus der Flottendatei; alle Fahrzeuge mit Events "
                             "im letzten Iteration."))
 
+    # 6b. Bedienspitze (spec 4.9, Task A16) -- events only. Replaces v1's
+    # MATSim idle-vehicle minimum, which is deliberately not shown anywhere.
+    v = _kpi(kpis, "service_peak_vehicles")
+    if v is not None:
+        at = _kpi(kpis, "service_peak_time_s")
+        sub = (_fmt_clock(at) + " Uhr") if at is not None else ""
+        t.append(_tile(_fmt_de(v, 1) + " Fzg", "Bedienspitze", sub,
+                        tip="Maximum ueber 5-min-Intervalle der mittleren Zahl Fahrzeuge "
+                            "mit Fahrgast an Bord oder auf Anfahrt zu einem Fahrgast "
+                            "(ohne Rebalancing, ohne Heimfahrt, ohne reinen Paket"
+                            "betrieb). Aus Tasks und Fahrgast-IDs der Event-"
+                            "Rekonstruktion; Untertitel = Intervallbeginn."))
+
     # 7. Fahrzeug-km [sub: drt_empty_ratio Leeranteil]
     v = _kpi(kpis, "drt_vehicle_km")
     if v is not None:
@@ -358,6 +371,40 @@ def _fmt_num(v):
 
 def _bin_label(lo, hi, div=1):
     return _fmt_num(lo / div) + "-" + _fmt_num(hi / div)
+
+
+def _fmt_clock(seconds):
+    """Sim seconds -> "HH:MM" (hours past 24 keep counting: 25:10)."""
+    m = int(round(float(seconds))) // 60
+    return "%02d:%02d" % (m // 60, m % 60)
+
+
+#: Service-profile categories drawn in the 5-min chart (label, __slot). Idle and
+#: off-duty are left out: they are the complement and would flatten the scale.
+_PROFILE_SERIES = (("passenger", "Fahrgastbetrieb", 0), ("freight", "Fracht", 1),
+                   ("rebalancing", "Rebalancing", 2), ("homing", "Heimfahrt", 3))
+
+
+def _service_profile_chart(profile, cid, title="Bedienprofil (5-min-Mittel) [Fzg]",
+                           height=230):
+    """Line chart of the 5-min service profile (service_profile_5min.csv). A
+    category that is zero all day is skipped; no profile -> None."""
+    if profile is None or profile.empty or "passenger" not in profile.columns:
+        return None
+    labels = [_fmt_clock(x) for x in profile["slot_start_s"]]
+    datasets = []
+    for col, label, slot in _PROFILE_SERIES:
+        if col not in profile.columns or not (profile[col].astype(float) > 0).any():
+            continue
+        datasets.append({"label": label, "__slot": slot, "borderWidth": 2,
+                         "pointRadius": 0, "tension": 0,
+                         "data": [round(float(x), 2) for x in profile[col]]})
+    if not datasets:
+        return None
+    cfg = {"type": "line", "data": {"labels": labels, "datasets": datasets},
+           "options": {"responsive": True, "maintainAspectRatio": False,
+                       "plugins": {"legend": {"display": True}}}}
+    return (title, cid, cfg, height)
 
 
 def _hours_0_23(ts, series, fill=0.0):
@@ -693,6 +740,10 @@ def build_tab(data, uid, compact=False, map_block=None):
          lambda v: round(v / 60.0, 2), None),
     ]:
         c = _ts_chart(ts, series, title, cid, kind, transform=transform, fill=fill)
+        if c:
+            tag_charts.append(c)
+    if not compact:
+        c = _service_profile_chart(getattr(data, "service_profile", None), "c_prof_" + uid)
         if c:
             tag_charts.append(c)
     toggle = None if compact else _feeder_toggle(ts, "c_feed_" + uid, "btn_feed_" + uid)
