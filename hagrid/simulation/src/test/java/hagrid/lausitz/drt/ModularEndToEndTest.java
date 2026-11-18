@@ -156,7 +156,7 @@ class ModularEndToEndTest {
         Scenario scenario = DrtScenarioBuilder.build(staging.cfgUrl.toString(),
                 staging.drtNetFile.toString(), staging.clippedPlans.toString(),
                 staging.shpFile.toString(), staging.fleetFile.toString(),
-                matsimOut.toString(), RUN_ID, /*lastIteration*/ 1);
+                matsimOut.toString(), RUN_ID, /*lastIteration*/ 1, hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
 
         List<ModularFreightTour> tours = staging.tours;
         // EXACTLY one tour, not merely "at least one" (Task 10 review, Item 4): the excursion-window

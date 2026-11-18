@@ -73,29 +73,15 @@ public final class LausitzDrtConfigurator {
      * @param outputDir        MATSim output directory
      * @param runId            run id
      * @param lastIteration    last MATSim iteration
+     * @param drtThreads       {@code DrtConfigGroup.numberOfThreads}
      * @return a {@link Config} ready for {@code ScenarioUtils.createScenario}
      */
     public static Config build(String baseConfigPath, String drtNetworkFile, String plansFile,
                                String serviceAreaShp, String fleetFile,
-                               String outputDir, String runId, int lastIteration) {
+                               String outputDir, String runId, int lastIteration, int drtThreads) {
         return build(baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile,
                 /*railScheduleFile*/ null, /*railTransitVehiclesFile*/ null, /*vehicleTypesFile*/ null,
-                outputDir, runId, lastIteration);
-    }
-
-    /**
-     * 11-arg overload with the default DRT thread count
-     * ({@link hagrid.core.simulation.HAGRIDSimulationConfig#DEFAULT_DRT_THREADS}); kept for tests. The production path
-     * ({@code DrtScenarioBuilder.build(cfg)}) always passes {@code cfg.getDrtThreads()}.
-     */
-    public static Config build(String baseConfigPath, String drtNetworkFile, String plansFile,
-                               String serviceAreaShp, String fleetFile,
-                               String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
-                               String outputDir, String runId, int lastIteration) {
-        return build(baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile,
-                railScheduleFile, railTransitVehiclesFile, vehicleTypesFile,
-                outputDir, runId, lastIteration,
-                hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
+                outputDir, runId, lastIteration, drtThreads);
     }
 
     /**

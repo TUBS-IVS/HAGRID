@@ -50,7 +50,24 @@ public final class DrtScenarioBuilder {
      * @return the loaded MATSim scenario
      */
     public static Scenario build(HAGRIDSimulationConfig cfg) {
-        return build(
+        return build(cfg, DrtScenarioBuilder::build);
+    }
+
+    /** The seed- and thread-aware path-based overload, as a seam for {@link #build(HAGRIDSimulationConfig, PathBuild)}. */
+    @FunctionalInterface
+    interface PathBuild {
+        Scenario build(String baseConfigPath, String drtNetworkFile, String plansFile,
+                       String serviceAreaShp, String fleetFile,
+                       String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
+                       String outputDir, String runId, int lastIteration, long seed, int drtThreads);
+    }
+
+    /**
+     * Resolves every input from {@code cfg} and hands it to {@code pathBuild}. Package-private so a
+     * test can capture what the production path passes (a real run needs the whole input tree).
+     */
+    static Scenario build(HAGRIDSimulationConfig cfg, PathBuild pathBuild) {
+        return pathBuild.build(
                 cfg.getLausitzBaseConfig(),
                 cfg.getDrtNetworkClipped(),
                 cfg.getPassengerPlansClipped(),
@@ -89,10 +106,10 @@ public final class DrtScenarioBuilder {
      */
     public static Scenario build(String baseConfigPath, String drtNetworkFile, String plansFile,
                                  String serviceAreaShp, String fleetFile,
-                                 String outputDir, String runId, int lastIteration) {
+                                 String outputDir, String runId, int lastIteration, int drtThreads) {
         return build(baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile,
                 /*railScheduleFile*/ null, /*railTransitVehiclesFile*/ null, /*vehicleTypesFile*/ null,
-                outputDir, runId, lastIteration);
+                outputDir, runId, lastIteration, drtThreads);
     }
 
     /**
@@ -115,18 +132,19 @@ public final class DrtScenarioBuilder {
      * @param outputDir               MATSim output directory
      * @param runId                   run identifier
      * @param lastIteration           last MATSim iteration
+     * @param drtThreads              {@code DrtConfigGroup.numberOfThreads}
      * @return the loaded MATSim scenario ready for a {@link org.matsim.core.controler.Controler}
      */
     public static Scenario build(String baseConfigPath, String drtNetworkFile, String plansFile,
                                  String serviceAreaShp, String fleetFile,
                                  String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
-                                 String outputDir, String runId, int lastIteration) {
+                                 String outputDir, String runId, int lastIteration, int drtThreads) {
 
         // 1. Compose the full-DVRP DRT config from the native Lausitz base config.
         Config config = LausitzDrtConfigurator.build(
                 baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile,
                 railScheduleFile, railTransitVehiclesFile, vehicleTypesFile,
-                outputDir, runId, lastIteration);   // default DRT thread count (tests)
+                outputDir, runId, lastIteration, drtThreads);
 
         return loadScenarioFromConfig(config, serviceAreaShp, railScheduleFile);
     }

@@ -127,7 +127,7 @@ class SharedUseEndToEndTest {
                 cfgUrl.toString(),
                 cfg.getDrtNetworkClipped(), cfg.getPassengerPlansClipped(),
                 cfg.getDrtServiceAreaShapefile(), cfg.getDrtFleetFile(),
-                matsimOut.toString(), runId, /*lastIteration*/ 1);
+                matsimOut.toString(), runId, /*lastIteration*/ 1, hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
 
         long parcelPersons = scenario.getPopulation().getPersons().values().stream()
                 .filter(p -> SharedUse.isParcelPerson(p.getId().toString())).count();

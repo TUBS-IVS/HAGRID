@@ -106,7 +106,7 @@ class DrtBaselineEndToEndTest {
                 fleetFile.toString(),
                 matsimOut.toString(),
                 "DRT_BASELINE_E2E",
-                /*lastIteration*/ 0);
+                /*lastIteration*/ 0, hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
 
         // Sanity: plans + drt-mode links + fleet were wired in before the run.
         assertThat(scenario.getPopulation().getPersons())
@@ -185,7 +185,7 @@ class DrtBaselineEndToEndTest {
                 fleetFile.toString(),
                 matsimOut.toString(),
                 "DRT_BASELINE_RTD_E2E",
-                /*lastIteration*/ 0);
+                /*lastIteration*/ 0, hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
 
         assertThat(scenario.getPopulation().getPersons())
                 .as("clipped person population must be non-empty").isNotEmpty();

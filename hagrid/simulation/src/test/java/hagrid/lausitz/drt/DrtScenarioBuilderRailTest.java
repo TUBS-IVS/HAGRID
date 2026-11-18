@@ -29,7 +29,7 @@ class DrtScenarioBuilderRailTest {
                 fx.baseConfigUrl.toString(),
                 fx.drtNetwork, fx.clippedPlans, fx.serviceAreaShp, fx.fleet,
                 fx.railSchedule, fx.railVehicles, /*vehicleTypes*/ null,
-                dir.resolve("matsim").toString(), "RAIL_TAG_TEST", 0);
+                dir.resolve("matsim").toString(), "RAIL_TAG_TEST", 0, hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
 
         // at least one rail stop inside the service area got tagged
         long tagged = scenario.getTransitSchedule().getFacilities().values().stream()

@@ -206,7 +206,7 @@ class ModularControlArmTest {
         Scenario scenario = DrtScenarioBuilder.build(staging.cfgUrl.toString(),
                 staging.drtNetFile.toString(), staging.clippedPlans.toString(),
                 staging.shpFile.toString(), staging.fleetFile.toString(),
-                matsimOut.toString(), RUN_ID, /*lastIteration*/ 1);
+                matsimOut.toString(), RUN_ID, /*lastIteration*/ 1, hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
 
         Controler controler = new Controler(scenario);
         DrtConfigComposer.installModules(controler);
@@ -229,7 +229,7 @@ class ModularControlArmTest {
         Scenario scenario = DrtScenarioBuilder.build(staging.cfgUrl.toString(),
                 staging.drtNetFile.toString(), staging.clippedPlans.toString(),
                 staging.shpFile.toString(), staging.fleetFile.toString(),
-                matsimOut.toString(), RUN_ID, /*lastIteration*/ 1);
+                matsimOut.toString(), RUN_ID, /*lastIteration*/ 1, hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
         DrtConfigGroup drtCfg = MultiModeDrtConfigGroup.get(scenario.getConfig())
                 .getModalElements().iterator().next();
         // Config mutation MUST precede `new Controler(scenario)`: DRT config groups are read at

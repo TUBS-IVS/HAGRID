@@ -178,6 +178,22 @@ class DrtScenarioBuilderTest {
         n.addLink(l);
     }
 
+    @Test
+    void scenarioBuilderCarriesDrtThreads(@TempDir Path tmp) {
+        // The production entry point build(cfg) must hand cfg.getDrtThreads() to the path-based
+        // build. A real run needs the whole input tree, so capture the call instead of running it.
+        hagrid.core.simulation.HAGRIDSimulationConfig cfg =
+                hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                        "concept=drt_baseline,date=2025-05-13,maxIter=3,drtThreads=8");
+        int[] seen = {-1};
+        DrtScenarioBuilder.build(cfg, (a, b, c, d, e, f, g, h, i, j, k, seed, drtThreads) -> {
+            seen[0] = drtThreads;
+            return null;
+        });
+        assertThat(seen[0]).as("build(cfg) must pass cfg.getDrtThreads() (8), not a default")
+                .isEqualTo(8);
+    }
+
     private Population buildDemand(Network net) {
         Population pop = PopulationUtils.createPopulation(ConfigUtils.createConfig());
         PopulationFactory pf = pop.getFactory();

@@ -234,7 +234,7 @@ class ModularBudgetWiringTest {
         Scenario scenario = DrtScenarioBuilder.build(staging.cfgUrl.toString(),
                 staging.drtNetFile.toString(), staging.clippedPlans.toString(),
                 staging.shpFile.toString(), staging.fleetFile.toString(),
-                dir.resolve("matsim").toString(), RUN_ID, /*lastIteration*/ 0);
+                dir.resolve("matsim").toString(), RUN_ID, /*lastIteration*/ 0, hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
 
         DrtConfigGroup drtCfg = MultiModeDrtConfigGroup.get(scenario.getConfig())
                 .getModalElements().iterator().next();
