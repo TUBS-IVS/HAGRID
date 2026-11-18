@@ -204,8 +204,15 @@ def test_pruned_run_with_a_refused_drt_stream_reports_it_and_nans_totals(tmp_pat
     lines = (out / "kpis_long.csv").read_text(encoding="utf-8").splitlines()[1:]
     fields = [ln.split(";") for ln in lines]
     missing = [f for f in fields if f[5] == "event_stream_missing"]
-    assert any(f[8].startswith("drt: ") and "stream version" in f[8] for f in missing), missing
-    assert any(f[8].startswith("freight_service: ") for f in missing), missing
+    # final review: ONE row (value = number of missing streams), not one per stream --
+    # repeated kpi names became duplicate columns in kpis_wide.csv; reasons joined by " | "
+    assert len(missing) == 1, missing
+    parts = missing[0][8].split(" | ")
+    assert float(missing[0][6]) == len(parts) >= 2, missing
+    assert any(p.startswith("drt: ") and "stream version" in p for p in parts), parts
+    assert any(p.startswith("freight_service: ") for p in parts), parts
+    wide_header = (out / "kpis_wide.csv").read_text(encoding="utf-8").splitlines()[0].split(";")
+    assert len(wide_header) == len(set(wide_header)), "duplicate columns in kpis_wide.csv"
     totals = [f for f in fields if f[4] == "environment" and f[5].startswith("total_")]
     assert totals, "fixture must produce emission totals (freight arm)"
     assert all(f[6] == "nan" for f in totals), [f[5:7] for f in totals if f[6] != "nan"]

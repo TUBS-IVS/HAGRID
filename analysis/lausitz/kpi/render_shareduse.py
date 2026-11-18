@@ -240,6 +240,16 @@ _BALANCE_PARTS = [("per DRT", "parcels_drt_borne"), ("zu Fuß", "parcels_walked"
                   ("nicht zugestellt", "parcels_undelivered")]
 
 
+def _balance_value(k, name):
+    """One bar of the balance. parcels_drt_borne includes the parcels dropped off after
+    their window (final review), and the handler's parcels_undelivered (submitted -
+    in-window) counts them too: "nicht zugestellt" takes them out again."""
+    v = _kpi(k, name)
+    if name == "parcels_undelivered" and v is not None:
+        v -= _kpi(k, "parcels_delivered_after_window") or 0
+    return v
+
+
 def _parcel_balance(k, uid):
     """Demand and the four channels it splits into (METHODS-LOG §2.50). Rendered only when
     the walk channel is confirmed -- without it the parts cannot add up."""
@@ -247,12 +257,13 @@ def _parcel_balance(k, uid):
         return None
     return _bar("Paket-Bilanz", "c_s_parcels_" + uid,
                 [("Nachfrage", _kpi(k, "parcels_in_demand"))]
-                + [(lab, _kpi(k, name)) for lab, name in _BALANCE_PARTS], horizontal=True)
+                + [(lab, _balance_value(k, name)) for lab, name in _BALANCE_PARTS],
+                horizontal=True)
 
 
 def _balance_warning(k):
     demand = _kpi(k, "parcels_in_demand")
-    parts = [_kpi(k, name) for _, name in _BALANCE_PARTS]
+    parts = [_balance_value(k, name) for _, name in _BALANCE_PARTS]
     if demand is None or any(p is None for p in parts) or sum(parts) == demand:
         return ""
     return ('<p class="warnbanner">Paketbilanz geht nicht auf: Nachfrage ' + _fmt_de(demand)

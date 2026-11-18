@@ -592,6 +592,9 @@ def reconstruct(events_path, fleet_file=None, homing_start_s=None, sim_end_s=Non
         "homing_s": sum(p["homing_s"] for p in per_veh.values()),
         "windows": dict(shift),
         "open_tasks_closed": open_tasks_closed,
+        # None = no homing start known: every RELOCATE was booked as REBALANCE
+        # (build_kpis publishes that as meta homing_split_unavailable)
+        "homing_start_s": homing_start_s,
         "sim_end_s": sim_end_s,
         "sim_end_source": sim_end_source,
         # 1d Modular; 0.0 elsewhere. `freight_s` is the total vehicle-time this fleet spent

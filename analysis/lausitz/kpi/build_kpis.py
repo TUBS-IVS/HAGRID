@@ -66,7 +66,8 @@ def _served_quantities(rows, run_dir, meta):
     return {"n_pax": by_name.get("drt_rides"),
             "n_parcels": by_name.get("parcels_delivered"),
             # the capacity-slot share counts parcels that took a SLOT in a vehicle:
-            # the DRT-borne ones, not the walked ones (Task A13 fix round 1)
+            # the DRT-borne ones, not the walked ones (Task A13 fix round 1) -- every
+            # dropped-off one, in or after its window (final review)
             "n_parcels_aboard": by_name.get("parcels_drt_borne")}
 
 
@@ -78,6 +79,39 @@ def _served_quantities(rows, run_dir, meta):
 CONDITIONAL_OUTPUTS = ("kpis_provider.csv", "kpi_vehicles.csv",
                        "kpi_emissions_vehicles.csv", "map_data.json",
                        service_peak.PROFILE_FILE)
+
+
+#: drt_service_time's sim-end sources that come from the run itself; the others are fallbacks.
+_SIM_END_FROM_RUN = ("run_metadata", "argument")
+
+
+def _recon_meta_rows(recon):
+    """Meta rows for the fallbacks drt_service_time.reconstruct otherwise reports on
+    stdout only (final review): every RELOCATE booked as REBALANCE because no homing start
+    is known, a sim end taken from the events instead of run_metadata.json, and tasks
+    still open at the sim end that were closed there."""
+    if recon is None:
+        return []
+    f = recon.get("fleet", {})
+    out = []
+    relocate_s = (f.get("rebalance_s") or 0.0) + (f.get("homing_s") or 0.0)
+    if f.get("homing_start_s") is None and relocate_s > 0:
+        out.append(common_row(
+            "meta", "homing_split_unavailable", 1, "flag",
+            "no homing_start_s (run_metadata.json): all " + str(round(relocate_s))
+            + " s of RELOCATE booked as rebalancing, homing 0"))
+    src = f.get("sim_end_source")
+    if src is not None and src not in _SIM_END_FROM_RUN:
+        out.append(common_row(
+            "meta", "sim_end_source", 1, "flag",
+            str(src) + " -- no sim_end_s in run_metadata.json, the sim end (horizon, "
+            "closing time of open tasks) is a fallback"))
+    if (f.get("open_tasks_closed") or 0) > 0:
+        out.append(common_row(
+            "meta", "open_tasks_closed", int(f["open_tasks_closed"]), "count",
+            "DRT tasks still open at the sim end, closed there (sim end from "
+            + str(src) + ")"))
+    return out
 
 
 def _nan_partial_totals(emis_rows):
@@ -158,7 +192,7 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None):
     modular = (extract_modular.has_modular_stats(run_dir, meta)
                and extract_modular.dispatched_tours(run_dir, meta) != 0)
 
-    rows = []
+    rows = _recon_meta_rows(recon)
     if is_drt:
         rows += extract_drt.extract(run_dir, meta.prefix, fleet_file=fleet, recon=recon,
                                      modular=modular, revenue_source=revenue_source)
@@ -276,9 +310,13 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None):
 
     # A stream the caches lack used to vanish with a print only: its event
     # KPIs were simply absent from kpis_long.csv (fix round A14 #2).
-    for name in sorted(stream_missing):
-        rows.append(common_row("meta", "event_stream_missing", 1, "flag",
-                               name + ": " + stream_missing[name]))
+    # ONE row (final review): a row per stream repeated the kpi name, i.e. duplicate
+    # columns in kpis_wide.csv. Value = number of missing streams; " | " joins the reasons
+    # because a ";" would force CSV quoting in the ;-separated kpis_long.csv.
+    if stream_missing:
+        rows.append(common_row("meta", "event_stream_missing", len(stream_missing), "count",
+                               " | ".join(name + ": " + stream_missing[name]
+                                         for name in sorted(stream_missing))))
 
     if meta.meta_source != "run_metadata.json":
         # Degraded metadata changes which KPIs exist at all (no fleet_size ->

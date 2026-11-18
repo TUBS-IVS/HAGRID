@@ -20,7 +20,7 @@ def _data(pairs):
 
 
 _REAL = [("parcels_in_demand", 6052), ("parcels_drt_borne", 5946), ("parcels_delivered", 6037),
-         ("parcels_delivered_late", 0), ("parcels_walked", 91),
+         ("parcels_delivered_after_window", 0), ("parcels_walked", 91),
          ("parcels_dropped_at_depot_link", 15), ("parcels_undelivered", 0),
          ("delivery_rate", 0.997521)]
 
@@ -47,6 +47,18 @@ def test_parcel_balance_that_does_not_add_up_is_flagged():
     broken = [(n, 5900 if n == "parcels_drt_borne" else v) for n, v in _REAL]
     html, _ = render_shareduse.build_tab(_data(broken), uid="s")
     assert "Paketbilanz geht nicht auf" in html
+
+
+def test_parcel_balance_with_after_window_drops_still_adds_up():
+    """Final review: parcels_drt_borne now includes the parcels dropped off after their
+    window, and the handler's parcels_undelivered (submitted - in-window) counts them too.
+    The "nicht zugestellt" bar must take them out again, or a run with late drop-offs
+    shows a balance that does not add up (and counts the late parcels twice)."""
+    late = 46
+    pairs = [(n, v + late if n == "parcels_undelivered" else v) for n, v in _REAL
+             if n != "parcels_delivered_after_window"] + [("parcels_delivered_after_window", late)]
+    html, _ = render_shareduse.build_tab(_data(pairs), uid="s")
+    assert "Paketbilanz geht nicht auf" not in html
 
 
 def test_run_without_walk_channel_keeps_the_old_tile():

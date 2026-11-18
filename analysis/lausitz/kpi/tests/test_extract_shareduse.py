@@ -179,9 +179,10 @@ def test_channel_and_freight_rows_from_stats_csv():
     # parcels_delivered belongs to parcel_counts (events), absent in this event-less fixture
     assert k["parcels_drt_borne"]["value"] == 3
     assert "parcels_delivered" not in k
-    assert k["parcels_delivered_late"]["value"] == 0
+    assert k["parcels_delivered_after_window"]["value"] == 0
+    assert "parcels_delivered_late" not in k   # final review: renamed, see the LATE test
     assert k["parcels_undelivered"]["value"] == 2
-    for name in ("parcels_injected", "parcels_never_submitted", "parcels_delivered_late"):
+    for name in ("parcels_injected", "parcels_never_submitted", "parcels_delivered_after_window"):
         assert k[name]["kpi_group"] == "freight"
         assert k[name]["unit"] == "parcels"
 
@@ -236,7 +237,7 @@ def test_legacy_stats_csv_still_extracts_old_rows(tmp_path):
     assert "mean_delivery_delay_s" not in k
     # ... and keys the old handler never wrote are absent, not zero-filled.
     for absent in ("segments_injected", "segments_never_submitted", "parcels_injected",
-                   "parcels_never_submitted", "parcels_delivered_late",
+                   "parcels_never_submitted", "parcels_delivered_after_window",
                    "segments_delivered_late", "delivery_rate_total"):
         assert absent not in k
 
@@ -288,10 +289,17 @@ def test_delivered_late_rows_reach_kpis_long(tmp_path):
 
     assert k["segments_delivered_late"]["kpi_group"] == "channel"
     assert k["segments_delivered_late"]["value"] == 2
-    assert k["parcels_delivered_late"]["kpi_group"] == "freight"
-    assert k["parcels_delivered_late"]["value"] == 7
+    # final review: the handler's per-person-window count is exported under its own name;
+    # `parcels_late` belongs to parcel_counts (stop start after 21:00), a different measure
+    assert k["parcels_delivered_after_window"]["kpi_group"] == "freight"
+    assert k["parcels_delivered_after_window"]["value"] == 7
+    assert "parcels_delivered_late" not in k
     # delta counts late as NOT within-window: undelivered includes the 7 late parcels
     assert k["parcels_undelivered"]["value"] == 7
+    # ... but a DRT vehicle CARRIED them: drt-borne = in-window 3 + after-window 7
+    # (final review: it used to be the in-window 3 only, so late parcels left the slot share)
+    assert k["parcels_drt_borne"]["value"] == 10
+    assert "after-window" in k["parcels_drt_borne"]["source"]
 
 
 def test_no_delay_row_when_key_absent(tmp_path):
@@ -580,3 +588,34 @@ def test_wait_below_thresholds_are_strict_like_matsim(tmp_path):
 
     assert k["wait_below_10min_pax_only"]["value"] == pytest.approx(1 / 4)
     assert k["wait_below_15min_pax_only"]["value"] == pytest.approx(3 / 4)
+
+
+def test_drt_borne_prefers_the_event_count_of_dropped_off_parcels(tmp_path):
+    """Final review: with the drt stream at hand, parcels_drt_borne is parcel_counts'
+    DRT channel (every parcel person dropped off, any time) -- not the handler's in-window
+    count. Handler 5900 in-window + 0 after-window, events 5946 dropped off: 5946."""
+    prefix = "SU"
+    run_dir, sibling = _run_dir_with_sibling(tmp_path, prefix)
+    _write_channel_stats(run_dir, prefix, 6037, 5900, 91, 46, 10)
+    _write_provenance(sibling, prefix, 6052, 6037, 15, 0)
+    _write_trips(run_dir, prefix, drt_persons=945, walk_persons=10)
+
+    k = _rows_by_name(es.extract(run_dir, prefix, streams=_drt_streams(run_dir, prefix)))
+
+    assert k["parcels_drt_borne"]["value"] == 5946
+    assert "parcel_counts" in k["parcels_drt_borne"]["source"]
+    assert k["drt_borne_share"]["value"] == pytest.approx(5946 / 6037)
+
+
+def test_drt_borne_is_absent_when_nothing_says_what_the_fleet_carried(tmp_path):
+    """No drt stream and no handler parcels_delivered: no row (never 0); parcel_counts
+    already carries the meta flag for the missing stream."""
+    (tmp_path / "BARE.shareduse_channel_stats.csv").write_text(
+        "metric;value\nparcels_injected;10\n", encoding="utf-8")
+
+    rows = es.extract(tmp_path, "BARE")
+    k = _rows_by_name(rows)
+
+    assert "parcels_drt_borne" not in k
+    assert "drt_borne_share" not in k
+    assert k["parcel_counts_incomplete"]["kpi_group"] == "meta"

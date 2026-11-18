@@ -108,9 +108,15 @@ def extract(run_dir, prefix, streams=None):
     stat("freight", "parcels_never_submitted", int, "parcels")
     # The handler's own `parcels_delivered` (DRT-borne, within the person's window) is
     # NOT exported under that name any more (Task A13): `parcels_delivered` is the
-    # parcel_counts number of all three arms (incl. the walk channel), and the
-    # handler's value stays visible as `parcels_drt_borne` below.
-    stat("freight", "parcels_delivered_late", int, "parcels")
+    # parcel_counts number of all three arms (incl. the walk channel). Its
+    # `parcels_delivered_late` (dropped off after the person's OWN window) is exported as
+    # `parcels_delivered_after_window` (final review): `parcels_late` is the parcel_counts
+    # row (stop start after 21:00), a different measure, and the two names were too close.
+    if "parcels_delivered_late" in stats:
+        rows.append(row("freight", "parcels_delivered_after_window",
+                        int(stats["parcels_delivered_late"]), "parcels",
+                        "shareduse_channel_stats parcels_delivered_late -- dropped off after "
+                        "the parcel person's own window (not parcels_late: stop start > 21:00)"))
     stat("freight", "parcels_undelivered", int, "parcels")
 
     # Zustellquote (Task A13, audit EMI-05/KPI-05): delivery_rate / parcels_delivered /
@@ -304,15 +310,16 @@ def _delivery_rate_rows(run_dir, prefix, stats, streams=None):
     """Die Zerlegung (DRT-getragen, zu Fuss, Preprocessing-Verlust) plus die gemeinsamen
     parcel_counts-Zeilen (delivery_rate, parcels_delivered, parcels_late, ...)."""
     out = []
-    if "parcels_delivered" in stats:
-        drt_borne = int(stats["parcels_delivered"])
+    pc = parcel_counts.parcel_counts(run_dir, prefix, "shareduse", streams=streams)
+    drt_borne, borne_src = _drt_borne(pc, stats)
+    if drt_borne is not None:
         out.append(row("freight", "parcels_drt_borne", drt_borne, "parcels",
-                       "shareduse_channel_stats parcels_delivered -- parcels a DRT vehicle "
-                       "carried"))
+                       borne_src + " -- parcels a DRT vehicle carried (dropped off, in or "
+                       "after the window; walked parcels excluded)"))
         injected = int(stats.get("parcels_injected", 0))
         if injected:
             out.append(row("freight", "drt_borne_share", drt_borne / injected, "share",
-                           "parcels_delivered/parcels_injected -- the DRT-carried share. This "
+                           "parcels_drt_borne/parcels_injected -- the DRT-carried share. This "
                            "is NOT a delivery rate, because the parcels outside it arrive on "
                            "foot"))
 
@@ -341,6 +348,29 @@ def _delivery_rate_rows(run_dir, prefix, stats, streams=None):
                        "parcels_walked withheld, parcel_counts leaves delivered unknown"))
 
     out += parcel_counts.kpi_rows(
-        parcel_counts.parcel_counts(run_dir, prefix, "shareduse", streams=streams),
-        "shareduse (provenance + parcel-person request/dropoff events + v1 walk channel)")
+        pc, "shareduse (provenance + parcel-person request/dropoff events + v1 walk channel)")
     return out
+
+
+def _drt_borne(pc, stats):
+    """(parcels a DRT vehicle carried, source) or (None, None) when unknown.
+
+    Final review: the handler's `parcels_delivered` counts only drop-offs INSIDE the
+    person's own window, so a late DRT-borne parcel fell out of the count (and out of the
+    emissions slot share, build_kpis._served_quantities). First choice is parcel_counts'
+    DRT channel (every dropped-off parcel person, from the drt event stream); without the
+    stream, the handler's in-window + after-window counters. A legacy CSV without the
+    late counter predates the split: its `parcels_delivered` included late drop-offs.
+    Unknown stays unknown (no row; parcel_counts flags the missing stream)."""
+    drt = (pc.by_channel or {}).get("drt") or {}
+    if drt.get("delivered") is not None:
+        return int(drt["delivered"]), "parcel_counts drt channel (dropoff events)"
+    if "parcels_delivered" not in stats:
+        return None, None
+    if "parcels_delivered_late" in stats:
+        return (int(stats["parcels_delivered"]) + int(stats["parcels_delivered_late"]),
+                "shareduse_channel_stats parcels_delivered + parcels_delivered_late "
+                "(in-window + after-window)")
+    return (int(stats["parcels_delivered"]),
+            "shareduse_channel_stats parcels_delivered (legacy CSV without the late split: "
+            "includes late drop-offs)")

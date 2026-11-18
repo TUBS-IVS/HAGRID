@@ -483,3 +483,89 @@ def test_build_with_caches_but_without_the_events_file_still_has_event_kpis(tmp_
     assert dist(pruned) == dist(full)
     assert ";meta;event_stream_missing;" not in (
         (pruned / "kpis_long.csv").read_text(encoding="utf-8"))
+
+
+# --------------------------------------------------------------------- final review #2
+# drt_service_time.reconstruct falls back silently-ish (stdout only) when run_metadata.json
+# lacks homing_start_s / sim_end_s; the fallbacks change which bucket RELOCATE time lands
+# in and where open tasks are closed, so they must travel with the CSV as meta rows.
+
+def _fleet(**kw):
+    base = {"rebalance_s": 0.0, "homing_s": 0.0, "homing_start_s": None,
+            "open_tasks_closed": 0, "sim_end_source": "run_metadata"}
+    base.update(kw)
+    return {"fleet": base}
+
+
+def _meta_by_name(rows):
+    return {r["kpi_name"]: r for r in rows if r["kpi_group"] == "meta"}
+
+
+def test_recon_meta_rows_flag_each_fallback():
+    import build_kpis
+    k = _meta_by_name(build_kpis._recon_meta_rows(_fleet(
+        rebalance_s=600.0, sim_end_source="last_drt_event", open_tasks_closed=3)))
+    assert k["homing_split_unavailable"]["value"] == 1
+    assert k["sim_end_source"]["value"] == 1
+    assert k["sim_end_source"]["source"].startswith("last_drt_event")
+    assert k["open_tasks_closed"]["value"] == 3
+
+
+def test_recon_meta_rows_stay_quiet_on_the_normal_path():
+    import build_kpis
+    assert build_kpis._recon_meta_rows(None) == []
+    for src in ("run_metadata", "argument"):
+        assert build_kpis._recon_meta_rows(_fleet(sim_end_source=src)) == []
+    # no RELOCATE time at all: nothing was mis-booked, no flag
+    assert build_kpis._recon_meta_rows(_fleet(homing_start_s=None)) == []
+    # homing start known: the split is real
+    assert build_kpis._recon_meta_rows(_fleet(rebalance_s=600.0, homing_s=300.0,
+                                              homing_start_s=72000.0)) == []
+
+
+def _write_events(d, extra):
+    """Rewrite MINI.output_events.xml.gz with the fixture's events plus `extra` lines."""
+    src = gzip.open(MINI_EVENTS_FIX / "MINI.output_events.xml.gz", "rt",
+                    encoding="utf-8").read()
+    src = src.replace("</events>", "".join(e + "\n" for e in extra) + "</events>")
+    with gzip.open(d / "MINI.output_events.xml.gz", "wt", encoding="utf-8") as f:
+        f.write(src)
+
+
+_RELOCATE_AND_OPEN = [
+    '<event time="21000.0" type="dvrpTaskStarted" dvrpVehicle="drt_veh_1" taskType="RELOCATE"/>',
+    '<event time="22000.0" type="dvrpTaskEnded" dvrpVehicle="drt_veh_1" taskType="RELOCATE"/>',
+    '<event time="26000.0" type="dvrpTaskStarted" dvrpVehicle="drt_veh_1" taskType="STAY"/>',
+]
+
+
+def _meta_lines(out):
+    rows = [ln.split(";") for ln in
+            (out / "kpis_long.csv").read_text(encoding="utf-8").splitlines()[1:]]
+    return {r[5]: r for r in rows if r[4] == "meta"}
+
+
+def test_build_publishes_the_reconstruction_fallbacks_as_meta_rows(tmp_path):
+    d = _make_mini_events_run(tmp_path)
+    _write_events(d, _RELOCATE_AND_OPEN)
+
+    m = _meta_lines(build(d, no_events=False, out_dir=tmp_path / "out"))
+
+    assert m["homing_split_unavailable"][6] == "1", m.keys()
+    assert m["sim_end_source"][8].startswith("events_file"), m["sim_end_source"]
+    assert m["open_tasks_closed"][6] == "1"
+
+
+def test_build_has_no_fallback_rows_when_run_metadata_carries_both_times(tmp_path):
+    d = _make_mini_events_run(tmp_path)
+    _write_events(d, _RELOCATE_AND_OPEN)
+    meta = json.loads((d / "run_metadata.json").read_text(encoding="utf-8"))
+    meta.update({"homing_start_s": 72000, "sim_end_s": 30000})
+    (d / "run_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    m = _meta_lines(build(d, no_events=False, out_dir=tmp_path / "out"))
+
+    assert "homing_split_unavailable" not in m
+    assert "sim_end_source" not in m
+    # the open STAY task is still closed at the sim end: counted, from run_metadata's end
+    assert m["open_tasks_closed"][6] == "1"
