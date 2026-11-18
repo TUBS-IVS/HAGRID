@@ -211,6 +211,27 @@ class IncomeDependentMoneyTest {
     }
 
     @Test
+    @DisplayName("computed once: the fingerprint check records the reference, install reuses it without re-reading")
+    void installReusesValidatedReference(@TempDir Path dir) throws Exception {
+        System.setProperty("hagrid.pipeline.root", dir.toString());
+        HAGRIDSimulationConfig cfg = SimulationRunnerUtils.parseScenario(BASE + ",incomeDependentMoney=true");
+        Path plansRaw = Path.of(cfg.getPassengerPlansRaw());
+        writePlans(plansRaw, new Object[][]{{"a", "person", 1000.0}, {"b", "person", 2000.0}});
+        Path fp = Path.of(cfg.getDrtInputsFingerprint());
+        Files.createDirectories(fp.getParent());
+        Files.writeString(fp, "");
+        assertThat(cfg.getIncomeReference()).isNull();
+        DrtInputsFingerprint.mismatches(cfg, fp);
+        assertThat(cfg.getIncomeReference()).as("recorded by validation").isEqualTo(1500.0);
+
+        // The file is gone: a recompute in install would throw "native plans file not found".
+        Files.delete(plansRaw);
+        Controler controler = controler(Path.of(utils.getOutputDirectory()), List.of(person("a", "person", 1000.0)));
+        assertThat(IncomeDependentMoney.install(controler, cfg)).isEqualTo(OptionalDouble.of(1500.0));
+        assertThat(cfg.getIncomeReference()).isEqualTo(1500.0);
+    }
+
+    @Test
     @DisplayName("switch on, loaded population without income -> install aborts before the run")
     void onWithoutIncomeAbortsAtStart(@TempDir Path dir) {
         System.setProperty("hagrid.pipeline.root", dir.toString());

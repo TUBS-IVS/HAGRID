@@ -121,12 +121,20 @@ public class HAGRIDSimulationConfig {
     private final boolean incomeDependentMoney;
 
     /**
-     * The native reference income the run actually used, recorded by
-     * {@code IncomeDependentMoney.install} at run start for {@code run_metadata.json}; null while
+     * The native reference income the run actually used, recorded by the DRT inputs fingerprint
+     * check (validation) or else by {@code IncomeDependentMoney.install} at run start, and
+     * reused by the latter; for {@code run_metadata.json} as well; null while
      * not computed or when the switch is off. A run result, not a scenario parameter, hence not in
      * the constructor chain (same reasoning as {@link #overwriteCompletedRun}).
      */
     private Double incomeReference = null;
+
+    /**
+     * Model-fidelity switch DRT-03 (spec 2026-11-17, key {@code rideCongested}, default false =
+     * state before the key): {@code ride} routed on the congested car travel time and with the
+     * car travel disutility, see {@code hagrid.lausitz.simulation.RideCongested}.
+     */
+    private final boolean rideCongested;
 
     /**
      * Whether a DRT run also carries the offline-routed LMD carriers in the SAME Controler
@@ -547,7 +555,7 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the model-fidelity switch DRT-02 (Lausitz v2, spec 2026-11-17).
+     * Adds the model-fidelity switch DRT-02 (Lausitz v2, spec 2026-11-17); DRT-03 off.
      *
      * @param incomeDependentMoney income-dependent marginal utility of money with the native
      *                             reference income ({@code incomeDependentMoney} key)
@@ -561,11 +569,36 @@ public class HAGRIDSimulationConfig {
                           int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
                           Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
                           double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, incomeDependentMoney, false);
+    }
+
+    /**
+     * Fullest form: adds the model-fidelity switch DRT-03 (Lausitz v2, spec 2026-11-17).
+     *
+     * @param rideCongested {@code ride} routed on the congested car travel time and with the car
+     *                      travel disutility ({@code rideCongested} key)
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
+                          boolean rideCongested) {
         if (drtThreads < 1) {
             throw new IllegalArgumentException("drtThreads must be >= 1: " + drtThreads);
         }
         this.drtThreads = drtThreads;
         this.incomeDependentMoney = incomeDependentMoney;
+        this.rideCongested = rideCongested;
         this.concept = Objects.requireNonNull(concept, "concept must not be null");
         this.date = Objects.requireNonNull(date, "date must not be null");
         if (maxIterations < 0) {
@@ -894,7 +927,16 @@ public class HAGRIDSimulationConfig {
         return incomeDependentMoney;
     }
 
-    /** @return the native reference income this run used; null if not (yet) computed or off */
+    /** Model-fidelity switch DRT-03 ({@code rideCongested} key, default false). */
+    public boolean isRideCongested() {
+        return rideCongested;
+    }
+
+    /**
+     * @return the native reference income this run used: computed once by the DRT inputs
+     *         fingerprint check during validation and reused by {@code IncomeDependentMoney.install};
+     *         null if not (yet) computed or off
+     */
     public Double getIncomeReference() {
         return incomeReference;
     }

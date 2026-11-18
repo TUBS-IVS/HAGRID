@@ -159,8 +159,9 @@ public final class IncomeDependentMoney implements ScoringParametersForPerson {
 
     /**
      * Wires the switch into a DRT run: no-op when off (the MATSim default binding stays). When on:
-     * checks the loaded population ({@link #requireIncomes}), computes the native reference over
-     * the unclipped plans file, binds {@link ScoringParametersForPerson} to this class the way
+     * checks the loaded population ({@link #requireIncomes}), takes the native reference the
+     * validation recorded on {@code cfg} (computes it over the unclipped plans file only if none
+     * is recorded), binds {@link ScoringParametersForPerson} to this class the way
      * {@code LausitzScenario.prepareControler} binds the native one, and records the reference on
      * {@code cfg} for {@code run_metadata.json}.
      *
@@ -171,7 +172,11 @@ public final class IncomeDependentMoney implements ScoringParametersForPerson {
             return OptionalDouble.empty();
         }
         requireIncomes(controler.getScenario().getPopulation());
-        double reference = NativeIncomeReference.compute(Path.of(cfg.getPassengerPlansRaw()));
+        // Computed once: the fingerprint check during validation already streamed the unclipped
+        // file and recorded the reference on cfg; only a caller that skipped validation computes.
+        Double validated = cfg.getIncomeReference();
+        double reference = validated != null ? validated
+                : NativeIncomeReference.compute(Path.of(cfg.getPassengerPlansRaw()));
         IncomeDependentMoney bound = new IncomeDependentMoney(controler.getConfig(), reference);
         controler.addOverridingModule(new AbstractModule() {
             @Override

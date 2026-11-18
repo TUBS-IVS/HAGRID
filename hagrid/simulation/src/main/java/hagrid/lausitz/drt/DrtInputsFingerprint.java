@@ -152,11 +152,19 @@ public final class DrtInputsFingerprint {
         putSource(m, "transitVehiclesRaw", cfg.getLausitzTransitVehiclesRaw());
         // DRT-02 (incomeDependentMoney): the native reference income over the unclipped plans.
         // Only with the switch on, so a switch-off fingerprint stays byte-identical to the one
-        // before the key existed. Computed, not cached (about half a minute on the 100 % file).
+        // before the key existed. Computed fresh here (never from a cache across processes), and
+        // recorded on cfg so IncomeDependentMoney.install reuses this value instead of streaming
+        // the 100 % file a second time (about half a minute) - validation and install then use
+        // the very same number (A19 review carry-over).
         if (cfg.isIncomeDependentMoney()) {
             Path plansRaw = Path.of(cfg.getPassengerPlansRaw());
-            m.put(K_INCOME_REFERENCE, Files.exists(plansRaw)
-                    ? Double.toString(NativeIncomeReference.compute(plansRaw)) : "absent");
+            if (Files.exists(plansRaw)) {
+                double reference = NativeIncomeReference.compute(plansRaw);
+                cfg.setIncomeReference(reference);
+                m.put(K_INCOME_REFERENCE, Double.toString(reference));
+            } else {
+                m.put(K_INCOME_REFERENCE, "absent");
+            }
         }
         HagridConfig.Scenario scenario = HagridConfig.Scenario.valueOf(cfg.getConcept().toUpperCase());
         // Parcel demand feeds the artifacts on a parcel-injecting Shared-Use run only.

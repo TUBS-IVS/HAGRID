@@ -84,10 +84,13 @@ public final class RunMetadataWriter {
         m.put("jsprit_iterations", cfg.getJspritIterations());
         m.put("fleet_size", cfg.isDrtScenario() ? cfg.getFleetSize() : null);
         m.put("drt_threads", cfg.isDrtScenario() ? cfg.getDrtThreads() : null);
-        // Model-fidelity switch DRT-02 and the native reference income the run actually used
-        // (null when off or not computed).
-        m.put("income_dependent_money", cfg.isIncomeDependentMoney());
+        // Model-fidelity switches DRT-02/DRT-03 act on the passenger population of the DRT
+        // concepts only (parseScenario rejects them elsewhere); null on any other concept, so a
+        // programmatic config can never record "true" for a switch that had no effect. Plus the
+        // native reference income the run actually used (null when off or not computed).
+        m.put("income_dependent_money", cfg.isDrtScenario() ? cfg.isIncomeDependentMoney() : null);
         m.put("income_reference", cfg.getIncomeReference());
+        m.put("ride_congested", cfg.isDrtScenario() ? cfg.isRideCongested() : null);
         m.put("drt_with_freight", cfg.isDrtWithFreight());
         // I2/M5: chiThreshold/noParcels define the DRT_SHAREDUSE sweep point but are NOT part
         // of the runId — persisting them here is the only machine-readable binding between a
