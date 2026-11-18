@@ -559,8 +559,9 @@ _CTG_SRC = ("cradle-to-grave CO2e = co2e_wtw + ctg_g_per_km_<class>_<powertrain>
 
 #: Netzintensitaets-Sweep -> sup["grid_co2e_g_per_mj_<key>"]. Ein EINZELWERT
 #: waere hier derselbe Fehler wie das verworfene 250-km-Einzelgate: der
-#: BEV-Wert ist LINEAR im Faktor, die drei Punkte spannen -56 bis -95 %
-#: gegenueber Diesel. Die Spannweite IST das Ergebnis (METHODS-LOG 2.55).
+#: BEV-Wert ist LINEAR im Faktor, die drei Punkte spannen -50 bis -94 %
+#: gegenueber Diesel (b120rgs, total_co2e_wtw: high -50,0 / mid -54,1 /
+#: low -93,9 %). Die Spannweite IST das Ergebnis (METHODS-LOG 2.55).
 GRID_POINTS = ("low", "mid", "high")
 
 _GRID_SRC = (
@@ -636,13 +637,20 @@ def _range_rows(detail, sup):
     """EV range SWEEP (Rev. B): per DRT vehicle-day / per freight tour km
     against three thresholds instead of one gate.
 
-    Rationale (measured 2026-07-31 across the runs that have freight tours):
-    at 250 km the exceedance is 0 % in EVERY run -- the longest tour anywhere
-    is 183.3 km -- so a single 250 km gate reports a null result that looks
-    like a check. The discriminating band is ~150 km (0-13.4 % depending on
-    the run). Reporting the curve keeps the real finding "freight
-    electrification is not range-constrained here" falsifiable instead of
-    vacuous.
+    The thresholds are ev_range_km_{low,mid,high} = 245.5 / 301.7 / 396.4 km
+    (emep_supplement.csv: three real vehicles at the in-service consumption
+    incl. auxiliaries, METHODS-LOG 2.56). Until that derivation the sweep ran
+    over 150 / 200 / 250 km; rows named ev_range_exceed_*_150/_200/_250 in an
+    older kpis_long.csv are from that vintage.
+
+    Rationale: across the runs that have freight tours the longest tour
+    anywhere is 183.3 km, so the freight exceedance is 0 % at all three
+    thresholds in every run. A single gate would report that null result
+    looking like a check; reporting max, p95 and the curve keeps the finding
+    "freight electrification is not range-constrained here" falsifiable
+    instead of vacuous. The band that discriminated under the old thresholds
+    (~150 km, 0-13.4 % depending on the run) lies below the range of the
+    smallest of the three vehicles and is no longer a threshold.
 
     Each fleet carries its OWN provenance string (_RANGE_SRC) because the
     denominator differs in kind, not just in value.

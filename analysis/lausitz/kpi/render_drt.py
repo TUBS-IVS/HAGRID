@@ -359,27 +359,36 @@ def _bin_label(lo, hi, div=1):
     return _fmt_num(lo / div) + "-" + _fmt_num(hi / div)
 
 
-def _hours_0_23(ts, series):
+def _hours_0_23(ts, series, fill=0.0):
     """Reindex `_series(ts, series)` onto a fixed 0..23 hour axis so every
     Tagesverlauf chart spans the full day regardless of which hours actually
-    have data; missing hours -> 0.0 (does not itself decide whether a chart
+    have data; missing hours -> `fill` (does not itself decide whether a chart
     should render at all -- callers still guard on the raw `_series` result
-    being non-empty)."""
+    being non-empty).
+
+    `fill=0.0` is right for COUNTS: an hour without a row had no ride, no
+    request, no rejection. It is wrong for a MEAN: an hour without a ride has
+    no mean wait, and 0 would read as "nobody waited" -- pass `fill=None`
+    there, which reaches the chart as JSON null."""
     hrs, vals = _series(ts, series)
     by_hr = dict(zip(hrs, vals))
-    return list(range(24)), [by_hr.get(h, 0.0) for h in range(24)]
+    return list(range(24)), [by_hr.get(h, fill) for h in range(24)]
 
 
-def _ts_chart(ts, series, title, cid, kind, transform=None, height=210):
+def _ts_chart(ts, series, title, cid, kind, transform=None, height=210, fill=0.0):
     """Bar/line chart over `data.ts`, reindexed onto 0..23 (`_hours_0_23`).
     `transform`, if given, is applied to every value (e.g. seconds ->
-    minutes) after the 0-fill."""
+    minutes) after the fill.
+
+    `fill=None` leaves hours without a row EMPTY: Chart.js draws a null as a
+    gap in the line (spanGaps is off). A value with a gap on both sides has no
+    line segment to show it, so those points get a visible radius."""
     hrs, _vals = _series(ts, series)
     if not hrs:
         return None
-    hours, vals = _hours_0_23(ts, series)
+    hours, vals = _hours_0_23(ts, series, fill=fill)
     if transform is not None:
-        vals = [transform(v) for v in vals]
+        vals = [None if v is None else transform(v) for v in vals]
     ds = {"label": title, "data": vals, "__seq": True}
     if kind == "bar":
         ds["borderRadius"] = 4
@@ -388,6 +397,12 @@ def _ts_chart(ts, series, title, cid, kind, transform=None, height=210):
         ds["borderWidth"] = 2
         ds["pointRadius"] = 0
         ds["tension"] = 0.25
+        isolated = [v is not None
+                    and (i == 0 or vals[i - 1] is None)
+                    and (i == len(vals) - 1 or vals[i + 1] is None)
+                    for i, v in enumerate(vals)]
+        if any(isolated):
+            ds["pointRadius"] = [3 if iso else 0 for iso in isolated]
     cfg = {"type": kind, "data": {"labels": hours, "datasets": [ds]},
            "options": {"responsive": True, "maintainAspectRatio": False,
                        "plugins": {"legend": {"display": False}}}}
@@ -468,6 +483,28 @@ def _dist_chart(dist, series, title, cid, unit_div=1, height=210):
     return (title, cid, cfg, height)
 
 
+def _category_x(bins, v):
+    """x position of the value `v`, in category-index units, on a bar chart
+    whose categories are `bins` = [(lo, hi), ...] sorted by lo. Bar i is centred
+    on i and spans i - 0.5 .. i + 0.5.
+
+    The index is looked up in the bins that are actually drawn, not computed as
+    v / width: distributions.bin_fixed writes only populated bins, so a
+    histogram can start above 0 or have holes, and every missing bin shifts the
+    bars one category to the left of where v / width expects them. A value that
+    falls into such a hole sits on the boundary after the last drawn bin below
+    it; a value below the first bin sits on the left edge."""
+    idx = -1
+    for i, (lo, _hi) in enumerate(bins):
+        if lo <= v:
+            idx = i
+    if idx < 0:
+        return -0.5
+    lo, hi = bins[idx]
+    frac = (v - lo) / (hi - lo) if hi > lo else 0.5
+    return idx - 0.5 + min(1.0, max(0.0, frac))
+
+
 def _occ_chart(dist, cid, title="Besetzungs-Dekomposition", height=210):
     """Horizontal 100%-stacked bar (chart 9): rows = whichever of
     occ_segments/occ_time/occ_km exist, one dataset per occupancy level
@@ -500,9 +537,22 @@ def _occ_chart(dist, cid, title="Besetzungs-Dekomposition", height=210):
 def _modal_chart(kpis, cid, title="Modal Split", height=220):
     """Modal-split donut (chart 10) via the shared `render._donut` helper --
     one segment per modal_share_* mode, color follows the fixed MODE_SLOTS
-    assignment (`__slots`, null-safe), German labels, center total "100 %".
-    Pie/donut is allowed here per the 2026-07-16 user override."""
-    modes_df = kpis[kpis["kpi_name"].str.startswith("modal_share_")]
+    assignment (`__slots`, null-safe), German labels.
+    Pie/donut is allowed here per the 2026-07-16 user override.
+
+    The `*_incl_parcels` rows are left out: on a Shared-Use run kpis_long
+    carries every mode twice -- the pax-only share under the canonical name
+    and the parcel-contaminated modestats share under `<name>_incl_parcels`
+    (pax_only.apply_overrides) -- and drawing both gave twelve segments
+    adding up to 200 %.
+
+    The hole text is the SUM of the drawn segments, not a constant: a set of
+    shares that does not add up to 100 % (a mode missing from the CSV, or a
+    second set drawn on top) then reads "60 %" or "200 %" in the hole instead
+    of being labelled complete."""
+    names = kpis["kpi_name"].astype(str)
+    modes_df = kpis[names.str.startswith("modal_share_")
+                    & ~names.str.endswith(pax_only.INCL_SUFFIX)]
     if not len(modes_df):
         return None
     modes = [r["kpi_name"].replace("modal_share_", "") for _, r in modes_df.iterrows()]
@@ -510,7 +560,7 @@ def _modal_chart(kpis, cid, title="Modal Split", height=220):
     labels = [_MODE_LABELS_DE.get(m, m) for m in modes]
     color_marker = {"__slots": [MODE_SLOTS.get(m, 6) for m in modes]}
     return _donut(cid, title, labels, values, color_marker, height=height,
-                  center_label="100 %")
+                  center_label=_fmt_num(round(sum(values), 1)) + " %")
 
 
 def _iter_series(it, name):
@@ -635,12 +685,13 @@ def build_tab(data, uid, compact=False, map_block=None):
     c = _requests_chart(ts, "c_req_" + uid)
     if c:
         tag_charts.append(c)
-    for series, title, cid, kind, transform in [
-        ("drt_rejections", "Ablehnungen je Stunde", "c_rej_" + uid, "bar", None),
+    # fill: a count is 0 in an hour without a row, a mean does not exist there.
+    for series, title, cid, kind, transform, fill in [
+        ("drt_rejections", "Ablehnungen je Stunde", "c_rej_" + uid, "bar", None, 0.0),
         ("drt_wait_mean", "Mittlere Wartezeit je Stunde [min]", "c_wait_" + uid, "line",
-         lambda v: round(v / 60.0, 2)),
+         lambda v: round(v / 60.0, 2), None),
     ]:
-        c = _ts_chart(ts, series, title, cid, kind, transform=transform)
+        c = _ts_chart(ts, series, title, cid, kind, transform=transform, fill=fill)
         if c:
             tag_charts.append(c)
     toggle = None if compact else _feeder_toggle(ts, "c_feed_" + uid, "btn_feed_" + uid)
@@ -655,12 +706,15 @@ def build_tab(data, uid, compact=False, map_block=None):
         c = _dist_chart(dist, "drt_wait", "Wartezeit-Verteilung [min]", "c_wdist_" + uid, unit_div=60)
         if c:
             title, cid, cfg, height = c
+            wait_rows = dist[dist["series"] == "drt_wait"].sort_values("bin_lo")
+            wait_bins = [(float(lo), float(hi))
+                         for lo, hi in zip(wait_rows["bin_lo"], wait_rows["bin_hi"])]
             markers = []
             for kpi_name, label in [("wait_median", "Median"), ("wait_mean", "Ø"),
                                      ("wait_p95", "P95")]:
                 v = _kpi(kpis, kpi_name)
                 if v is not None:
-                    markers.append({"x": round(v / 60.0 - 0.5, 3), "label": label})
+                    markers.append({"x": round(_category_x(wait_bins, v), 3), "label": label})
             if markers:
                 cfg["options"]["plugins"]["vlines"] = {"lines": markers}
             dist_charts.append((title, cid, cfg, height))

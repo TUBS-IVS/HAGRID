@@ -25,7 +25,8 @@ import java.util.function.IntSupplier;
  * Python in Expat, unnoticed because nothing logged the exit code): the exit code of a failed
  * build is logged, Python runs with {@code -X faulthandler} so a native crash prints where it
  * happened, the log reader is joined so the last lines are not lost, and a build that exits
- * non-zero is tried once more. A timeout or a build that cannot start is not retried.
+ * non-zero is tried once more. A timeout, a build that cannot start and an interrupted wait
+ * are not retried.
  */
 public final class KpiDashboardTrigger {
 
@@ -37,6 +38,8 @@ public final class KpiDashboardTrigger {
     static final int TIMED_OUT = Integer.MIN_VALUE;
     /** {@link #runOnce} result when the process could not be started. */
     static final int NOT_STARTED = Integer.MIN_VALUE + 1;
+    /** {@link #runOnce} result when the waiting thread was interrupted; the build was terminated. */
+    static final int INTERRUPTED = Integer.MIN_VALUE + 2;
     private static final long READER_JOIN_MILLIS = 10_000;
 
     private KpiDashboardTrigger() {
@@ -69,13 +72,16 @@ public final class KpiDashboardTrigger {
     }
 
     /**
-     * Runs the command once and returns its exit code, or {@link #TIMED_OUT} / {@link #NOT_STARTED}.
-     * Every output line goes to {@code sink}; the reader is joined before returning, so the last
-     * lines of a crashing build are logged too. A non-zero exit code is logged (with its hex form,
-     * which is how Windows reports a native crash, e.g. 0xC0000005).
+     * Runs the command once and returns its exit code, or {@link #TIMED_OUT} / {@link #NOT_STARTED} /
+     * {@link #INTERRUPTED}. Every output line goes to {@code sink}; the reader is joined before
+     * returning, so the last lines of a crashing build are logged too. A non-zero exit code is
+     * logged (with its hex form, which is how Windows reports a native crash, e.g. 0xC0000005).
+     * If the calling thread is interrupted while it waits, the build process is terminated, the
+     * thread's interrupt flag is set again and {@link #INTERRUPTED} is returned.
      */
     static int runOnce(List<String> command, Path workDir, long timeoutMinutes, Consumer<String> sink) {
         Thread reader = null;
+        Process started = null;
         try {
             ProcessBuilder pb = new ProcessBuilder(command);
             pb.redirectErrorStream(true);
@@ -83,6 +89,7 @@ public final class KpiDashboardTrigger {
                 pb.directory(workDir.toFile());
             }
             Process p = pb.start();
+            started = p;
             reader = new Thread(() -> {
                 try (BufferedReader r = new BufferedReader(
                         new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
@@ -109,10 +116,18 @@ public final class KpiDashboardTrigger {
                         Integer.toHexString(code).toUpperCase(java.util.Locale.ROOT));
             }
             return code;
-        } catch (Exception e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
+        } catch (InterruptedException e) {
+            // The waiting thread was interrupted while the build was running (or while its log
+            // reader was being joined). Nobody waits for the build any more once this method
+            // returns, so end it here instead of leaving it running unobserved, and hand the
+            // interrupt on to the caller.
+            if (started != null) {
+                started.destroyForcibly();
             }
+            Thread.currentThread().interrupt();
+            LOG.warn("KPI dashboard build interrupted - the build process was terminated");
+            return INTERRUPTED;
+        } catch (Exception e) {
             LOG.warn("Could not start the KPI dashboard build: {}", e.toString());
             return NOT_STARTED;
         }
@@ -124,8 +139,9 @@ public final class KpiDashboardTrigger {
 
     /**
      * Runs {@code attempt} until it returns 0, at most {@code maxAttempts} times. Only a real
-     * non-zero exit code is retried - a timeout already cost the full budget and a build that
-     * cannot start will not start the second time either.
+     * non-zero exit code is retried - a timeout already cost the full budget, a build that
+     * cannot start will not start the second time either, and an interrupted wait means the
+     * caller is being stopped.
      *
      * @return {@code true} if an attempt returned 0
      */
@@ -138,7 +154,7 @@ public final class KpiDashboardTrigger {
                 }
                 return true;
             }
-            if (code == TIMED_OUT || code == NOT_STARTED) {
+            if (code == TIMED_OUT || code == NOT_STARTED || code == INTERRUPTED) {
                 return false;
             }
             if (i < maxAttempts) {

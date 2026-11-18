@@ -491,8 +491,9 @@ public class ModularTourDispatcher {
     /**
      * True if committing {@code tour} at {@code now} leaves every bin it would span within budget:
      * {@code projectedFreight(bin) + 1 <= profile.budget(bin, fleetSize, headroomShare)} for every
-     * bin from {@code binOf(now)} to {@code binOf(now + 2*RETOOLING_S + plannedDuration)}
-     * inclusive.
+     * bin from {@code binOf(now)} to {@code binOf(spanEnd(tour, now))} =
+     * {@code binOf(now + chainDuration(tour))} inclusive (until 2026-09-05 the span ended at
+     * {@code now + 2*RETOOLING_S + plannedDuration}; see {@link #chainDuration}).
      *
      * <p><b>Why the span and not just the current bin.</b> A commitment made at 08:00 occupies the
      * vehicle until ~11:30. A scalar cap can only ask "how many vehicles are on freight right
@@ -501,10 +502,12 @@ public class ModularTourDispatcher {
      *
      * <p><b>Span, not routed duration.</b> The occupancy booked on dispatch
      * ({@link #bookProjectedFreight}) uses the SAME expression, although by then the splicer has
-     * already returned a more accurate DRT-routed duration. Deliberate: booking a longer span than
-     * the one that was checked would let a tour pass the gate and then occupy bins the gate never
-     * looked at. Both sides use jsprit's car-network figure so that "what was checked" and "what
-     * was booked" are the same quantity.
+     * already returned the DRT-routed duration of this very dispatch. Deliberate: booking a
+     * different span than the one that was checked would let a tour pass the gate and then occupy
+     * bins the gate never looked at. Both sides go through {@link #spanEnd}, i.e. the chain
+     * duration estimated BEFORE the splice (learned from earlier iterations or the bootstrap
+     * bound, see {@link #chainDuration}), so that "what was checked" and "what was booked" are the
+     * same quantity.
      *
      * <p>{@code budget()} returns {@link Double#POSITIVE_INFINITY} for a bin the profile cannot
      * speak about (not bootstrapped, or never observed), so {@code x > POSITIVE_INFINITY} is false

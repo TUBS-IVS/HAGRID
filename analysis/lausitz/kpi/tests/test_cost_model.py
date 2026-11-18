@@ -140,6 +140,18 @@ def test_integrated_arm_emits_no_per_unit_cost():
     assert "cost_per_ride" not in out
 
 
+def test_integrated_arm_gate_stands_on_the_gross_parcel_count():
+    """The not-at-home overlay is a label, not a transport operation: the fleet
+    drove every served parcel. A gate on served MINUS overlay read "no freight"
+    whenever the two were equal, and the run then published cost_total /
+    drt_rides as EUR/ride with the whole freight operation inside."""
+    out = {r["kpi_name"]: r for r in
+           econ(_rows(parcels_served=400, parcels_missed_overlay=400),
+                meta=_Meta(scenario="DRT_MODULAR"))}
+    assert "cost_per_unit_separable" in out
+    assert "cost_per_ride" not in out
+
+
 def test_shareduse_arm_emits_no_per_unit_cost():
     """1c is a one-fleet arm like 1d, so it gets no EUR/ride either.
 

@@ -7,12 +7,14 @@ build_map_data() assembles:
   - drt.vehicles: per-vehicle tour polylines, bucketed by occupancy level
     (reuses geometry.py's polyline_runs/drop_collinear/douglas_peucker --
     Task 4/5), plus per-vehicle numbered pickup/dropoff stops.
-  - drt.pu / drt.do: fleet-wide pickup/dropoff dot layers (optionally
-    downsampled via the legacy n_sample lever).
-  - drt.service_area / drt.depots / drt.rail_stops: optional layers, each
-    independently and gracefully omitted (ASCII console note, never a raise)
-    when their source file/library is missing -- ports of
-    build_drt_dashboard.py:247-299.
+  - drt.pu / drt.do: fleet-wide pickup/dropoff points of the PASSENGER legs,
+    the source of the "Heatmap Einstiege/Ausstiege" layers (optionally
+    downsampled via the legacy n_sample lever). Parcel legs of a Shared-Use
+    run are left out here and kept in the per-vehicle stops above.
+  - drt.service_area / drt.depots: optional layers, each independently and
+    gracefully omitted (ASCII console note, never a raise) when their source
+    file/library is missing -- ports of build_drt_dashboard.py:247-299. There
+    is no rail-stop layer.
   - drt.cap: DRT vehicle capacity, read from the `system/drt_vehicle_capacity`
     KPI in kpis_long.csv (extract_drt sources it from the DVRP fleet file);
     DEFAULT_CAP only when that KPI is absent, which means the fleet file was
@@ -41,8 +43,12 @@ build_map_data() assembles:
         are the midpoint of the vehicle's nearest PRECEDING entered-link at
         that start time; a start with no known preceding link is skipped.
       - heat: entered-link counts over ALL freight vehicles (no carrier
-        match required, no exclusion filter), midpoint per link.
-      - depots: shared verbatim with drt.depots (same source list).
+        match required, no exclusion filter), midpoint per link. One layer
+        for the whole fleet: the LMD map's provider/carrier/vehicle
+        selectors filter tours and stops, not the heatmap.
+      - depots: shared verbatim with drt.depots (same source list). Written
+        to map_data.json, but render_maps draws depots on the DRT map only;
+        the LMD map has no depot layer.
 
 All emitted coordinates are [lat, lon], rounded to 5 decimals.
 """
@@ -54,6 +60,7 @@ from pyproj import Transformer
 
 import freight_classify
 import geometry
+import pax_only
 import run_paths
 
 TF = Transformer.from_crs("EPSG:25832", "EPSG:4326", always_xy=True)
@@ -177,8 +184,16 @@ def _load_legs(run_dir, prefix, n_sample):
 
 
 def _pu_do(legs):
+    """Pickup/dropoff points for the "Heatmap Einstiege/Ausstiege" layers --
+    passenger legs only. On a Shared-Use run the legs CSV also holds one leg
+    per parcel segment (person id `parcel_*`), all of them picked up at a
+    depot; drawn into a layer labelled boardings they put its hottest spots on
+    the depots. Same filter as timeseries.py and distributions.py; a no-op on
+    every other scenario. The per-vehicle stop badges (_attach_stops) keep the
+    parcel legs, with the parcel id in the tooltip."""
     if legs is None or legs.empty:
         return [], []
+    legs, _parcels = pax_only.split_parcels(legs, "personId")
     pu = [[la, lo] for la, lo in zip(legs["pu_lat"], legs["pu_lon"])]
     do = [[la, lo] for la, lo in zip(legs["do_lat"], legs["do_lon"])]
     return pu, do

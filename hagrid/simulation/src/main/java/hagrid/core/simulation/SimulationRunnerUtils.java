@@ -244,7 +244,10 @@ public final class SimulationRunnerUtils {
         long seed = anyLong(map.getOrDefault("seed", "1337"), "seed");
         // Modular dispatch gate (design D6) and jsprit tour cap (design D5, seconds). Same
         // parse/ctor pattern as chiThreshold; harmless defaults for every other concept.
-        double idleThreshold = nonNegDouble(map.getOrDefault("idleThreshold",
+        // shareDouble, not nonNegDouble: idleThreshold is a share in [0, 1] (1.0 = never-dispatch
+        // control arm), and NaN must fail here - it passes every "< 0 || > 1" range test and
+        // would make the gate "idleShare > NaN" false all day, a green run without any dispatch.
+        double idleThreshold = shareDouble(map.getOrDefault("idleThreshold",
                 Double.toString(hagrid.lausitz.modular.Modular.DEFAULT_IDLE_THRESHOLD)), "idleThreshold");
         int maxTourDuration = positiveInt(map.getOrDefault("maxTourDuration",
                 Integer.toString(hagrid.lausitz.modular.Modular.DEFAULT_MAX_TOUR_DURATION_S)), "maxTourDuration");
@@ -349,6 +352,14 @@ public final class SimulationRunnerUtils {
             } else if (studyArea != StudyArea.LAUSITZ_HOYERSWERDA) {
                 throw new IllegalArgumentException(
                         "concept '" + concept + "' requires studyArea=LAUSITZ_HOYERSWERDA, got " + studyArea);
+            }
+            // The parser default (150) is deliberately left as it is; this only makes its use
+            // visible. Lausitz runs are not converged at 150 iterations, 250 is their standard
+            // (METHODS-LOG 2.47).
+            if (!map.containsKey("maxIter")) {
+                LOG.warn("maxIter is not set for the Lausitz concept '{}' - using the parser default {}."
+                        + " Lausitz runs are not converged at 150 iterations, the Lausitz standard"
+                        + " is maxIter=250 (METHODS-LOG 2.47). Set maxIter explicitly.", concept, maxIter);
             }
         }
 
@@ -553,7 +564,10 @@ public final class SimulationRunnerUtils {
             java.util.List<org.matsim.api.core.v01.Coord> depots =
                     hagrid.lausitz.drt.DrtDepotReader.readCoords(java.nio.file.Path.of(cfg.getLmdDepotCsv()));
             double serviceEnd = 86400.0;       // matches LausitzDrtPreprocessor default
-            double returnWindow = 5400.0;       // last 90 min target depots
+            // The depot target switches on at serviceEnd - 5400 s (22:30). Only THAT rebalancing
+            // tick moves vehicles: MATSim's minServiceTime (3600 s default) excludes every vehicle
+            // at 23:00 and 23:30 (see ReturnToDepotTargetCalculator).
+            double returnWindow = 5400.0;
             // Depot parking capacity = even fleet split (matches the spawn distribution): each depot
             // zone absorbs at most ceil(fleet/depots) returning vehicles, so the end-of-day return
             // fills the nearest depot first and overflows to the next once full.
@@ -823,38 +837,77 @@ public final class SimulationRunnerUtils {
     }
 
     public static void printUsage() {
-        LOG.info("""
+        LOG.info(usageText());
+    }
+
+    /**
+     * The help text. Lists every key in {@link #KNOWN_KEYS} with the default
+     * {@link #parseScenario} applies; a key added there must be added here as well.
+     */
+    static String usageText() {
+        return """
             Usage:
               java hagrid.core.simulation.HAGRIDSimulationRunner <scenario> [<scenario> ...]
 
             Each <scenario> is comma-separated key=value:
               concept        (required) scenario concept name
               date           (required) yyyy-MM-dd
-              tag            version tag appended to run ID (optional, e.g. V1)
-              maxIter        MATSim iterations (default 150)
+              tag            version tag appended to run ID (optional, e.g. V1; required for
+                             drt_shareduse, and for drt_modular whenever openDepots is set)
+              maxIter        MATSim iterations (default 150; the Lausitz standard is 250 and
+                             must be set explicitly; 0 = routing only, LMD_BASELINE only)
               jspritIter     jsprit iterations (default 100)
               zoneCaching    true/false (default false)
-              zoneThreshold  metres (default 1500 when zoneCaching=true)
+              zoneThreshold  metres (default 1500 when zoneCaching=true, else 0)
               uTurnPenalty   score penalty per U-turn (default 1.0)
-              studyArea      HANNOVER or LAUSITZ_HOYERSWERDA (default HANNOVER)
+              studyArea      HANNOVER or LAUSITZ_HOYERSWERDA (default HANNOVER; Lausitz concepts
+                             default to LAUSITZ_HOYERSWERDA)
               fleetSize      DRT fleet size in vehicles (default 50; only used for DRT concepts)
               seed           MATSim global random seed (default 1337; vary for error-band replicates)
+              freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
+                             to the DRT fleet; ignored by drt_shareduse and drt_modular
+              kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard
+                             (analysis/lausitz/kpi/build_kpis.py) after the run
               writeDashboard true/false (default false) \u2014 generate dashboard after sim
               overwrite      true/false (default false) \u2014 allow replacing a COMPLETED run
                              (one with run_metadata.json) in the output directory; a crashed
                              run restarts without it
 
+            Integrated arms (drt_shareduse = 1c, drt_modular = 1d):
+              openDepots     comma-separated depot site names, or all (default all)
+
+            drt_shareduse (1c) only:
+              chiThreshold   max added drive time per parcel insertion in seconds (default 600.0;
+                             negative = gate closed, rejects every parcel)
+              noParcels      true/false (default false) \u2014 reference run without parcel agents
+
+            drt_modular (1d) only:
+              idleThreshold        idle share of the fleet above which freight may be dispatched,
+                                   0.0..1.0 (default 0.5; 1.0 = never dispatch)
+              maxTourDuration      jsprit tour-duration cap in seconds (default 12600)
+              maxJobsPerDistrict   job ceiling per delivery district before it is split
+                                   (default 300)
+              maxConcurrentFreight cap on vehicles committed to freight (default 0 = unlimited)
+              freightWindows       dispatch windows HH:MM-HH:MM[,HH:MM-HH:MM...]
+                                   (default: none = always open)
+              budgetMode           off or selfref (default off)
+              budgetSmoothing      iterations the passenger-load profile averages over (default 5)
+              budgetHeadroom       reserve as a share of fleet size, 0.0..1.0 (default 0.15)
+              budgetUrgencyLeadS   slack in seconds over which urgency ramps to the full reserve
+                                   (default 3600.0)
+
             Keys are case-sensitive; an unknown key or a key set twice aborts the launch.
 
             Note (DRT scenarios): the clipped network, clipped population, and fleet file must be
-              pre-generated (by DrtNetworkPreparer / PopulationClipper / DrtFleetGenerator) before
-              running a DRT concept; validateInputFiles() will report them missing otherwise.
+              pre-generated with hagrid.lausitz.drt.PrepareLausitzDrtInputs (same scenario specs
+              as this runner) before running a DRT concept; validateInputFiles() will report them
+              missing otherwise.
 
             Example (freight):
               concept=basecase,date=2025-05-13,tag=V1,maxIter=150,jspritIter=10000,writeDashboard=true
             Example (DRT):
-              concept=drt_baseline,date=2025-05-13,studyArea=LAUSITZ_HOYERSWERDA,fleetSize=20
-            """);
+              concept=drt_baseline,date=2025-05-13,studyArea=LAUSITZ_HOYERSWERDA,fleetSize=20,maxIter=250
+            """;
     }
 
     // ====================================================================

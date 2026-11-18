@@ -11,11 +11,19 @@ import java.util.function.ToDoubleFunction;
 /**
  * Time-switched rebalancing target: before {@code returnStart}, delegates to a
  * demand-based calculator (idle vehicles flow toward demand). From
- * {@code returnStart} onward, each depot zone pulls exactly its CAPACITY, so the
+ * {@code returnStart} onward, each depot zone asks for exactly its CAPACITY, so the
  * MinCostFlow relocator fills the nearest depot first and overflows to the next
  * once it is full — instead of an uncapped pull that legally parks the whole
- * fleet at one depot. Vehicles still serving at sim end stop at their last stop
- * and are handled by the KPI fallback (Task 6).
+ * fleet at one depot.
+ *
+ * <p><b>What this does in a Lausitz run.</b> MATSim only relocates idle vehicles with
+ * {@code serviceEndTime > now + minServiceTime} ({@code RebalancingUtils.groupRebalancableVehicles};
+ * {@code minServiceTime} is left at its default of 3600 s). With service end 86400 s, return
+ * start 81000 s and a rebalancing interval of 1800 s, exactly ONE rebalancing tick (22:30)
+ * moves vehicles toward the depots; at 23:00 and 23:30 every vehicle is excluded. The
+ * relocation target is the most central link of the depot's zone
+ * ({@code TargetLinkSelection.mostCentral}), not the depot link itself. Vehicles busy at
+ * that tick stay where their last stop is. No KPI fallback adds the missing return distance.
  */
 public final class ReturnToDepotTargetCalculator implements RebalancingTargetCalculator {
 

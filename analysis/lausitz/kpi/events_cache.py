@@ -60,6 +60,17 @@ def ensure_caches(run_dir, prefix):
         if not events.exists():
             # Pruned run (events deleted to save disk): the caches cannot be
             # checked against anything any more, and they are all that is left.
+            # The one thing a surviving stamp still proves is the filter
+            # version: a pair written by another CACHE_VERSION holds different
+            # lines and cannot be rebuilt here, so it is refused, not reused.
+            # No stamp at all (caches older than the stamp) stays reusable.
+            old = _read_stamp(stamp)
+            if isinstance(old, dict) and old.get("cache_version") != CACHE_VERSION:
+                raise RuntimeError(
+                    "[events_cache] " + prefix + ": caches were built with "
+                    "cache_version " + str(old.get("cache_version")) + ", this "
+                    "code expects " + str(CACHE_VERSION) + ", and the events "
+                    "file is gone -- cannot rebuild")  # ASCII only
             print("[events_cache] " + prefix + ": events file absent, "
                   "reusing caches unverified")  # ASCII only
             return drt, frt

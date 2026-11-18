@@ -23,7 +23,7 @@ class LmdDemandReaderTest {
         SimpleFeatureTypeBuilder b = new SimpleFeatureTypeBuilder();
         b.setName("demand");
         b.add("the_geom", Point.class);
-        b.add("id", Long.class);
+        b.add("str_idx", String.class);
         b.add("postal_cod", String.class);
         b.add("dhl_tag", Long.class);
         b.add("dhl_type", Long.class);
@@ -38,7 +38,7 @@ class LmdDemandReaderTest {
         Point p = gf.createPoint(new org.locationtech.jts.geom.Coordinate(x, y));
         SimpleFeatureBuilder fb = new SimpleFeatureBuilder(t);
         fb.add(p);
-        fb.add(id);
+        fb.add("seg_" + id);
         fb.add("02977");
         fb.add(dhlB2c);
         fb.add(dhlB2b);
@@ -75,5 +75,10 @@ class LmdDemandReaderTest {
         assertThat(grouped.get("hermes")).hasSize(2);
         assertThat(grouped.get("hermes")).allMatch(d -> d.getParcelType() == Delivery.ParcelType.B2C);
         assertThat(grouped.get("hermes")).allMatch(d -> d.getDeliveryMode() == Delivery.DeliveryMode.HOME);
+        // ids come from the PANDA segment key column str_idx (the export has no "id" column)
+        assertThat(grouped.get("dhl")).extracting(Delivery::getId)
+                .containsExactlyInAnyOrder("seg_1_B2B", "seg_1_B2C");
+        assertThat(grouped.get("hermes")).extracting(Delivery::getId)
+                .containsExactly("seg_1_B2C", "seg_2_B2C");
     }
 }

@@ -459,6 +459,27 @@ class ModularTourDispatcherTest {
     }
 
     @Test
+    @DisplayName("windows: a clock time outside hours 0..36 / minutes 0..59 is rejected, the bounds are accepted")
+    void windowClockRange() {
+        // 08:75 used to parse as 09:15 (8 h + 75 min) and 37:00 as 133200 s - typos read as times.
+        assertThatThrownBy(() -> Modular.parseWindows("08:75-11:00"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("out of range");
+        assertThatThrownBy(() -> Modular.parseWindows("08:00-11:60"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("out of range");
+        assertThatThrownBy(() -> Modular.parseWindows("08:00-37:00"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("out of range");
+        assertThatThrownBy(() -> Modular.parseWindows("08:00:60-11:00"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("out of range");
+
+        // the bounds themselves are valid, and in-range values parse to the same seconds as before
+        List<Modular.DispatchWindow> w = Modular.parseWindows("00:00-36:59,07:00:30-16:45");
+        assertThat(w.get(0).startS()).isEqualTo(0.0);
+        assertThat(w.get(0).endS()).isEqualTo(36 * 3600.0 + 59 * 60.0);
+        assertThat(w.get(1).startS()).isEqualTo(7 * 3600.0 + 30.0);
+        assertThat(w.get(1).endS()).isEqualTo(16 * 3600.0 + 45 * 60.0);
+    }
+
+    @Test
     @DisplayName("cap: at most maxConcurrentFreight vehicles hold freight at once; 0 = unlimited")
     void concurrencyCapLimitsDispatch() {
         Map<Id<DvrpVehicle>, DvrpVehicle> fleetVehicles = new LinkedHashMap<>();
@@ -807,8 +828,8 @@ class ModularTourDispatcherTest {
      * inside the lead window and strictly before the deadline, which is what makes the two halves
      * differ by slack alone.
      *
-     * <p><b>Bins.</b> The deadline is 74250 s (see {@link #bootstrapChainDurationIsPinned}), so
-     * the two probes at slack 3000 / 1500 sit at 71250 and 72750 and their spans reach 72600 and
+     * <p><b>Bins.</b> The deadline is 74358 s (see {@link #bootstrapChainDurationIsPinned}), so
+     * the two probes at slack 3000 / 1500 sit at 71358 and 72858 and their spans reach 72600 and
      * 74100 - bins 79 through 82. The fixture loads 78..85 so that no probe can be admitted for
      * the trivial reason that its bin was never observed (which is exactly how the first draft of
      * this test passed for the wrong reason).
@@ -968,9 +989,9 @@ class ModularTourDispatcherTest {
      * shape that killed {@code d1d_f130_bud}, from a different cause.
      *
      * <p>Longhand: the fleet's only vehicle ends service at 40000 s, the tour's {@code latestEnd}
-     * is 75600, and the chain is 1350 s. The cap is therefore 40000, the deadline 38650, and a
-     * tick at 38651 must expire the tour. Against {@code latestEnd} alone the deadline would be
-     * 74250 and the same tick would keep it pending for another ten hours.
+     * is 75600, and the chain is 1242 s. The cap is therefore 40000, the deadline 38758, and a
+     * tick at 38759 must expire the tour. Against {@code latestEnd} alone the deadline would be
+     * 74358 and the same tick would keep it pending for another ten hours.
      */
     @Test
     @DisplayName("chain: the deadline cap is min(latestEnd, serviceEnd), not latestEnd alone")
@@ -986,7 +1007,7 @@ class ModularTourDispatcherTest {
         // 1 s past min(75600, 40000) - 1242 = 38758
         at(d, 38759.0);
         assertThat(recorded(ModularTourEvent.Phase.EXPIRED))
-                .as("the only vehicle stops serving at 40000; a chain of 1350 s can no longer"
+                .as("the only vehicle stops serving at 40000; a chain of 1242 s can no longer"
                         + " finish, so the tour is dead even though latestEnd is hours away")
                 .extracting(ModularTourEvent::getTourId)
                 .containsExactly("dhl_t0");
@@ -1085,7 +1106,7 @@ class ModularTourDispatcherTest {
      *
      * <p>The standard fixture tour has a single stop ON the depot link with 240 s of service, so
      * the free-flow lower bound is {@code 2*RETOOLING_S + service + 0 travel = 2*420 + 240 = 1080}
-     * and the bootstrap estimate is {@code 1080 * 1.25 = 1350}. Written out rather than
+     * and the bootstrap estimate is {@code 1080 * 1.15 = 1242}. Written out rather than
      * recomputed: the derived helpers {@link #bootstrapChain} / {@link #bootstrapDeadline} compose
      * the same two ingredients the production code does, so without this assertion a change to
      * either would move every deadline in this file in lockstep and no test would notice.

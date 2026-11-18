@@ -17,7 +17,10 @@ import re
 import sys
 
 BS = chr(92)
-TAG_RE = re.compile(r'DRT_(?:BASELINE|SHAREDUSE|MODULAR)_\d+_[A-Za-z0-9_]+')
+# Run-ID prefixes = the scenario names that occur in hagrid-matsim-output/:
+# the three DRT arms, the Lausitz van baseline and the Hannover base case.
+TAG_RE = re.compile(r'(?:DRT_(?:BASELINE|SHAREDUSE|MODULAR)|LMD_BASELINE|BASECASE)'
+                    r'_\d+_[A-Za-z0-9_]+')
 HOME_RE = re.compile(r'(?i)[a-z]:/Users/[^/]+')
 # the checkout location of the repo itself: C:/Users/<u>/Documents/GitHub/HAGRID/ on Windows,
 # /home/<u>/HAGRID/ on the Lausitz VM -- same files, not a parameter difference

@@ -102,8 +102,10 @@ import java.util.function.ToIntFunction;
  *
  * <p><b>{@code tours_rejected_at_splice} is a diagnostic, not a bucket</b> (review Finding 3).
  * It counts tours the splicer refused at least once — see {@link ModularTourDispatcher} on why
- * that is a different failure from pending expiry (jsprit's car-network {@code plannedDuration}
- * vs. the actual DRT-routed completion plus approach leg). It is deliberately OUTSIDE the five
+ * that is a different failure from pending expiry (the chain duration estimated before a vehicle
+ * is chosen - learned or bootstrap, until 2026-09-05 jsprit's car-network {@code plannedDuration}
+ * - vs. the actual DRT-routed completion on the candidate vehicle, approach leg included). It is
+ * deliberately OUTSIDE the five
  * conservation identities and overlaps every one of their buckets: a rejected tour may be
  * dispatched later, may expire, or may sit pending at EOD. Read it against
  * {@code tours_dispatched}: a tour counted here that never reached DISPATCHED had the gate open
@@ -132,7 +134,8 @@ import java.util.function.ToIntFunction;
  * as uninterpretable as the pre-Finding-3 CSV was, and METHODS-LOG 2.18 records what that cost the
  * last time. {@link #notifyShutdown} therefore writes {@code budget_active} on EVERY run
  * (1 = the budget ran, 0 = {@code budgetMode=off}) and — only when it ran —
- * {@code budget_blocked_dispatches} and {@code budget_overrides_expiry}. The flag is what keeps
+ * {@code budget_blocked_dispatches}, {@code budget_overrides_expiry}, {@code budget_urgency_admits}
+ * (since 2026-09-05) and the {@code chain_ratio_*} rows. The flag is what keeps
  * "the budget was off" distinguishable from "the budget was on and never bound"; the counters'
  * exact semantics, including that the first counts ATTEMPTS and not tours, are stated at their
  * emission site. {@link ModularBudgetStats} explains how they cross the QSim/controler

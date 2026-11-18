@@ -165,9 +165,11 @@ public final class ModularTourConverter {
         // Every leg's expected transport time is summed here, INCLUDING the final leg back to the
         // depot (a tour's tourElements end on a leg, not an activity - Tour.Builder.scheduleEnd
         // stores "end" as a separate field, never appending it to tourElements; see Tour.java).
-        // Task 7's expiry formula (now + 2xRETOOLING_S + plannedDuration > latestEnd) is computed
-        // from this exact sum, so dropping the return leg would systematically UNDERSTATE
-        // plannedDuration and let an actually-too-late tour look dispatchable.
+        // Dropping the return leg would systematically UNDERSTATE plannedDuration. The sum is
+        // published as plannedDurationS on the DISPATCHED event. Until 2026-09-05 the dispatcher's
+        // expiry test (now + 2xRETOOLING_S + plannedDuration > latestEnd) was computed from it as
+        // well; since then that test uses ModularTourDispatcher.chainDuration (learned routed
+        // excursion or bootstrap bound) and no longer reads this value.
         //
         // Only Leg/ServiceActivity are handled here: Pickup/Delivery (CarrierShipment-based
         // activities) are silently skipped. That is safe TODAY because this codebase only ever

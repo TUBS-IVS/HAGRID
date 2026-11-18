@@ -14,22 +14,12 @@ import java.util.List;
  *   concept=basecase,date=2025-05-13,tag=V1,maxIter=150,jspritIter=10000,writeDashboard=true
  * </pre>
  *
- * <h3>Required keys</h3>
- * <ul>
- *   <li>{@code concept} — scenario concept name</li>
- *   <li>{@code date}    — simulation date (yyyy-MM-dd)</li>
- * </ul>
  *
- * <h3>Optional keys</h3>
- * <ul>
- *   <li>{@code tag}            — version tag appended to run ID (e.g. V1)</li>
- *   <li>{@code maxIter}        — MATSim iterations (default 150)</li>
- *   <li>{@code jspritIter}     — jsprit iterations (default 100)</li>
- *   <li>{@code zoneCaching}    — enable zone-based caching (default false)</li>
- *   <li>{@code zoneThreshold}  — zone caching threshold in m (default 1500 when enabled)</li>
- *   <li>{@code uTurnPenalty}   — score penalty per U-turn (default 1.0)</li>
- *   <li>{@code writeDashboard} — generate analysis dashboard after simulation (default false)</li>
- * </ul>
+ * <p>{@code concept} and {@code date} (yyyy-MM-dd) are required. The full list of keys with
+ * their defaults is kept in ONE place, the help text of
+ * {@link SimulationRunnerUtils#printUsage()} (run without arguments or with {@code --help});
+ * {@link SimulationRunnerUtils#parseScenario(String)} is where they are read. Keys are
+ * case-sensitive; an unknown key or a key set twice aborts the launch.
  */
 public class HAGRIDSimulationRunner {
 

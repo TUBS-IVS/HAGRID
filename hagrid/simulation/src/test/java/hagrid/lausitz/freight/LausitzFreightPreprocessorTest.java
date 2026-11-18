@@ -268,8 +268,8 @@ class LausitzFreightPreprocessorTest {
             }
             // Review Finding 2 (2026-07-28): runModular threads DELIVERY_DAY_START_S/END_S into BOTH
             // the vehicle window (asserted above) AND the service-start time window
-            // (buildSingleWindow's serviceTwStart/serviceTwEnd) - assert the latter too, or a
-            // regression leaving services at the baseline's 08:00-20:00 window would pass silently.
+            // (buildDistrict's serviceTwStart/serviceTwEnd) - assert the latter too, or a
+            // regression that dropped the service-window arguments would pass silently.
             c.getServices().values().forEach(s -> {
                 assertThat(s.getServiceStaringTimeWindow().getStart())
                         .isEqualTo(Modular.DELIVERY_DAY_START_S);
@@ -394,13 +394,65 @@ class LausitzFreightPreprocessorTest {
                 .doesNotContain(Id.createNodeId("pt_regio_1"), Id.createNodeId("pt_regio_2"));
     }
 
+    /**
+     * Arm link length of {@link #twoArmFixture} that puts the whole workload BETWEEN the 7h
+     * route-duration cap and the 8h vehicle window: 8 link traversals (out and back on both arms)
+     * at 46000 m / 13.9 m/s = 3309.35 s each = 26474.8 s, plus 6 stops of 120 s = 27194.8 s
+     * (7.55 h). 25200 s (cap) &lt; 27194.8 s &lt; 28800 s (window, see below).
+     */
+    private static final double ARM_LINK_BETWEEN_CAP_AND_WINDOW_M = 46_000.0;
+
     @Test
-    @DisplayName("routeWithDurationCap splits an over-7h workload into multiple tours (Hannover MaxRouteDuration)")
+    @DisplayName("routeWithDurationCap: the 7h route-duration cap - not the 8h vehicle window - splits a 7.55h workload")
     void durationCapForcesTourSplit() {
-        // Star network centred on a depot, two ~6h arms (east + west). Each arm alone fits the 7h cap;
-        // visiting BOTH in one tour is ~12h and cannot. With capacity deliberately non-binding, only the
-        // ~7h route-duration cap can force a split -> >=2 tours proves the constraint is applied.
-        // (Stock CarriersUtils.runJsprit would pack everything into a single ~12h tour within the 12h window.)
+        // Two limits could split a tour here: the route-duration cap (HAGRIDRouterUtils.MAXROUTEDURATION,
+        // 25200 s) and the vehicle's operating window, which LmdCarrierBuilder.build sets to
+        // start + MAXROUTEDURATION + 3600 s = 28800 s. The workload (27194.8 s, see
+        // ARM_LINK_BETWEEN_CAP_AND_WINDOW_M) fits the window but not the cap, and each arm alone
+        // (4 x 3309.35 s + 3 x 120 s = 13597.4 s) fits both. Capacity is non-binding (230 >> 6).
+        TwoArmFixture capped = twoArmFixture(ARM_LINK_BETWEEN_CAP_AND_WINDOW_M);
+        LausitzFreightPreprocessor.routeWithDurationCap(capped.carriers(), capped.net(), capped.types(),
+                /*jsprit*/ 50);
+        assertThat(capped.carrier().getSelectedPlan()).isNotNull();
+        assertThat(capped.carrier().getSelectedPlan().getScheduledTours())
+                .as("the 7h route-duration cap must split the 7.55h two-arm workload into >=2 tours")
+                .hasSizeGreaterThanOrEqualTo(2);
+        assertThat(capped.carrier().getAttributes().getAttribute("unassignedJobs"))
+                .as("the cap must split the workload, not drop stops").isEqualTo(0);
+
+        // Control arm - the proof that the split above is the cap's doing: the SAME fixture with the
+        // cap lifted to the window length (28800 s) is served by ONE tour, so the vehicle window
+        // alone does not split this workload.
+        TwoArmFixture control = twoArmFixture(ARM_LINK_BETWEEN_CAP_AND_WINDOW_M);
+        LausitzFreightPreprocessor.routeWithDurationCap(control.carriers(), control.net(), control.types(),
+                /*jsprit*/ 50, /*maxRouteDurationSeconds*/ 28800);
+        assertThat(control.carrier().getSelectedPlan()).isNotNull();
+        assertThat(control.carrier().getSelectedPlan().getScheduledTours())
+                .as("with the cap at 28800 s the 8h vehicle window alone must let ONE tour serve all stops")
+                .hasSize(1);
+        assertThat(control.carrier().getAttributes().getAttribute("unassignedJobs")).isEqualTo(0);
+
+        // Why 46 km and not a rounder 50 km: at 50 km the workload is 8 x 3597.12 s + 720 s =
+        // 29497.0 s, longer than the 8h window itself, so the tour is split with or without the
+        // 7h cap and the fixture would say nothing about the cap.
+        TwoArmFixture tooLong = twoArmFixture(50_000.0);
+        LausitzFreightPreprocessor.routeWithDurationCap(tooLong.carriers(), tooLong.net(), tooLong.types(),
+                /*jsprit*/ 50, /*maxRouteDurationSeconds*/ 28800);
+        assertThat(tooLong.carrier().getSelectedPlan().getScheduledTours())
+                .as("a 29497 s workload exceeds the 8h vehicle window - split even with the cap at 28800 s")
+                .hasSizeGreaterThanOrEqualTo(2);
+    }
+
+    /** Network, van type and routable single carrier of {@link #twoArmFixture}. */
+    private record TwoArmFixture(Network net, CarrierVehicleTypes types, Carrier carrier, Carriers carriers) {}
+
+    /**
+     * Star network centred on a depot with an east and a west arm of two links each
+     * ({@code armLinkM} long, 13.9 m/s), three one-parcel B2B stops per arm (120 s each), and one
+     * dhl carrier built by {@link LmdCarrierBuilder#build} with a single 08:00 wave. A tour serving
+     * both arms drives every arm link once in each direction: 8 link traversals + 6 stops.
+     */
+    private static TwoArmFixture twoArmFixture(double armLinkM) {
         Network net = NetworkUtils.createNetwork();
         Node c = NetworkUtils.createAndAddNode(net, Id.createNodeId("C"), new Coord(0, 0));
         Node depotNode = NetworkUtils.createAndAddNode(net, Id.createNodeId("D"), new Coord(0, -1));
@@ -410,10 +462,10 @@ class LausitzFreightPreprocessorTest {
 
         Node prevE = c, prevW = c;
         for (int i = 1; i <= 2; i++) {
-            Node e = NetworkUtils.createAndAddNode(net, Id.createNodeId("E" + i), new Coord(50000.0 * i, 0));
-            Node w = NetworkUtils.createAndAddNode(net, Id.createNodeId("W" + i), new Coord(-50000.0 * i, 0));
-            link(net, prevE, e); link(net, e, prevE);   // 50km links @ 13.9 m/s ~= 1h each
-            link(net, prevW, w); link(net, w, prevW);
+            Node e = NetworkUtils.createAndAddNode(net, Id.createNodeId("E" + i), new Coord(armLinkM * i, 0));
+            Node w = NetworkUtils.createAndAddNode(net, Id.createNodeId("W" + i), new Coord(-armLinkM * i, 0));
+            link(net, prevE, e, armLinkM); link(net, e, prevE, armLinkM);
+            link(net, prevW, w, armLinkM); link(net, w, prevW, armLinkM);
             prevE = e; prevW = w;
         }
 
@@ -426,10 +478,10 @@ class LausitzFreightPreprocessorTest {
 
         java.util.List<Delivery> deliveries = new java.util.ArrayList<>();
         for (int i = 1; i <= 3; i++) {
-            deliveries.add(Delivery.builder().id("e" + i).coordinate(new Coord(50000.0 * i, 0)).provider("dhl")
+            deliveries.add(Delivery.builder().id("e" + i).coordinate(new Coord(armLinkM * i, 0)).provider("dhl")
                     .parcelType(Delivery.ParcelType.B2B).amount(1)
                     .deliveryMode(Delivery.DeliveryMode.HOME).postalCode("02977").build());
-            deliveries.add(Delivery.builder().id("w" + i).coordinate(new Coord(-50000.0 * i, 0)).provider("dhl")
+            deliveries.add(Delivery.builder().id("w" + i).coordinate(new Coord(-armLinkM * i, 0)).provider("dhl")
                     .parcelType(Delivery.ParcelType.B2B).amount(1)
                     .deliveryMode(Delivery.DeliveryMode.HOME).postalCode("02977").build());
         }
@@ -438,16 +490,7 @@ class LausitzFreightPreprocessorTest {
                 net, new VehicleType[]{van}, 2, 15, List.of(8), new Random(1));
         Carriers carriers = new Carriers();
         carriers.addCarrier(carrier);
-
-        LausitzFreightPreprocessor.routeWithDurationCap(carriers, net, types, /*jsprit*/ 50);
-
-        assertThat(carrier.getSelectedPlan()).isNotNull();
-        // The decisive proof that the Hannover MaxRouteDurationConstraint is applied: a workload that an
-        // unconstrained jsprit would pack into ONE ~8h tour (within the 12h vehicle window) is forced into
-        // >=2 tours by the ~7h route-duration cap. Stock CarriersUtils.runJsprit produces a single tour here.
-        assertThat(carrier.getSelectedPlan().getScheduledTours())
-                .as("the ~7h route-duration cap must split the ~8h two-arm workload into >=2 tours")
-                .hasSizeGreaterThanOrEqualTo(2);
+        return new TwoArmFixture(net, types, carrier, carriers);
     }
 
     @Test
@@ -544,9 +587,73 @@ class LausitzFreightPreprocessorTest {
         assertThat((String) hermes.getAttributes().getAttribute("unassignedJobsAsString")).isEqualTo("[]");
     }
 
-    /** Adds a 50km, 13.9 m/s directed link (~1h travel) named {@code <from>_<to>}. */
-    private static void link(Network net, Node from, Node to) {
+    @Test
+    @DisplayName("warnUnassignedOnCacheHit: one WARN per carrier with unassigned stops, none for a clean carrier")
+    void warnsAboutUnassignedStopsOfAReplayedPlan() {
+        Carriers replayed = new Carriers();
+        Carrier dirty = org.matsim.freight.carriers.CarriersUtils.createCarrier(Id.create("dhl", Carrier.class));
+        dirty.getAttributes().putAttribute("unassignedJobs", 2);
+        dirty.getAttributes().putAttribute("unassignedParcels", 510);
+        dirty.getAttributes().putAttribute("unassignedJobsAsString", "[dhl_1, dhl_4]");
+        Carrier clean = org.matsim.freight.carriers.CarriersUtils.createCarrier(Id.create("hermes", Carrier.class));
+        clean.getAttributes().putAttribute("unassignedJobs", 0);
+        clean.getAttributes().putAttribute("unassignedParcels", 0);
+        clean.getAttributes().putAttribute("unassignedJobsAsString", "[]");
+        Carrier legacy = org.matsim.freight.carriers.CarriersUtils.createCarrier(Id.create("gls", Carrier.class));
+        replayed.addCarrier(dirty);
+        replayed.addCarrier(clean);
+        replayed.addCarrier(legacy);          // no attribute at all (file older than the attribute)
+
+        try (hagrid.core.util.LogCapture log =
+                     hagrid.core.util.LogCapture.of(LausitzFreightPreprocessor.class)) {
+            LausitzFreightPreprocessor.warnUnassignedOnCacheHit(replayed);
+            assertThat(log.warnings()).singleElement().satisfies(m ->
+                    assertThat(m).contains("dhl").contains("UNASSIGNED").contains("510")
+                            .contains("[dhl_1, dhl_4]"));
+        }
+    }
+
+    @Test
+    @DisplayName("run(): a cache hit repeats the UNASSIGNED warning that the jsprit run printed on the miss")
+    void cacheHitWarnsAboutUnassignedStops(@TempDir Path tmp) throws Exception {
+        StagedFixture fixture = stageLmdFixture(tmp);
+        // Same three points, but the second dhl stop carries 500 parcels against the fixture's only
+        // van type (capacity 165): jsprit can never insert it, so the routed plan has one unassigned job.
+        Path oversizeDemand = tmp.resolve("demand_oversize.shp");
+        LmdTestShapefiles.writeDemand(oversizeDemand,
+                new double[][]{{200, 100}, {800, 100}, {500, 900}},
+                new long[]{4, 500, 0}, new long[]{1, 0, 0}, new long[]{0, 0, 5});
+        Path cacheDir = tmp.resolve("jsprit-cache");
+        Path out1 = tmp.resolve("RUN_U1_lmd_carriers_routed.xml");
+        Path out2 = tmp.resolve("RUN_U2_lmd_carriers_routed.xml");
+        JarFingerprint.setOverrideForTests("test-fingerprint");
+        JspritPlanCache.resetJvmScenarioForTests();   // other tests in this JVM may have claimed it
+        try {
+            JspritCacheResult r1 = LausitzFreightPreprocessor.run(oversizeDemand.toString(),
+                    fixture.depotCsv().toString(), fixture.netFile().toString(), fixture.typesFile().toString(),
+                    out1.toString(), /*jspritIterations*/ 1, null, cacheDir);
+            assertThat(r1.status()).isEqualTo(JspritCacheResult.Status.MISS);
+
+            try (hagrid.core.util.LogCapture log =
+                         hagrid.core.util.LogCapture.of(LausitzFreightPreprocessor.class)) {
+                JspritCacheResult r2 = LausitzFreightPreprocessor.run(oversizeDemand.toString(),
+                        fixture.depotCsv().toString(), fixture.netFile().toString(),
+                        fixture.typesFile().toString(), out2.toString(), /*jspritIterations*/ 1, null, cacheDir);
+                assertThat(r2.status()).isEqualTo(JspritCacheResult.Status.HIT);
+                assertThat(log.warnings())
+                        .as("on a hit jsprit does not run - the preprocessor must repeat the warning itself")
+                        .anyMatch(m -> m.contains("dhl") && m.contains("UNASSIGNED") && m.contains("500"));
+            }
+            assertThat(Files.mismatch(out1, out2)).as("the warning only reads").isEqualTo(-1L);
+        } finally {
+            JarFingerprint.setOverrideForTests(null);
+            JspritPlanCache.resetJvmScenarioForTests();
+        }
+    }
+
+    /** Adds a 13.9 m/s directed link of {@code lengthM} metres named {@code <from>_<to>}. */
+    private static void link(Network net, Node from, Node to, double lengthM) {
         NetworkUtils.createAndAddLink(net, Id.createLinkId(from.getId() + "_" + to.getId()),
-                from, to, 50000, 13.9, 1800, 1);
+                from, to, lengthM, 13.9, 1800, 1);
     }
 }

@@ -361,14 +361,18 @@ Was von der damaligen Bound-Rechnung noch gilt:
   Kapsel, dort waere ein Anteil von 0 % die Behauptung, die Fracht sei
   emissionsfrei.
 - BEV-Arm: Elektrifizierung nur auf Emissionsebene (keine Reichweiten-/
-  Ladezeitrestriktion in der Sim); Reichweite als SWEEP ueber 150/200/
-  250 km, nicht als Pass/Fail. Befund ueber die Laeufe mit Freight-Touren:
-  laengste Tour 183 km, bei 250 km 0 % Ueberschreitung in jedem Lauf, bei
-  150 km 0-13.4 %. Freight-Elektrifizierung ist hier nicht
-  reichweitenbegrenzt.
+  Ladezeitrestriktion in der Sim); Reichweite als SWEEP ueber
+  `ev_range_km_{low,mid,high}` = 245.5 / 301.7 / 396.4 km (METHODS-LOG
+  2.56, siehe oben), nicht als Pass/Fail. Befund ueber die Laeufe mit
+  Freight-Touren: laengste Tour 183 km, also 0 % Ueberschreitung bei allen
+  drei Schwellen in jedem Lauf. Freight-Elektrifizierung ist hier nicht
+  reichweitenbegrenzt. Bis 2026-09-03 lief der Sweep ueber 150/200/250 km
+  (bei 150 km 0-13.4 % Ueberschreitung); Zeilen `ev_range_exceed_*_150/
+  _200/_250` in aelteren kpis_long.csv stammen aus diesem Stand.
   ACHTUNG, die DRT-Zeilen sind KEINE vergleichbare Groesse: eine Tour ist
   eine zusammenhaengende Schicht, ein DRT-Fahrzeugtag nicht - er enthaelt
-  lange STAY-Phasen, in denen geladen werden kann. Auf base10c stehen
+  lange STAY-Phasen, in denen geladen werden kann. Auf base10c standen bei
+  der damaligen 150-km-Schwelle
   3.2 % (Fracht, je Tour) neben 96.7 % (DRT, je Fahrzeugtag); daraus
   "DRT ist nicht elektrifizierbar" zu lesen waere falsch. Jede Flotte
   traegt ihre Einheit-Definition in der eigenen Provenance-Spalte. Die

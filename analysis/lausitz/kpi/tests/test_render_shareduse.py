@@ -39,7 +39,8 @@ def test_parcel_balance_chart_shows_every_channel():
     line = next(l for l in js.splitlines() if "c_s_parcels_s" in l)
     for label in ("Nachfrage", "per DRT", "zu Fuß", "Hoftor-Verwurf", "nicht zugestellt"):
         assert json.dumps(label) in line   # the chart config is JSON (ß -> ß)
-    assert "warnbanner" not in html.split("Paket-Bilanz", 1)[1].split("</h2>", 1)[0]
+    # a balance that adds up carries no warning (the broken twin is the next test)
+    assert "Paketbilanz geht nicht auf" not in html
 
 
 def test_parcel_balance_that_does_not_add_up_is_flagged():

@@ -13,7 +13,7 @@ set "JAR=target\hagrid-1.0-SNAPSHOT.jar"
 if not exist "%JAR%" ( echo JAR not found %JAR% & exit /b 1 )
 if not exist "hagrid-matsim-output\logs" mkdir "hagrid-matsim-output\logs"
 set "LOG=hagrid-matsim-output\logs\depot1c_chain.log"
-rem Standing 1c config: fleet 120 (8-seat pax DRT, parcels hitch-hike), 150 MATSim iters,
+rem 1c config of the 2026-08 depot campaign (NOT the current operating point): fleet 120 (8-seat pax DRT, parcels hitch-hike), 150 MATSim iters,
 rem delivery window 07:30-21:00 (standing convention since 2026-07-30, no key needed).
 rem chiThreshold=999999 = GATE OPEN. The spec (2026-08-17, D10 and section 7) names
 rem chiThreshold=-1 for "gate open" - that token is WRONG: ChiGateInsertionCostCalculator:169

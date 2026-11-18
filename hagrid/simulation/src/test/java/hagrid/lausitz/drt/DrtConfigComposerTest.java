@@ -70,6 +70,64 @@ class DrtConfigComposerTest {
     }
 
     @Test
+    @DisplayName("the drt ASC is copied from the pt ASC and drt gets no marginal utility of travelling")
+    void drtAscEqualsPtAsc() {
+        Config config = ConfigUtils.createConfig();
+        // A value != 0: with the default pt ASC of 0.0 a composer that never copied it would
+        // still leave drt at its own default of 0.0 and pass.
+        config.scoring().getModes().get(TransportMode.pt).setConstant(-1.3);
+        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml");
+
+        var drtParams = config.scoring().getModes().get(TransportMode.drt);
+        assertThat(drtParams.getConstant())
+                .as("drt ASC must equal the pt ASC of the base config").isEqualTo(-1.3);
+        assertThat(drtParams.getMarginalUtilityOfTraveling() == 0.0)
+                .as("drt marginalUtilityOfTraveling is 0 (composer writes -0.0), got %s",
+                        drtParams.getMarginalUtilityOfTraveling())
+                .isTrue();
+    }
+
+    @Test
+    @DisplayName("installModules: with fares composed and pt scoring present the PtAndDrtFareModule is installed")
+    void fareModuleInstalledWhenFaresComposed() {
+        Config config = ConfigUtils.createConfig();
+        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml");
+        org.matsim.contrib.vsp.pt.fare.PtFareConfigGroup ptFare = ConfigUtils.addOrGetModule(
+                config, org.matsim.contrib.vsp.pt.fare.PtFareConfigGroup.class);
+        org.matsim.contrib.vsp.pt.fare.FareZoneBasedPtFareParams zone =
+                new org.matsim.contrib.vsp.pt.fare.FareZoneBasedPtFareParams();
+        zone.setTransactionPartner("test zone");
+        zone.setDescription("test zone");
+        zone.setOrder(1);
+        zone.setFareZoneShp("zone.shp");
+        ptFare.addParameterSet(zone);
+
+        org.matsim.core.controler.Controler controler = new org.matsim.core.controler.Controler(
+                org.matsim.core.scenario.ScenarioUtils.createScenario(config));
+        try (hagrid.core.util.LogCapture log = hagrid.core.util.LogCapture.of(DrtConfigComposer.class)) {
+            DrtConfigComposer.installModules(controler);
+            assertThat(log.infos()).anyMatch(m -> m.contains("PtAndDrtFareModule installed"));
+            assertThat(log.warnings()).noneMatch(m -> m.contains("PtAndDrtFareModule NOT installed"));
+        }
+    }
+
+    @Test
+    @DisplayName("installModules: without composed fares the PtAndDrtFareModule is skipped, and that is warned")
+    void fareModuleSkippedWithoutFaresIsWarned() {
+        Config config = ConfigUtils.createConfig();
+        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml");
+
+        org.matsim.core.controler.Controler controler = new org.matsim.core.controler.Controler(
+                org.matsim.core.scenario.ScenarioUtils.createScenario(config));
+        try (hagrid.core.util.LogCapture log = hagrid.core.util.LogCapture.of(DrtConfigComposer.class)) {
+            DrtConfigComposer.installModules(controler);
+            assertThat(log.warnings()).anyMatch(m -> m.contains("PtAndDrtFareModule NOT installed")
+                    && m.contains("faresComposed=false") && m.contains("ptScoringParams=true"));
+            assertThat(log.infos()).noneMatch(m -> m.contains("PtAndDrtFareModule installed"));
+        }
+    }
+
+    @Test
     @DisplayName("configures demand-based MinCostFlow rebalancing with a square-grid zone system")
     void rebalancingAndZones() {
         Config config = ConfigUtils.createConfig();

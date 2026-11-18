@@ -23,9 +23,10 @@ import java.util.Optional;
 
 /**
  * Rebinds the DRT mode's {@link RebalancingTargetCalculator} to a
- * {@link ReturnToDepotTargetCalculator}: demand-based by day, depot-targeting in
- * the final window. Installed AFTER MultiModeDrtModule so it overrides the
- * default target-calculator binding.
+ * {@link ReturnToDepotTargetCalculator}: demand-based by day, depot-targeting from
+ * {@code returnStart} (effective at one rebalancing tick only, see
+ * {@link ReturnToDepotTargetCalculator}). Installed AFTER MultiModeDrtModule so it
+ * overrides the default target-calculator binding.
  */
 public final class ReturnToDepotRebalancingModule extends AbstractDvrpModeModule {
 

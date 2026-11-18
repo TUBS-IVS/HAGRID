@@ -30,8 +30,8 @@ import java.util.Map;
  * Shared-Use (cargo-hitching) composition for a DRT mode. This is the
  * CONTROLLER-scope half: per-request stop dwell and the 2D fleet capacity.
  *
- * <p>It overrides three bindings that {@code DrtModeModule}/{@code FleetModule}
- * install by default, so it MUST be added via {@code controler.addOverridingModule}
+ * <p>It overrides four bindings that {@code DrtModeModule}/{@code FleetModule} and the
+ * rebalancing module install by default, so it MUST be added via {@code controler.addOverridingModule}
  * AFTER {@code DrtConfigComposer.installModules} (the same override-ordering
  * mechanism {@code PtAndDrtFareModule} relies on):
  * <ul>

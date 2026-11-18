@@ -71,14 +71,17 @@ import java.util.Set;
  * never terminally rejected and lands in {@code segments_window_expired} together with segments
  * that failed for entirely different reasons. See {@link ChiGateStats}.</p>
  *
- * <p><b>Honest δ decomposition (I1):</b> a χ-starved parcel is NEVER terminally rejected -
+ * <p><b>Honest δ decomposition (I1):</b> a parcel the dispatcher does not insert - because χ
+ * blocked it or for any other reason - is NEVER terminally rejected -
  * it retries until its own delivery window closes, then drops silently on the retrieval path,
  * so {@code segments_rejected_final} captures only genuine hard rejects (which are ~always 0
- * for parcels). The real "χ cost" signal therefore lives in the undelivered remainder,
- * which is split at write time by each parcel's {@link SharedUse#WINDOW_END_ATTRIBUTE} against
- * the sim end: {@code segments_window_expired} (windowEnd &le; sim end = χ-starved past its
- * deadline) vs {@code segments_pending_open} (windowEnd &gt; sim end = the sim ended before the
- * deadline). The sim end is the QSim clock at mobsim end (a {@link MobsimBeforeCleanupListener}),
+ * for parcels). The undelivered remainder is therefore the place to look, and it is
+ * split at write time by each parcel's {@link SharedUse#WINDOW_END_ATTRIBUTE} against
+ * the sim end: {@code segments_window_expired} (windowEnd &le; sim end = never inserted before
+ * its deadline, for whatever reason) vs {@code segments_pending_open} (windowEnd &gt; sim end =
+ * the sim ended before the deadline). The bucket itself attributes no cause: it is NOT "the χ
+ * cost" (METHODS-LOG 2.46, 3.11); for attribution see the M6 paragraph above.
+ * The sim end is the QSim clock at mobsim end (a {@link MobsimBeforeCleanupListener}),
  * falling back to the last event seen; that last event alone misfiled segments as pending_open
  * whenever the mobsim ran on past the deadline without a DRT event (review 2026-10-02 #8).</p>
  *
@@ -448,8 +451,11 @@ public final class SharedUseKpiHandler implements
      * is answerable from the same file.
      *
      * <p><b>Limits.</b> Not a counterfactual: a higher χ accepts more parcels, changing vehicle
-     * states and shifting later minima. Only candidates that survived the insertion search's
-     * earlier feasibility filters and reached the cost calculator are seen. Segments that never
+     * states and shifting later minima. Only candidates that passed the insertion generator's
+     * capacity and pickup-slack filter are seen; the request's own latest pickup/arrival times and
+     * the slack of already scheduled requests are checked by the delegate AFTER the value is
+     * recorded, so a minimum can come from a candidate that was never feasible at any χ (see
+     * {@link ChiGateStats#recordEvaluation}). Segments that never
      * emitted a submission (router walk-fallback, C2/F5) are absent entirely — they have no
      * evaluation to record. {@code min_detour_s} is a DRIVE-only detour since 2026-08-13
      * (per-leg dwell subtraction, METHODS-LOG 2.35); files written by earlier runs understate it
@@ -551,7 +557,8 @@ public final class SharedUseKpiHandler implements
                 // lookups above, so there is no "window unknown" bucket any more: the split is
                 // purely deadline-passed vs sim-ended-first.
                 if (windowEnd <= simEndTime()) {
-                    t.segmentsWindowExpired++; // deadline passed within the sim = the real χ-cost bucket
+                    // deadline passed within the sim; cause not attributable here (METHODS-LOG 2.46, 3.11)
+                    t.segmentsWindowExpired++;
                     // M6 attribution: was χ ever implicated in this segment's failure at all?
                     // Necessary-not-sufficient (a segment blocked once early may have failed
                     // later for an unrelated reason), but a near-zero count is a clean

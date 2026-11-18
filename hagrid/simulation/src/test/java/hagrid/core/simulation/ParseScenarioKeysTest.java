@@ -57,4 +57,39 @@ class ParseScenarioKeysTest {
                 .containsExactly("hoy_sued", "lauta");
         assertThat(SimulationRunnerUtils.extractDashboardFlags(new String[]{spec})).containsExactly(true);
     }
+
+    @Test
+    @DisplayName("the help text names every known key")
+    void usageTextNamesEveryKnownKey() {
+        String usage = SimulationRunnerUtils.usageText();
+        for (String key : SimulationRunnerUtils.KNOWN_KEYS) {
+            // as a key at the start of its help line, not merely as a substring of another key's text
+            assertThat(usage)
+                    .as("key '%s' is accepted by parseScenario but missing from printUsage", key)
+                    .containsPattern("(?m)^\\s+" + java.util.regex.Pattern.quote(key) + "\\s");
+        }
+        assertThat(usage).contains("PrepareLausitzDrtInputs");
+    }
+
+    @Test
+    @DisplayName("a Lausitz concept without maxIter is parsed with the default 150, and that is warned")
+    void lausitzWithoutMaxIterWarns() {
+        try (hagrid.core.util.LogCapture log = hagrid.core.util.LogCapture.of(SimulationRunnerUtils.class)) {
+            HAGRIDSimulationConfig cfg = SimulationRunnerUtils.parseScenario(SPEC);
+            assertThat(cfg.getMaxIterations()).as("the default itself is unchanged").isEqualTo(150);
+            assertThat(log.warnings()).filteredOn(m -> m.contains("maxIter")).singleElement()
+                    .satisfies(m -> assertThat(m).contains("drt_modular").contains("150").contains("250"));
+        }
+    }
+
+    @Test
+    @DisplayName("no maxIter warning when maxIter is set, nor for a non-Lausitz concept")
+    void maxIterWarningIsSpecific() {
+        try (hagrid.core.util.LogCapture log = hagrid.core.util.LogCapture.of(SimulationRunnerUtils.class)) {
+            SimulationRunnerUtils.parseScenario(SPEC + ",maxIter=250");
+            SimulationRunnerUtils.parseScenario(SPEC + ",maxIter=150");
+            SimulationRunnerUtils.parseScenario("concept=basecase,date=2025-05-13");
+            assertThat(log.warnings()).noneMatch(m -> m.contains("maxIter"));
+        }
+    }
 }

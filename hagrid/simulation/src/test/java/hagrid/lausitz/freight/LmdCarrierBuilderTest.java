@@ -485,4 +485,59 @@ class LmdCarrierBuilderTest {
             assertThat(log.warnings()).isEmpty();
         }
     }
+
+    @Test
+    @DisplayName("buildDistrict: an unknown provider is warned once per provider and district, and the warning draws nothing")
+    void districtUnknownProviderFallsBackAndWarnsOnce() {
+        // "acme" appears in two stops (three parts, 70 parcels) - one warning, not one per part or parcel.
+        List<DeliveryDistrictBuilder.PooledStop> stops = List.of(
+                new DeliveryDistrictBuilder.PooledStop(new Coord(100, 100), 60,
+                        List.of(deliveryAt(100, 100, "dhl", 20, Delivery.ParcelType.B2C),
+                                deliveryAt(100, 100, "acme", 40, Delivery.ParcelType.B2C))),
+                new DeliveryDistrictBuilder.PooledStop(new Coord(900, 0), 30,
+                        List.of(deliveryAt(900, 0, "acme", 20, Delivery.ParcelType.B2C),
+                                deliveryAt(900, 0, "acme", 10, Delivery.ParcelType.B2B))));
+
+        try (hagrid.core.util.LogCapture log = hagrid.core.util.LogCapture.of(LmdCarrierBuilder.class)) {
+            Carrier c = LmdCarrierBuilder.buildDistrict("bez0", stops, DEPOT_LINK, net(),
+                    vanTypes(), 2, 15, new Random(1L), 27000.0, 75600.0, 27000.0, 75600.0);
+
+            assertThat(log.warnings()).singleElement().satisfies(m ->
+                    assertThat(m).contains("bez0").contains("acme").contains("90"));
+
+            // The RNG stream is the documented one (bias per provider in first-appearance order,
+            // then one draw per parcel): replay it on a fresh Random with the same seed. An extra
+            // draw for the warning would shift every value below.
+            Random r = new Random(1L);
+            double dhlBias = r.nextGaussian() * 2.5;
+            double acmeBias = r.nextGaussian() * 5.0;
+            assertThat(c.getAttributes().getAttribute("dailyDeliveryBiasByProvider"))
+                    .isEqualTo("dhl=" + dhlBias + ";acme=" + acmeBias);
+            double dhlRate = Math.max(0.0, Math.min(98.0, 94.0 + dhlBias));
+            double acmeRate = Math.max(0.0, Math.min(98.0, 90.0 + acmeBias));   // the 90 % fallback
+            int expectedMissed = 0;
+            for (double[] part : new double[][]{{20, dhlRate}, {40, acmeRate}, {20, acmeRate}, {10, 99.0}}) {
+                for (int i = 0; i < (int) part[0]; i++) {
+                    if (r.nextDouble() * 100.0 > part[1]) {
+                        expectedMissed++;
+                    }
+                }
+            }
+            assertThat((int) c.getAttributes().getAttribute("missedParcels")).isEqualTo(expectedMissed);
+        }
+    }
+
+    @Test
+    @DisplayName("buildDistrict: a district of known providers builds without a fallback warning")
+    void districtOfKnownProvidersIsQuiet() {
+        List<DeliveryDistrictBuilder.PooledStop> stops = List.of(
+                new DeliveryDistrictBuilder.PooledStop(new Coord(100, 100), 200,
+                        List.of(deliveryAt(100, 100, "dhl", 100, Delivery.ParcelType.B2C),
+                                deliveryAt(100, 100, "gls", 100, Delivery.ParcelType.B2C))));
+        try (hagrid.core.util.LogCapture log = hagrid.core.util.LogCapture.of(LmdCarrierBuilder.class)) {
+            LmdCarrierBuilder.buildDistrict("bez0", stops, DEPOT_LINK, net(),
+                    vanTypes(), 2, 15, new Random(1L), 27000.0, 75600.0, 27000.0, 75600.0);
+            assertThat(log.warnings()).isEmpty();
+        }
+    }
 }

@@ -246,7 +246,7 @@ Write-Log ("RUN produced {0}" -f $csv)
 $runDir = if ($DryRun) { '<dryrun>' } else { (Get-Item $csv).Directory.FullName }
 Write-Log ("STEP KPIS: build_kpis.py --run-dir {0}" -f $runDir)
 if (-not $DryRun) {
-    Push-Location (Join-Path $module 'analysis\kpi')
+    Push-Location (Join-Path $repo 'analysis\lausitz\kpi')
     try {
         & python -u build_kpis.py --run-dir $runDir 2>&1 | Add-Content -Path $log -Encoding utf8
         Write-Log ("STEP KPIS EXIT={0}" -f $LASTEXITCODE)

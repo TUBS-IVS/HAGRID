@@ -13,7 +13,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Writes tiny point demand shapefiles for LMD tests (columns match the PANDA schema subset). */
+/**
+ * Writes tiny point demand shapefiles for LMD tests. Columns are a subset of the PANDA export
+ * schema ({@code str_idx}, {@code postal_cod}, {@code <provider>_tag}, {@code <provider>_type});
+ * note that the real export truncates {@code hermes_type}/{@code amazon_type} to 10 characters.
+ */
 public final class LmdTestShapefiles {
     private LmdTestShapefiles() {}
 
@@ -26,7 +30,7 @@ public final class LmdTestShapefiles {
             // CRS is metadata-only in this synthetic test; safe to leave unset if HSQL is unavailable
         }
         tb.add("the_geom", Point.class);
-        tb.add("id", Long.class);
+        tb.add("str_idx", String.class);
         tb.add("postal_cod", String.class);
         tb.add("dhl_tag", Long.class);
         tb.add("dhl_type", Long.class);
@@ -40,7 +44,7 @@ public final class LmdTestShapefiles {
         for (int i = 0; i < xy.length; i++) {
             Point p = gf.createPoint(new Coordinate(xy[i][0], xy[i][1]));
             fb.add(p);
-            fb.add((long) (i + 1));
+            fb.add("seg_" + (i + 1));
             fb.add("02977");
             fb.add(dhlTag[i]);
             fb.add(dhlType[i]);

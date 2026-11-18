@@ -94,9 +94,11 @@ public final class ChiGateStats {
      *
      * <p><b>What it is not.</b> Not a counterfactual: a higher χ accepts more parcels, which
      * changes vehicle states and therefore shifts every later minimum. Per round it is a bound;
-     * over the run it is an approximation. It also only sees candidates that survived the
-     * insertion search's earlier feasibility filters (capacity, time windows) and reached the
-     * cost calculator at all.
+     * over the run it is an approximation. It only sees candidates that passed the insertion
+     * generator's capacity and pickup-slack filter. The request's own latest pickup/arrival times
+     * and the slack of already scheduled requests are checked by the delegate AFTER this record
+     * ({@code ChiGateInsertionCostCalculator.calculate} records first), so the minimum includes
+     * candidates that were never feasible at any χ.
      *
      * <p><b>Which value (2026-08-13, METHODS-LOG 2.35).</b> {@code detourOnly} is now the PER-LEG
      * residual, i.e. a drive-only detour. The two runs measured under the previous summed form

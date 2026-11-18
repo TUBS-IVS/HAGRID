@@ -72,9 +72,11 @@ public final class ModularTourEvent extends Event {
     }
     /**
      * @param plannedDurationS jsprit's car-network planned duration for this tour
-     *                         ({@code ModularFreightTour#plannedDuration()}) - the figure the
-     *                         dispatcher's pending-expiry pre-check is computed from (design
-     *                         §4.3/C4, METHODS-LOG 2.18).
+     *                         ({@code ModularFreightTour#plannedDuration()}). Reported for
+     *                         comparison with {@code routedDurationS}; until 2026-09-05 the
+     *                         dispatcher's pending-expiry pre-check was computed from it (design
+     *                         §4.3/C4, METHODS-LOG 2.18), since then that check uses the chain
+     *                         duration ({@code ModularTourDispatcher.chainDuration}) instead.
      * @param routedDurationS  the splicer's actual routed excursion length on the DRT network
      *                         ({@code ScheduledExcursion#routedDurationS()}) - always &gt;=
      *                         approach + service + return + 2x retooling (it includes the

@@ -116,8 +116,8 @@ def _tiles(data):
     v = _kpi(kpis, "freight_vehicles")
     if v is not None:
         t.append(_tile(_fmt_de(v), "Aktive Fahrzeuge",
-                        tip="Nicht ausgeschlossene (Low-Util) Lieferfahrzeuge ueber alle "
-                            "Carrier (freight_vehicles)."))
+                        tip="Alle Frachtfahrzeuge mit Tour (TimeDistance_perVehicle), inkl. "
+                            "Supply und Low-Util-Ausschluessen (freight_vehicles)."))
 
     # 2. Carrier [sub: carriers_delivery / carriers_supply]
     v = _kpi(kpis, "carriers")
@@ -239,10 +239,12 @@ def _tiles(data):
                             "Servicezeit an den Stopps)."))
 
     # 17. Kosten der Van-Flotte -- unified model (Lausitz) or the legacy
-    # jsprit plan cost (Hannover). Never both: the legacy rate overstates
-    # distance by ~70 % and understates the daily total by ~15 % (see the
-    # crosscheck_legacy_* rows in cost_parameters.csv), so the two numbers
-    # are not interchangeable and must not sit side by side.
+    # jsprit plan cost (Hannover). Never both: the legacy distance rate
+    # overstates by ~70 % (crosscheck_legacy_c_dist in cost_parameters.csv)
+    # and the daily totals differ by -5 ... +15 % across runs (legacy / C =
+    # 0.954 ... 1.148 over the 27 local baselines that carry both; b120rgs
+    # 9,740.64 / 9,055.88 = 1.076), so the two numbers are not
+    # interchangeable and must not sit side by side.
     v = _kpi(kpis, "cost_lmd_total")
     if v is not None:
         per_parcel = _kpi(kpis, "cost_per_parcel")

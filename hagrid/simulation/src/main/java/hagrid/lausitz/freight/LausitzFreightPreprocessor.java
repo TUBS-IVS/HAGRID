@@ -190,7 +190,11 @@ public final class LausitzFreightPreprocessor {
         //    routed carriers - or, on a cache hit, read the cached file at this very point and copy it.
         try {
             return cache.produce(in, keyBeforeReading, Path.of(carriersOut),
-                    cached -> new CarrierPlanXmlReader(new Carriers(), vehicleTypes).readFile(cached.toString()),
+                    cached -> {
+                        Carriers replayed = new Carriers();
+                        new CarrierPlanXmlReader(replayed, vehicleTypes).readFile(cached.toString());
+                        warnUnassignedOnCacheHit(replayed);
+                    },
                     target -> {
                         routeWithDurationCap(carriers, network, vehicleTypes, in.jspritIterations(),
                                 HAGRIDRouterUtils.MAXROUTEDURATION,
@@ -294,7 +298,11 @@ public final class LausitzFreightPreprocessor {
         //    and write - or, on a cache hit, read the cached file at this point and copy it.
         try {
             return cache.produce(in, keyBeforeReading, Path.of(carriersOut),
-                    cached -> new CarrierPlanXmlReader(new Carriers(), capsuleTypes).readFile(cached.toString()),
+                    cached -> {
+                        Carriers replayed = new Carriers();
+                        new CarrierPlanXmlReader(replayed, capsuleTypes).readFile(cached.toString());
+                        warnUnassignedOnCacheHit(replayed);
+                    },
                     target -> {
                         routeWithDurationCap(carriers, network, capsuleTypes, in.jspritIterations(),
                                 in.maxTourDurationSeconds());
@@ -404,11 +412,14 @@ public final class LausitzFreightPreprocessor {
      * ({@link HAGRIDRouterUtils#configureAlgorithm}), mirroring {@code hagrid.hannover.demand.Router#routeCarrier}.
      *
      * <p>This is the decisive difference from the stock {@code CarriersUtils.runJsprit}: the custom
-     * algorithm installs the {@link hagrid.core.routing.MaxRouteDurationConstraint} (~7h hard cap on route
+     * algorithm installs the {@link hagrid.core.routing.MaxRouteDurationConstraint} (7h hard cap on route
      * duration, {@code Priority.CRITICAL}) plus the driver-time time-window constraint. Without it the
-     * only limit on a tour is the vehicle's operating window (08:00-20:00), so jsprit packs delivery
-     * tours to ~12.5h — the unrealistic "12h shift" seen in the dashboard. With the cap, tours cluster
-     * around the Hannover ~7.5-8h shift and jsprit adds vehicles (INFINITE fleet) instead of overlong tours.
+     * only limit on a tour is the vehicle's operating window. When the cap was introduced that window
+     * was the whole 08:00-20:00 day, so jsprit packed delivery tours to ~12.5h — the unrealistic
+     * "12h shift" then seen in the dashboard. Today the window is wave start + 8h, capped at 21:00
+     * ({@link LmdCarrierBuilder#build}): 8h for the 08:00 wave, where the 7h cap is the tighter limit
+     * by one hour, and about 7h for the 14:00 wave, where the 21:00 end and the cap roughly coincide.
+     * jsprit adds vehicles (INFINITE fleet) instead of longer tours.
      */
     static void routeWithDurationCap(Carriers carriers, Network network,
                                      CarrierVehicleTypes vehicleTypes, int jspritIterations) {
@@ -472,8 +483,9 @@ public final class LausitzFreightPreprocessor {
     }
 
     /**
-     * Persists the jobs the best jsprit solution could NOT insert (e.g. infeasible under the 7h
-     * {@code MaxRouteDurationConstraint}, the 20:00 vehicle end, or a stop demand exceeding every van
+     * Persists the jobs the best jsprit solution could NOT insert (e.g. infeasible under the
+     * route-duration cap of {@code MaxRouteDurationConstraint}, the vehicle's latest end - Baseline:
+     * wave start + 8h, capped at 21:00; 1d: 21:00 - or a stop demand exceeding every vehicle
      * capacity) as carrier attributes, so they surface as a dashboard KPI instead of silently
      * disappearing from the tours while {@code numberOfParcels} still counts them as attempted.
      * Mirrors the legacy {@code Router} which logs {@code getUnassignedJobs()} per iteration.
@@ -483,6 +495,26 @@ public final class LausitzFreightPreprocessor {
                 solution.getUnassignedJobs().stream()
                         .map(com.graphhopper.jsprit.core.problem.job.Job::getId)
                         .toList());
+    }
+
+    /**
+     * Cache-hit counterpart of the WARN in {@link HAGRIDRouterUtils#recordUnassignedJobs}: on a hit
+     * jsprit does not run, so that warning would be missing from the console although the cached
+     * plan carries the same unassigned stops. Reads the {@code unassignedJobs} /
+     * {@code unassignedParcels} / {@code unassignedJobsAsString} attributes of the carriers the
+     * replay just read and logs them; it changes nothing.
+     */
+    static void warnUnassignedOnCacheHit(Carriers replayed) {
+        for (Carrier carrier : replayed.getCarriers().values()) {
+            if (carrier.getAttributes().getAttribute("unassignedJobs") instanceof Number jobs
+                    && jobs.intValue() > 0) {
+                LOG.warn("Carrier {} (plan served from the jsprit cache): jsprit left {} of {} stops"
+                                + " UNASSIGNED ({} parcels) - not driven by any tour: {}",
+                        carrier.getId(), jobs.intValue(), carrier.getServices().size(),
+                        carrier.getAttributes().getAttribute("unassignedParcels"),
+                        carrier.getAttributes().getAttribute("unassignedJobsAsString"));
+            }
+        }
     }
 
     public static void main(String[] args) {

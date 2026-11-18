@@ -12,9 +12,18 @@ import java.util.Comparator;
 
 /**
  * The U-Shift cargo capsule as a jsprit/carrier vehicle type (design D4: 7 depot groups,
- * ONLY the vehicle type swapped). Cost parameters are cloned from the largest van in the
- * existing LMD vehicle-types file so the jsprit objective stays comparable with the LMD
- * baseline instead of inventing new cost numbers; capacity is the 216-parcel capsule (D8).
+ * ONLY the vehicle type swapped). Three cost parameters are cloned from the largest van in the
+ * existing LMD vehicle-types file - {@code fixedCost}, {@code costsPerMeter} and
+ * {@code costsPerSecond} - so the jsprit objective stays comparable with the LMD baseline
+ * instead of inventing new cost numbers; capacity is the 216-parcel capsule (D8).
+ *
+ * <p>NOT cloned: the donor's cost-information attributes {@code costsPerSecondWaiting} and
+ * {@code costsPerSecondInService} ({@code lmd-vehicle-types.xml}: 10.0 and 0.0). The capsule
+ * carries neither, so jsprit prices waiting at 10 EUR/s for the Baseline vans and at 0 for the
+ * 1d capsule. This has no effect today: a 1d vehicle starts at the opening of the service time
+ * window (both {@link Modular#DELIVERY_DAY_START_S}), so no tour can arrive at a stop before
+ * its window opens and no waiting time arises. It would start to matter if the 1d vehicle start
+ * were ever moved ahead of the service window or the stops got individual windows.
  */
 public final class ModularVehicleTypes {
 

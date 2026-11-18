@@ -147,6 +147,24 @@ def test_per_vehicle_stops_carry_the_passenger_id(tmp_path):
     assert [s["person"] for s in stops if s["kind"] == "do"] == ["p1", "p2", "p3"]
 
 
+def test_parcel_legs_stay_out_of_the_boarding_heat_layers_but_keep_their_badges(tmp_path):
+    """Shared-Use: a parcel segment is a leg with a `parcel_*` person, picked up at a
+    depot. drt.pu / drt.do feed "Heatmap Einstiege/Ausstiege", so they carry passenger
+    legs only; the per-vehicle badges still show the parcel, named in the tooltip."""
+    parcel_row = ("180;30600;parcel_hoy_nord_12;r4;drt_veh_1;l1;864200;5705040;l2;864600;"
+                  "5705050;30;30700;50;300;280;0;0;0;0\n")
+    run = _make_run(tmp_path, legs_csv=LEGS_CSV + parcel_row)
+    veh_path, link_geo = _aligned_inputs()
+
+    data = maps.build_map_data(run, "MINI", veh_path=veh_path, link_geo=link_geo)
+
+    assert len(data["drt"]["pu"]) == 3          # the three passengers, not four legs
+    assert len(data["drt"]["do"]) == 3
+    stops = data["drt"]["vehicles"]["drt_veh_1"]["stops"]
+    assert [s["person"] for s in stops if s["kind"] == "pu"] == [
+        "p1", "p2", "p3", "parcel_hoy_nord_12"]
+
+
 def test_missing_optional_layers_are_absent_without_raising(tmp_path):
     # tmp_path has no input/hagrid-output siblings -> shp/depots are
     # absent. Must not raise, and the keys must be omitted.

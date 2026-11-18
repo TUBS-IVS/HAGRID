@@ -83,12 +83,59 @@ class KpiDashboardTriggerTest {
     }
 
     @Test
-    @DisplayName("runWithRetry does not retry a timeout or a build that cannot start")
+    @DisplayName("runWithRetry does not retry a timeout, a build that cannot start or an interrupted wait")
     void timeoutAndNotStartedAreNotRetried() {
-        for (int code : new int[] {KpiDashboardTrigger.TIMED_OUT, KpiDashboardTrigger.NOT_STARTED}) {
+        for (int code : new int[] {KpiDashboardTrigger.TIMED_OUT, KpiDashboardTrigger.NOT_STARTED,
+                KpiDashboardTrigger.INTERRUPTED}) {
             AtomicInteger calls = new AtomicInteger();
             assertThat(KpiDashboardTrigger.runWithRetry(() -> { calls.incrementAndGet(); return code; }, 2)).isFalse();
             assertThat(calls).hasValue(1);
+        }
+    }
+
+    @Test
+    @DisplayName("runOnce: an interrupt terminates the build, keeps the interrupt flag and returns INTERRUPTED")
+    void runOnceInterruptedTerminatesTheBuild(@org.junit.jupiter.api.io.TempDir Path tmp) throws Exception {
+        // A child JVM that prints one line and then sleeps far longer than the test may take
+        // (single-file source launch, so no helper class has to be on any classpath).
+        Path src = tmp.resolve("Sleeper.java");
+        java.nio.file.Files.writeString(src, "public class Sleeper { public static void main(String[] a)"
+                + " throws Exception { System.out.println(\"sleeper-started\"); Thread.sleep(600000); } }");
+
+        java.util.Set<Long> childrenBefore = ProcessHandle.current().children()
+                .map(ProcessHandle::pid).collect(java.util.stream.Collectors.toSet());
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        AtomicInteger code = new AtomicInteger(-12345);
+        java.util.concurrent.atomic.AtomicBoolean flagAfterReturn = new java.util.concurrent.atomic.AtomicBoolean();
+        Thread worker = new Thread(() -> {
+            code.set(KpiDashboardTrigger.runOnce(List.of(javaBin(), src.toString()), null, 5, line -> {
+                if (line.contains("sleeper-started")) {
+                    started.countDown();
+                }
+            }));
+            flagAfterReturn.set(Thread.currentThread().isInterrupted());
+        }, "kpi-trigger-under-test");
+        worker.start();
+        assertThat(started.await(120, java.util.concurrent.TimeUnit.SECONDS))
+                .as("the child JVM must be up before the interrupt").isTrue();
+        List<ProcessHandle> build = ProcessHandle.current().children()
+                .filter(h -> !childrenBefore.contains(h.pid())).toList();
+        assertThat(build).as("the running build is a child process of this JVM").isNotEmpty();
+
+        worker.interrupt();
+        worker.join(30_000);
+
+        assertThat(worker.isAlive()).as("runOnce must return promptly after the interrupt").isFalse();
+        assertThat(code).hasValue(KpiDashboardTrigger.INTERRUPTED);
+        assertThat(flagAfterReturn).as("the interrupt is handed on to the caller").isTrue();
+        // destroyForcibly is asynchronous: give the OS a moment, then the build must be gone.
+        for (ProcessHandle h : build) {
+            try {
+                h.onExit().get(30, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (java.util.concurrent.TimeoutException e) {
+                h.destroyForcibly();   // do not leave a 10-minute sleeper behind a failing test
+            }
+            assertThat(h.isAlive()).as("build process %s must be terminated", h.pid()).isFalse();
         }
     }
 

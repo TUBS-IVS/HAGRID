@@ -21,15 +21,16 @@ import java.util.Objects;
  *       (native-immediate rejection), so passenger KPIs stay identical to
  *       DRT_BASELINE — the pending machinery only ever holds parcels.</li>
  *   <li><b>Per-request delivery window (M5).</b> A parcel stops being retried once
- *       wall-clock passes its OWN {@code WINDOW_END_ATTRIBUTE} (absolute deadline:
- *       B2B 17:00 / B2C 20:00), even when the global {@code maxRequestAge} would
- *       still accept it. This makes "delivered within the window" a hard property:
- *       a B2B parcel can never be counted as delivered at 20:00, and δ (undelivered
- *       share) becomes a clean feasibility signal rather than a soft-window artefact.</li>
+ *       wall-clock passes its OWN {@code WINDOW_END_ATTRIBUTE} (absolute deadline,
+ *       uniformly 21:00 since 2026-07-30, see {@link SharedUse#WINDOW_END_S}), even when
+ *       the global {@code maxRequestAge} would still accept it. The window bounds the last
+ *       OFFER to the dispatcher, not the dropoff: a parcel inserted shortly before its
+ *       window end can be dropped off after it; {@link SharedUseKpiHandler} counts those
+ *       as {@code delivered_late}, not as delivered.</li>
  * </ul>
  *
- * <p>The window is enforced on BOTH queue paths, so "delivered within the window" holds
- * regardless of when wall-clock crosses the deadline relative to enqueue:
+ * <p>The window is enforced on BOTH queue paths, so no parcel is offered to the dispatcher
+ * after its window, regardless of when wall-clock crosses the deadline relative to enqueue:
  * <ul>
  *   <li>the re-add point ({@link #tryAddFailedRequest}) — a parcel is never (re-)enqueued
  *       once its window has passed; and</li>

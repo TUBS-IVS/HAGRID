@@ -44,15 +44,20 @@ def _bar(title, cid, pairs, height=210, horizontal=False, unit=""):
 
 def _stack100(title, cid, pairs, height=210):
     """One 100 % stacked bar -- for the delta decomposition, where the shares
-    are the statement and the absolute total is already a tile."""
-    kept = [(lab, val) for lab, val in pairs if val is not None]
+    are the statement and the absolute total is already a tile.
+
+    Each segment is its own dataset with its own categorical colour
+    (`__slot`, by position in `pairs`): the segments are told apart by the
+    legend alone, so they must not share the one sequential colour `__seq`
+    stands for."""
+    kept = [(i, lab, val) for i, (lab, val) in enumerate(pairs) if val is not None]
     if not kept:
         return None
     cfg = {
         "type": "bar",
         "data": {"labels": [""],
-                 "datasets": [{"label": lab, "data": [round(float(v) * 100, 2)], "__seq": True}
-                              for lab, v in kept]},
+                 "datasets": [{"label": lab, "data": [round(float(v) * 100, 2)], "__slot": i}
+                              for i, lab, v in kept]},
         "options": {"responsive": True, "maintainAspectRatio": False, "indexAxis": "y",
                     "scales": {"x": {"stacked": True, "max": 100}, "y": {"stacked": True}},
                     "plugins": {"legend": {"position": "bottom"}}},
@@ -72,8 +77,9 @@ def _tiles(data):
     if v is not None:
         t.append(_tile(_fmt_pct(v), "Zustellquote (operativ)",
                        tip="Zugestellt / Nachfrage, Not-at-home-Overlay NICHT abgezogen "
-                           "(armübergreifende Konvention, METHODS-LOG §2.21). Der Nettowert "
-                           "steht als delivery_rate_net_overlay in der KPI-Tabelle."))
+                           "(armübergreifende Konvention, METHODS-LOG §2.21). Das gewürfelte "
+                           "Overlay steht als parcels_missed_overlay in der KPI-Tabelle; eine "
+                           "Netto-Quote weist 1d nicht aus."))
 
     served, planned = _kpi(k, "parcels_served"), _kpi(k, "parcels_planned")
     if served is not None:

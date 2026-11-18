@@ -110,13 +110,13 @@ public final class LausitzDrtPreprocessor {
     }
 
     /**
-     * Extended entry point: produces drt-network, clipped plans and fleet (via the 10-arg
+     * Extended entry point: produces drt-network, clipped plans and fleet (via the 11-arg
      * overload), and additionally writes the rail-only filtered transit schedule + transit
      * vehicles when a raw schedule path is supplied.
      *
      * <p>Callers that do not need the rail artifacts can pass {@code null} (or a blank string)
      * for {@code rawSchedule}; in that case the schedule-filtering step is skipped and the
-     * existing 10-arg {@code run(...)} behaviour is preserved.</p>
+     * existing 11-arg {@code run(...)} behaviour is preserved.</p>
      *
      * @param rawNetwork        path to the full (un-clipped) MATSim network XML
      * @param rawPlans          path to the full passenger plans XML

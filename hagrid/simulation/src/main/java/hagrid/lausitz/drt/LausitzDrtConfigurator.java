@@ -255,16 +255,6 @@ public final class LausitzDrtConfigurator {
         return config;
     }
 
-    /**
-     * Configures SwissRailRaptor intermodal access/egress with both walk and DRT as feeder modes.
-     *
-     * <p>Uses {@code LausitzScenario.setExplicitIntermodalityParamsForWalkToPt} (public static,
-     * sets {@code useIntermodalAccessEgress=true} + {@code CalcLeastCostModePerStop} + walk param),
-     * then adds a DRT access/egress parameter set with the native Lausitz radius values. Also
-     * couples DRT {@code maxWalkDistance} to the transit router search radius so DRT acts as a
-     * proper rail feeder (mirrors {@code DrtAndIntermodalityOptions.configureDrtConfig} lines
-     * 140–158 verbatim).</p>
-     */
     /** Consumer-price deflation 2024→2021 (Destatis VPI 119.3/103.1), as in the native scenario. */
     private static final double PT_FARE_DEFLATION_2024_TO_2021 = 1.16;
 
@@ -309,6 +299,16 @@ public final class LausitzDrtConfigurator {
         ptFare.addParameterSet(germany);
     }
 
+    /**
+     * Configures SwissRailRaptor intermodal access/egress with both walk and DRT as feeder modes.
+     *
+     * <p>Uses {@code LausitzScenario.setExplicitIntermodalityParamsForWalkToPt} (public static,
+     * sets {@code useIntermodalAccessEgress=true} + {@code CalcLeastCostModePerStop} + walk param),
+     * then adds a DRT access/egress parameter set with the native Lausitz radius values. Also
+     * couples DRT {@code maxWalkDistance} to the transit router search radius so DRT acts as a
+     * proper rail feeder (mirrors {@code DrtAndIntermodalityOptions.configureDrtConfig} lines
+     * 140–158 verbatim).</p>
+     */
     private static void configureRailIntermodality(Config config) {
         ch.sbb.matsim.config.SwissRailRaptorConfigGroup srr =
                 ConfigUtils.addOrGetModule(config, ch.sbb.matsim.config.SwissRailRaptorConfigGroup.class);

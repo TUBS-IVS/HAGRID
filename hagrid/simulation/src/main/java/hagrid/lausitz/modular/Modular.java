@@ -117,20 +117,26 @@ public final class Modular {
      * the DRT network over the real stop sequence, both retoolings, all service times - but it
      * omits the approach leg from wherever the vehicle happens to be, and free flow is not
      * congested flow. This factor covers both. It is the only magic number this plan introduces
-     * and it binds only before a tour's FIRST observation, i.e. in practice only in iteration 0,
-     * where the fleet is fully idle at ~07:16 and no tour is anywhere near its deadline.
+     * and it binds only while no buffered iteration holds an observation of the tour (see "When
+     * it binds" below).
      *
-     * <p><b>MEASURED 2026-09-06, no longer a guess.</b> {@code d1d_f130_bud2} published
+     * <p><b>MEASURED 2026-09-06 on one arm.</b> {@code d1d_f130_bud2} published
      * {@code chain_ratio_p90 = 1.094} and {@code chain_ratio_max = 1.137} over 30 dispatches -
      * the observed {@code routedDurationS / minimumChainDurationS}. The original 1.25 was set
-     * blind and over-protected by ~10 %. 1.15 sits just above the observed maximum: still
-     * conservative, which is the direction that matters here (too small drops parcels, too large
-     * costs one early dispatch), but no longer an invention.
+     * blind; 1.15 sat just above the maximum observed in that arm.
      *
-     * <p>The over-protection was harmless in practice, since this factor binds only before a
-     * tour's FIRST observation - iteration 0, where the fleet is idle at ~07:16 and nothing is
-     * near its deadline. It is corrected because a guessed constant that has since been measured
-     * should not stay guessed, not because it changed a result.
+     * <p><b>Later arms exceed it.</b> {@code chain_ratio_p90} reaches 1.153
+     * ({@code d1d_f130_d30_s2337}); {@code chain_ratio_max} is 1.17-1.21 in several arms and
+     * 2.01 / 2.46 / 2.47 in {@code d1d_f120_d30_s3337}, {@code d1d_f130_d30_bud} and
+     * {@code d1d_f130_d30_s3337}. The bound omits the approach leg, so the ratio has no upper
+     * limit: a short tour with a long approach yields a large one. The factor is therefore NOT
+     * conservative for such tours - and too small is the direction that matters here (too small
+     * drops parcels, too large costs one early dispatch).
+     *
+     * <p><b>When it binds.</b> Whenever none of the last {@code k} buffered iterations dispatched
+     * the tour ({@link FreightChainProfile#estimate} returns NaN): in iteration 0, where the
+     * fleet is idle at ~07:16 and nothing is near its deadline, and also in any later iteration
+     * for a tour that went undispatched {@code k} iterations in a row.
      */
     public static final double CHAIN_BOOTSTRAP_FACTOR = 1.15;
 
@@ -152,8 +158,12 @@ public final class Modular {
      *
      * <p><b>The late window is bounded by the expiry envelope, not by taste.</b>
      * {@code ModularTourDispatcher} drops a pending tour once
-     * {@code now + 2*RETOOLING_S + plannedDuration > latestEnd}. With latestEnd =
-     * {@link #DELIVERY_DAY_END_S} (21:00) and a full 3.5 h tour that puts the last admissible
+     * {@code now + chainDuration > min(latestEnd, latest service end in the fleet)}, where
+     * {@code chainDuration} is the tour's learned DRT-routed excursion length
+     * ({@link FreightChainProfile}) or, before its first observation, the free-flow lower bound
+     * times {@link #CHAIN_BOOTSTRAP_FACTOR}. Until 2026-09-05 the test was
+     * {@code now + 2*RETOOLING_S + plannedDuration > latestEnd}, which for latestEnd =
+     * {@link #DELIVERY_DAY_END_S} (21:00) and a full 3.5 h tour put the last admissible
      * dispatch at 17:16; measured vehicle binding was 3.85 h median / 4.36 h max, i.e. 16:38 in
      * the worst case. A second window opening later than that does not shift work into the
      * evening - it expires it. Verify {@code tours_expired_pending == 0} after any change here.
@@ -178,15 +188,25 @@ public final class Modular {
         return java.util.List.copyOf(out);
     }
 
-    /** "HH:MM" (or "HH:MM:SS") -> seconds after midnight. */
+    /**
+     * "HH:MM" (or "HH:MM:SS") -> seconds after midnight. Hours 0..36 (a MATSim day may run past
+     * midnight), minutes and seconds 0..59; anything else is a typo such as {@code 08:75} and is
+     * rejected rather than silently read as another time.
+     */
     private static double parseClock(String hhmm) {
         String[] p = hhmm.split(":");
         if (p.length < 2 || p.length > 3) {
             throw new IllegalArgumentException("expected HH:MM, got: " + hhmm);
         }
         try {
-            double s = Integer.parseInt(p[0]) * 3600.0 + Integer.parseInt(p[1]) * 60.0;
-            return p.length == 3 ? s + Integer.parseInt(p[2]) : s;
+            int h = Integer.parseInt(p[0]);
+            int m = Integer.parseInt(p[1]);
+            int sec = p.length == 3 ? Integer.parseInt(p[2]) : 0;
+            if (h < 0 || h > 36 || m < 0 || m > 59 || sec < 0 || sec > 59) {
+                throw new IllegalArgumentException("time out of range (hours 0..36, minutes and"
+                        + " seconds 0..59): " + hhmm);
+            }
+            return h * 3600.0 + m * 60.0 + sec;
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("non-numeric time: " + hhmm, e);
         }

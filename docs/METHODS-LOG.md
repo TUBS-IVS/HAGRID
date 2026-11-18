@@ -19,6 +19,10 @@ jsprit-Rauschboden betrifft 1c, 1d *und* das Emissions-Paper.
 Erledigtes, das ändert *wie eine Zahl zu lesen ist*, steht in **beiden**: Nachweis in
 BACKLOG-DONE, Konsequenz für die Zahl hier.
 
+BACKLOG, BACKLOG-DONE und PAPER-RUNS sind seit 2026-11-03 lokale Arbeitsdateien (nicht
+versioniert, ebenso `tools/jsprit-cache-proof.{ps1,sh}`). Verweise von hier dorthin lösen nur in
+einem Arbeits-Checkout auf, nicht im öffentlichen Repo.
+
 **Status-Marken:** `trägt` = gemessen/belegt und über dem Rauschen · `vorläufig` = gesetzt, aber
 noch nicht belegt · `zurückgezogen` = war ein Befund, ist keiner mehr · `offen` = Entscheidung
 steht aus.
@@ -122,7 +126,7 @@ einen gibt — den Reproduktionspfad. _Zuletzt aktualisiert: 2026-10-27._
 - **Einheitliches Lieferfenster 07:30–21:00 für ALLE DREI Arme** — User-Entscheidung · 2026-07-29,
   auf die Baseline erweitert 2026-07-30 · umgesetzt 2026-07-30
   1d fuhr 07:30–21:00 schon (C4). 1c und die **Baseline** sind nachgezogen; eine einzige Konstante
-  (`hagrid.integrated.DeliveryDay`) ist jetzt die Quelle für alle drei, weil pro-Szenario-Konstanten
+  (`hagrid.lausitz.DeliveryDay`, vor dem Repo-Umbau `hagrid.integrated.DeliveryDay`) ist jetzt die Quelle für alle drei, weil pro-Szenario-Konstanten
   genau das Auseinanderdriften einladen, das hier aufgefallen ist.
   **Vorher standen drei verschiedene Fenster im Code:**
 
@@ -368,12 +372,21 @@ einen gibt — den Reproduktionspfad. _Zuletzt aktualisiert: 2026-10-27._
   `localdepots_stagger_c100`). Berichtet wird die Kurve über 150/200/250 km. **Befund:**
   Freight-Elektrifizierung ist in der Lausitz nicht reichweitenbegrenzt — als falsifizierbare
   Aussage, nicht als leeres Häkchen.
+  _Annotation 2026-11-17: Die Schwellen 150/200/250 km sind überholt. Seit 2026-09-03 läuft der
+  Sweep über 245,5/301,7/396,4 km aus belegten Fahrzeugen (§2.56); an allen drei liegt die
+  Überschreitung der Frachttouren bei 0 %. Der Befund bleibt, die „Trennschärfe bei ~150 km“
+  beschreibt die alten Schwellen._
 
 - **Systemgrenze: Well-to-Wheel quantitativ** — `trägt` · 2026-07-28
   Appendix 4 ist strikt TTW + Abrieb, **keine Vorkette/LCA**. WTT über EC-Kurve × externe
   Faktoren (JEC WTW v5 bzw. DIN EN 16258/GLEC für Diesel, UBA-Strommix für BEV; Pipeline-Hook
   `WTT_CO2E_G_PER_MJ` existiert). Fahrzeug-/Batterie-Lebenszyklus (Cradle-to-Grave) nur
   **qualitativ** im PB-Kontext (Novel Entities) — volle LCA sprengt 6 Seiten (§4.4).
+  _Annotation 2026-11-17: „nur qualitativ“ gilt nicht mehr. Der KPI-Bau schreibt seit 2026-09-16
+  einen Cradle-to-Grave-Aufschlag je km als eigene Zeilen `*_co2e_ctg` (`extract_emissions.ctg_rows`,
+  Raten `ctg_g_per_km_*` mit Herleitung in `analysis/lausitz/kpi/data/emep_supplement.csv`). Er
+  steht neben `*_co2e_wtw` und ist dort nie eingerechnet. Ein eigener Methods-Log-Eintrag zu
+  Herleitung und Belastbarkeit der Raten fehlt noch._
 
 - **EV = Faktorsatz-Switch im Postprocessing, kein Sim-Rerun** — `trägt` · 2026-07-28
   Auspuff→0, BEV-EC-Kurve × Netzintensität statt Diesel-Pfad, Non-Exhaust-Korrektur,
@@ -399,6 +412,15 @@ einen gibt — den Reproduktionspfad. _Zuletzt aktualisiert: 2026-10-27._
 - **Berichtsregel für km-basierte KPIs: ≥10 Sim-Runs, Mittelwert + Min/Max** — `trägt` · 2026-07-28
   Ersetzt die frühere 3–5-Seed-Empfehlung. Begründung: §2.1 (Rauschboden) + §2.2 (Iterationskosten).
 
+- **Berichtsregel für Paketausfälle: absolute Zahlen nie aus einem Einzellauf** — `trägt` ·
+  festgesetzt 2026-11-17 (vorher BACKLOG-Punkt). Die Zahl nicht zugestellter Pakete streut über
+  MATSim-Seeds mit einem Variationskoeffizienten von **19,3 %** (258–399 bei n=5), die Zustellquote
+  nur mit 1,1 % (§2.52). Daraus folgt: Aussagen der Form „χ kostet N Pakete“ oder „Arm A verliert
+  N Pakete mehr als Arm B“ nur als Mittel über einen Seed-Fächer mit Spannweite. Aus einem
+  Einzellauf wird die **Quote** berichtet, nicht die Zahl. Gilt für Paper-Tabellen und für
+  Dashboard-Kacheln mit absoluten Ausfallzahlen. Die 19,3 % sind eine Untergrenze, weil der Fächer
+  die Paketpopulation festhält (§2.52, Limitation 1).
+
 - **jsprit-Ergebnis-Cache für den Lausitz-LMD-Vorlauf** — `trägt` · 2026-10-02, Commits `88a71f0`…`afa6e4d` (Spec/Plan 2026-10-01, unversioniert)
   - **Was:** Ein Lauf übernimmt das Ergebnis der jsprit-Suche nur bei identischem Schlüssel. In den Schlüssel gehen ein:
     - der Inhalt aller fünf Eingabedateien, bei Shapefiles samt Begleitdateien;
@@ -421,7 +443,7 @@ einen gibt — den Reproduktionspfad. _Zuletzt aktualisiert: 2026-10-27._
   - **Laufzeit:** Der Baseline-Treffer braucht 8 statt 78 min für Vorlauf plus 2 Iterationen; der jsprit-Vorlauf allein dauerte 4.218 s.
   - **Bedienung:** Schalter `-Dhagrid.jsprit.cache=on|off|verify`, Standard `on`. Der Status je Lauf steht in `run_metadata.json` (`jsprit_cache`, `jsprit_cache_key`, `jsprit_cache_source_run`).
   - **Grenzen:** Der Nachweis gilt je Maschine und JAR. Ein JAR aus einem neueren Stand rechnet beim ersten Lauf neu.
-  - **Produktionsnachweis auf allen vier Maschinen (02./03.11.)**, ein JAR (`40cdc9b`, SHA-256 `c74327c7…`), echte Paper-Baseline (Flotte 120, `jspritIter=100`, Freight) mit 2 MATSim-Iterationen, Skript [tools/jsprit-cache-proof.ps1](../tools/jsprit-cache-proof.ps1) bzw. `.sh`:
+  - **Produktionsnachweis auf allen vier Maschinen (02./03.11.)**, ein JAR (`40cdc9b`, SHA-256 `c74327c7…`), echte Paper-Baseline (Flotte 120, `jspritIter=100`, Freight) mit 2 MATSim-Iterationen, Skript `tools/jsprit-cache-proof.ps1` bzw. `.sh` (lokal, nicht versioniert):
 
     | Maschine | OS / Java | `miss` | `hit` | `verified` |
     |---|---|---|---|---|
@@ -1033,7 +1055,7 @@ Sowohl der Splicer-/Return-to-Depot-Koexistenzbeweis (`ModularEndToEndTest`) als
 θ=1,0-Kontrollarm (`ModularControlArmTest`, zweites Testpaar) laufen mit einer
 **fixture-getunten** Rebalancing-Konfiguration — 300-m-Zonenzellen und Rückkehr-Start 10:00 —,
 nicht der Produktionskonfiguration (2000 m Zellgröße, Rückkehr-Start **22:30**,
-`serviceEnd − returnWindow = 86400 − 5400 = 81000 s`, `SimulationRunnerUtils.java:340-347`).
+`serviceEnd − returnWindow = 86400 − 5400 = 81000 s`, `hagrid/core/simulation/SimulationRunnerUtils.java:566-575`).
 Grund: das kleine
 Test-Gitter deckt nur ~900 × 900 m ab; bei 2000 m Zellgröße ist das eine einzige Zone, und der
 Min-Cost-Flow-Rebalancer kann dann grundsätzlich nichts mehr verlagern — die Koexistenz-Assertion
@@ -1131,7 +1153,7 @@ zwei Aussagen oben sind zu stark.** Der Kern-Fix trägt (Fenstergrenzen `[a,b)` 
 Java-Emissionspunkte verifiziert, Baseline bitgleich), aber:
 
 1. **„Unkorrigierbar" ist faktisch falsch — richtig ist „nicht korrigiert".** Fracht-*Drives*
-   sind echte DVRP-Fahrten mit `LinkEnterEvent`s (`ModularTourScheduler.java:151,161,171`) —
+   sind echte DVRP-Fahrten mit `LinkEnterEvent`s (`ModularTourScheduler.java:197,207,217`) —
    exakt die Events, aus denen MATSims `DrtVehicleDistanceStats` die kontaminierten Zahlen
    überhaupt erzeugt; das Repo rekonstruiert Link-Distanzen selbst schon zweimal
    (`geometry.reconstruct_drt_paths`, `drt-headline/build_vehicle_tours.py` — Skript geloescht
@@ -2075,6 +2097,14 @@ Eingabedatei würde von einem Folgelauf derselben Kette still aufgegriffen.
 laufen → **keine Seed-Replikate auf der überholten Datei kaufen.** Ein Lauf je Kandidat
 (θ=0,10 und 0,15) auf dem aktuellen Stand erledigt „Gewinner-θ-Rerun" und „Demand-Sync"
 zusammen und ist dann erstmals gepaart gegen `basew21`.
+
+**Annotation 2026-11-17 — der Sync ist erledigt (seit 2026-08-25).** Per SHA256 nachgeprüft: alle
+fünf Shapefile-Teile der aktiven Nachfrage sind auf dem Dev und in jedem Sim-Checkout (`HAGRID`,
+`HAGRID-head`, `HAGRID-n5`, `HAGRID-n5d10`, `C:\hbus`) bytegleich, `.dbf` = `FDAC2435…`
+(`level_central`). Der alte Sim-Stand liegt dort als `_pre-sync-2026-08-25` (`BC86ECC5…`). Damit
+fahren alle Läufe seit dem 25.08. dieselbe Nachfrage, belegt auch durch den bitgleichen
+Dev↔Sim-Lauf vom 10.09. (6.052 Pakete auf beiden). Offen bleibt nur der Anschluss an die älteren
+Sim-Läufe vor dem 25.08. (die alte θ-Kurve), und der ist durch die 1d-Kampagne ab September überholt.
 
 ### 2.31 1c: der χ-Zuordnungszähler saturiert — „alle verfallenen Segmente χ-geblockt" ist informationslos
 
@@ -3077,19 +3107,26 @@ die daneben zitierte Quote, mit der sie sich nicht verrechnen ließen. Zurückge
 Der Mechanismus trägt: die Ausfälle bleiben streng auf die größten Segmente konzentriert, und von
 den fünf verbliebenen 20er-Segmenten kam **jedes** durch.
 
-| Größe | alt: n / Ausfälle | gleichmäßig: n / Ausfälle |
-|---|---|---|
-| 1–9 | 729 / 0 | 692 / 0 |
-| 10–14 | 101 / 0 | 154 / 4 (2,6 %) |
-| 15–19 | 48 / 2 (4,2 %) | 94 / 9 (9,6 %) |
-| 20 | 67 / 15 (22,4 %) | 5 / **0** |
+**Auf der KPI-Basis nachgerechnet 2026-11-17** (zitierbar). Quelle je Arm:
+`<run>.shareduse_detour_min.csv` (945 Segmente, 5.946 Pakete, Spalte `outcome`), gegen
+`shareduse_channel_stats.csv` und `kpis_long.csv` verprobt. „Nicht zugestellt“ = verfallen **plus**
+verspätet zugestellt, wie `parcels_undelivered`; nur so ergibt die Summe 395 bzw. 268.
 
-⚠️ **Diese Tabelle ist noch nicht auf der KPI-Basis nachgerechnet.** Sie stammt aus demselben
-Segment-Skript, dessen Paketsummen sich nicht mit der KPI-Schicht verrechnen ließen (s. oben), und
-ihre Ausfallzahlen sind entsprechend nicht bestätigt. Unabhängig belegt ist allein die
-Spaltenbesetzung: die Verschiebung **67 → 5** an der Kapazitätsgrenze wurde vor den Läufen direkt an
-der Population auf dem Sim-PC geprüft. Die Verteilungsaussage — Ausfälle sitzen oben, die 20er-
-Spalte ist geleert — ist vor einer Zitierung neu abzuleiten.
+| Größe | alt: Segmente | verfallen / verspätet | Pakete nicht zugestellt | gleichmäßig: Segmente | verfallen / verspätet | Pakete nicht zugestellt |
+|---|---|---|---|---|---|---|
+| 1–9 | 729 | 0 / 0 | 0 von 2.628 (0 %) | 692 | 0 / 0 | 0 von 2.463 (0 %) |
+| 10–14 | 101 | 0 / 0 | 0 von 1.187 (0 %) | 154 | 4 / 3 | 92 von 1.838 (5,0 %) |
+| 15–19 | 48 | 2 / 0 | 35 von 791 (4,4 %) | 94 | 9 / 2 | 176 von 1.545 (11,4 %) |
+| 20 | 67 | 15 / 3 | 360 von 1.340 (26,9 %) | 5 | 0 / 0 | 0 von 100 (0 %) |
+| **Σ** | **945** | **17 / 3** | **395** | **945** | **13 / 5** | **268** |
+
+**Was die alte Tabelle falsch hatte:** Segmentzahlen und verfallene Segmente stimmen exakt. Es
+fehlten die verspätet zugestellten Segmente (alt 3 Segmente / 60 Pakete, gleichmäßig 5 / 72). Genau
+daher kamen die zurückgezogenen 335 → 196: Das waren nur die verfallenen Pakete. Die Verteilungsaussage
+trägt unverändert: Unter 10 Paketen fällt in beiden Armen nichts aus, die Ausfälle sitzen in den
+größten besetzten Klassen, die 20er-Spalte ist geleert. Auf Segmentebene (verfallen + verspätet)
+steigen die Raten der Zielbuckets von 0 auf 4,5 % (10–14) und von 4,2 auf 11,7 % (15–19).
+Rechnung: Session-Scratchpad `s246\`, Daten der beiden χ=600-Läufe vom Sim.
 
 ⚠️ **Die Mengenvorhersage lag daneben, und das präzisiert den Mechanismus.** Erwartet waren 5,1
 verfallene Segmente (alte Bucket-Raten auf die neue Verteilung angewandt), gemessen wurden 13. Der
@@ -4891,6 +4928,17 @@ NOx. Deshalb heben sich die Vorketten bei PM₁₀ nahezu auf und bei NOx nicht.
 +29 % NOx (Diesel mit Vollkette, Strom nur mit Schornstein). Korrekt sind **−41,3 %**. Das ist
 *zweimal derselbe Fehler in derselben Sitzung*; das Skript warnt jetzt an der Stelle explizit.
 
+_Annotation 2026-11-18: Der einseitige Schnitt kam ein drittes Mal zurück. Das SOS-Paket
+(`analysis/lausitz/paper-figures/emissions-sos/`, gebaut 2026-09-16) rechnete `NOx_WTW` und
+`PM10_WTW` der BEV-Seite mit der UBA-Direkterzeugung (0,374 / 0,009 g/kWh) gegen die volle
+ProBas-Dieselkette, und diese Zahlen standen im revidierten Paper (Sect. 3.2: PM₁₀ −48,4 %,
+1.905,5–1.962,0 g; NOx −35 %). Korrigiert auf `El-mix-DE-2020` (0,3672 / 0,025668 g/kWh) in
+`data/params.json`, Tabellen und Board neu gebaut. Am Iso-Service-Punkt (Mittel über 5/5/3
+Seeds): NOx 5.869,4 / 5.950,4 / 5.774,9 g (−36,4 / −36,3 / −36,3 %), PM₁₀ 2.204,9 / 2.232,1 /
+2.167,7 g (−41,3 / −41,3 / −41,4 %). Geändert haben sich ausschließlich die BEV-Zeilen dieser
+beiden Größen; Diesel, CO₂e und PB-Budget sind zellgleich. Tabelle 3 des Papers ist reine
+Dieselrechnung und nicht betroffen. Prüfung: `docs/superpowers/notes/2026-11-17-lausitz-audit-probes/emissions/check_wtw_symmetry.py`._
+
 ⚠️ `El-mix-DE-2020` ist ein **KS95-Szenario** (IINAS 2019), kein Ist-Mix: 392 g CO₂e/kWh gegen
 UBA ~418 direkt (2021). Beim NOx unerheblich (Faktor 0,98), bei CO₂e nicht — **CO₂e behält
 deshalb den UBA-Faktor**. Außerdem: 38 % erneuerbarer Primärenergie-Input, **davon die Hälfte
@@ -5361,6 +5409,49 @@ Bindung. Bei 8,0 h ist der Zeitanteil nicht monoton (max. 12 % bei c=250, 6 % be
 Logistik-Fit trägt dort nicht. 100 % nur als `≥ cap`, mit `>` ist der Kapazitätsanteil null.
 Paper-Satz „threshold defined at 10 % below the respective maximum“ stimmt nur für die Kapazität,
 7,0 h ist die Planungsgrenze selbst.
+
+
+### 2.80 Bekannte Befunde aus dem Backlog (2026-11-17 hierher verschoben)
+
+`offen/Limitation` · gesammelt beim Aufräumen des BACKLOG; die Arbeitspunkte selbst stehen dort
+weiter, hier nur die Messwerte, die nirgends sonst standen.
+
+- **Rebalancing holt freie Fahrzeuge nicht in den Kern** (Baseline `b120rgs` s1337). Wartezeit mit
+  Start im Kern Hoyerswerda 13,2 min, im Umland 10,1 min, in Baseline, 1c f140 und 1d f130 gleich.
+  8–18 Uhr stehen leere Fahrzeuge 225 Fz-h im Umland, 1 Fz-h im Kern (53 % der Einstiege), davon
+  ~79 Fz-h am Startlink Spreetal. Die Flotte startet zu je 17 an den 7 Depots (nur hoy_sued und
+  hoy_nord liegen im Kern), `idleVehiclesReturnToDepots=false`, Rebalancing `minCostFlow`
+  (2-km-Zellen, `EstimatedDemand`, α=1, β=0, `PreviousIterationDemand`, Takt 1800 s,
+  `minServiceTime` 3600 s). Karten und Punkttabellen:
+  `Dokumente\Research\Paper\0726_CityLogistics27\Auswertung\isomaps\`.
+- **ArbZG-Zulässigkeit der DRT-Schichten.** Fahrzeuge sind im Mittel 16,1 h aktiv (max 20,7 h), also
+  über dem 10-h-Maximum, mindestens zwei Fahrer je Fahrzeug und Tag. C bepreist Stunden, nicht
+  Schichten: freier Wechsel ohne Mindestschicht und ohne bezahlte Übergabe
+  (`cost_drivers_per_vehicle_min` weist das aus). LMD ist unkritisch (Touren 6,0 h ⌀, 7,06 h max).
+  `max_daily_working_hours_legal` steht deshalb auf `REVIEW`.
+- **Hannover-Sweep: Tourenzahl im Plan ≠ Tourenzahl auf dem Board.** Der gewählte Plan in
+  `output_carriers` hat bei 290v2 679 Touren / 97.557 Pakete, das Board 661 / 97.423; bei 160v2 749
+  gegen 738. Ist das systematisch, liegt die Fahrzeug-KPI des Sweeps 1,5–2,6 % zu niedrig.
+  Ursache nicht geklärt. Plan-Extrakt: `analysis/capacity-explorer/spike/plans.py` (ungetrackt).
+- **DRT-Tests prüfen auf einem anderen Netz als die Läufe.** `DrtNetworkPreparer` wird in Produktion
+  nicht aufgerufen, vier Testklassen bauen damit ihr Netz (`DrtBaselineIntegrationTest`,
+  `SharedUseDispatchTest`, `SharedUseRebalTest`, `DrtNetworkPreparerTest`). Produktiv läuft
+  `PrepareNetwork.prepareDrtNetwork` (`LausitzDrtPreprocessor`) mit anderer Semantik.
+- **1d: nach einer Splice-Ablehnung kein Ausweichfahrzeug** (externes Review 2026-10-02, Punkt 9).
+  `ModularTourDispatcher` versucht je Takt nur das euklidisch nächste freie Fahrzeug; lehnt der
+  Splicer ab, wartet die Tour auf den nächsten Takt. Über 33 lokale 1d-Läufe:
+  `tours_rejected_at_splice` = 0 außer `d1d_f120_d30_s3337` (1) und `poc1d` (5). Ein Fix ändert die
+  Dispatch-Dynamik; die vorhandenen 1d-Läufe wären danach nicht mehr vergleichbar.
+- **1d-Testcode: drei bewusst aufgeschobene Schwächen.** Fixture-Duplikation über fünf
+  Modular-Testdateien, Namensdrift `link()` / `fixtureLink()`, und
+  `ModularKpiHandler.logConservationViolationIfAny` mit 13 positionalen `long`-Parametern. Der
+  dritte Punkt ist der heikelste: Eine Vertauschung korrumpiert den Stolperdraht, der (Design D7)
+  die einzige Absicherung der Fracht-Buchhaltung ist.
+- **LMD-Jitter: `ct_cep_size_s` bekommt per Durchfall die 15-Min-Sigma des „m“-Zweigs**
+  (`LmdCarrierBuilder.jitterSigmaMinutes`). Ändert Abfahrtszeiten und damit Touren, deshalb nicht
+  mit der Doku mitgezogen. Der Van-Mix ist außerdem seed-instabil bei konstanter Tourenzahl (§2.1).
+- **Kleine Faktor-Lücken (Emissionen):** `_l`-Van nie als HDT „Rigid ≤7,5 t“ gegengerechnet;
+  Midi-Bus als Alternativsubstitution für die DRT-Flotte nicht gerechnet.
 
 ---
 

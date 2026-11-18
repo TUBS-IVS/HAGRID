@@ -12,9 +12,11 @@ TWO models live here, and which one runs is decided by study area:
 **What VHT is, and why it is the whole ballgame.** `vht_basis = durH` in the
 parameter file. For an LMD van durH is the tour duration; a DRT vehicle has no
 tour, so the analogue is `drt_tour_hours_total` -- the sum over vehicles of the
-span from first to last task, dwell included (identical to the `active_h`
-column of kpi_vehicles.csv). The alternatives were measured and rejected by the
-user on 2026-08-28:
+span from the first to the last DRIVE/STOP (or freight) task; STAY and RELOCATE
+tasks at either end are outside it (drt_service_time.PRODUCTIVE_KEYS), dwell
+between the two ends is included (identical to the `active_h` column of
+kpi_vehicles.csv). The alternatives were measured and rejected by the user on
+2026-08-28:
 
     basis        1d f135    Baseline   Delta      what it assumes
     shift_h      3240.0 h   2880.0 h   1d +4307   24 h availability = paid; makes
@@ -232,14 +234,17 @@ def _direct_cost(all_rows, meta, pf, params):
     # the daily SYSTEM total at matched service, which the calibration
     # established; that needs no allocation at all.
     rides = _num(all_rows, "drt_rides")
-    # Parcel denominator: the NET count actually delivered, so both arms are
-    # divided by the same thing (see tests/test_delivery_rate_convention.py).
+    # Parcel denominator: the GROSS count the fleet drove (not-at-home overlay
+    # NOT deducted, METHODS-LOG 2.66), so both arms are divided by the same
+    # thing (see tests/test_delivery_rate_convention.py). parcels_handled is
+    # the only one of the three counts that ever is a denominator: it comes
+    # from extract_freight together with freight_vehicles, i.e. exactly on the
+    # runs that have a van fleet.
     parcels = _num(all_rows, "parcels_handled")
     if parcels is None:
-        served = _num(all_rows, "parcels_served")
-        missed = _num(all_rows, "parcels_missed_overlay")
-        if served is not None:
-            parcels = served - (missed or 0.0)
+        # 1d: gross as well (extract_modular), and on a one-fleet arm only the
+        # separability GATE below.
+        parcels = _num(all_rows, "parcels_served")
     if parcels is None:
         # 1c (Shared-Use) writes neither of the two above, only
         # parcels_delivered. Without this a 1c run looked passenger-only and

@@ -18,8 +18,9 @@ import java.util.List;
 import java.util.stream.Stream;
 
 /**
- * Generates a DVRP fleet vehicles file for the DRT fleet. Vehicles are anchored
- * on network links round-robin over sorted link ids (reproducible, no RNG).
+ * Generates a DVRP fleet vehicles file for the DRT fleet (reproducible, no RNG).
+ * Production uses {@link #writeFromDepots} (even split over the depot links);
+ * {@link #write} (round-robin over sorted link ids) is test-only.
  */
 public final class DrtFleetGenerator {
 

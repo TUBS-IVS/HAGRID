@@ -1,7 +1,8 @@
 # hagrid/simulation/input — Eingabedaten (nicht versioniert)
 
 Diese Datei ist getrackt und dient dem Java-Code als Root-Marker (`HagridPaths`);
-alle Unterordner sind git-ignoriert und werden lokal befüllt.
+die Unterordner sind git-ignoriert und werden lokal befüllt (einzige getrackte Datendatei:
+`lausitz/vehicles/lmd-vehicle-types.xml`).
 
 | Ordner | Studie | Herkunft |
 |---|---|---|

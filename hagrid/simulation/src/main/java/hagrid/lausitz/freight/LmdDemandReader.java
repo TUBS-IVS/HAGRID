@@ -43,7 +43,10 @@ public final class LmdDemandReader {
         for (SimpleFeature feature : features) {
             Point point = ((Point) feature.getAttribute(0)).getCentroid();
             Coord coord = new Coord(point.getX(), point.getY());
-            String pointId = String.valueOf(feature.getAttribute("id"));
+            // PANDA's segment key ("seg_<from>_<to>"); the export has no "id" column. The id is
+            // informational only: nothing in the Lausitz path reads Delivery.getId(), and it does
+            // not reach the carrier XML (service ids are "<carrier>_<n>").
+            String pointId = String.valueOf(feature.getAttribute("str_idx"));
             String postalCode = (String) feature.getAttribute("postal_cod");
 
             for (String provider : PROVIDERS) {

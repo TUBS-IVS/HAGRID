@@ -4,9 +4,10 @@ import org.matsim.core.controler.events.IterationStartsEvent;
 import org.matsim.core.controler.listener.IterationStartsListener;
 
 /**
- * The look-ahead capacity budget's two dispatch counters, and the ONE object that carries them
- * across the QSim/controler boundary (plan {@code 2026-09-04-selfreferential-capacity-budget},
- * Task 6).
+ * The look-ahead capacity budget's three dispatch counters (blocked attempts, expiry overrides
+ * and, since 2026-09-05, urgency admits) plus the per-dispatch chain ratios, and the ONE object
+ * that carries them across the QSim/controler boundary (plan
+ * {@code 2026-09-04-selfreferential-capacity-budget}, Task 6).
  *
  * <p><b>Why this class exists: three causes, three numbers.</b> {@link ModularTourDispatcher}
  * already distinguishes two reasons a planned tour does not go out - the splicer refused it ("the
@@ -179,9 +180,9 @@ public final class ModularBudgetStats implements IterationStartsListener {
     }
 
     /**
-     * Zeroes both counters so they describe ONE iteration, matching
-     * {@link ModularKpiHandler#reset(int)}'s basis (see the class javadoc). Fires before the
-     * mobsim, hence before the iteration's QSim-scoped dispatcher exists.
+     * Zeroes all three counters and clears the chain ratios so they describe ONE iteration,
+     * matching {@link ModularKpiHandler#reset(int)}'s basis (see the class javadoc). Fires before
+     * the mobsim, hence before the iteration's QSim-scoped dispatcher exists.
      */
     @Override
     public void notifyIterationStarts(IterationStartsEvent event) {

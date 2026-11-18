@@ -2,6 +2,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config_diff  # noqa: E402
 
@@ -31,3 +33,42 @@ def test_a_real_parameter_difference_still_shows(tmp_path):
     b = _cfg(tmp_path, "b.xml", "/home/y/HAGRID", threads=12)
     real = config_diff.diff(a, b)["real"]
     assert [k for k, _, _ in real] == ["multiModeDrt/drt/numberOfThreads"]
+
+
+_RUN_CFG = ('<config><module name="controller">'
+            '<param name="runId" value="{run}" /></module>'
+            '<module name="freightCarriers">'
+            '<param name="carriersFile" value="hagrid-output/{run}/carriers/'
+            '{run}{suffix}.xml" /></module></config>')
+
+
+@pytest.mark.parametrize("scenario,suffix", [
+    ("DRT_BASELINE", "_drt_fleet"),
+    ("DRT_SHAREDUSE", "_drt_fleet"),
+    ("DRT_MODULAR", "_drt_fleet"),
+    ("LMD_BASELINE", "_lmd_carriers_routed"),
+    ("BASECASE", "_carrier_plans_combined"),
+])
+def test_the_run_tag_of_every_scenario_is_normalised_away(tmp_path, scenario, suffix):
+    """Two runs of one scenario differ in their run id and in every path that
+    carries it. That is bookkeeping for the van baseline (LMD_BASELINE_*) and the
+    Hannover base case (BASECASE_*) exactly as for the three DRT arms."""
+    a = tmp_path / "a.xml"
+    b = tmp_path / "b.xml"
+    a.write_text(_RUN_CFG.format(run=scenario + "_13052025_poc", suffix=suffix),
+                 encoding="utf-8")
+    b.write_text(_RUN_CFG.format(run=scenario + "_13052025_bandz_low", suffix=suffix),
+                 encoding="utf-8")
+    assert config_diff.diff(a, b)["real"] == []
+
+
+def test_a_different_scenario_is_still_a_difference(tmp_path):
+    """Only the run tag is normalised, not the file a parameter points at."""
+    a = tmp_path / "a.xml"
+    b = tmp_path / "b.xml"
+    a.write_text(_RUN_CFG.format(run="LMD_BASELINE_13052025_poc", suffix="_x"),
+                 encoding="utf-8")
+    b.write_text(_RUN_CFG.format(run="LMD_BASELINE_13052025_poc", suffix="_x")
+                 .replace("/carriers/", "/carriers_alt/"), encoding="utf-8")
+    assert [k for k, _, _ in config_diff.diff(a, b)["real"]] == [
+        "freightCarriers/carriersFile"]

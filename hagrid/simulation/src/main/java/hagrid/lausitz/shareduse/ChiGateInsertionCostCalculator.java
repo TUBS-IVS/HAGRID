@@ -22,9 +22,10 @@ import org.matsim.contrib.dvrp.load.DvrpLoadType;
  * + fromPickupTT − replacedDriveTT; analogous for dropoff). For parcels those stop
  * durations are the request's OWN service time ({@link SharedUseStopDurationProvider}:
  * depot pickup {@link SharedUse#depotPickupSeconds(int)} on the PICKUP leg, door dwell
- * {@link SharedUse#segmentDwellSeconds(int)} on the DROPOFF leg, together a dwell floor
- * ≥ 150·n s for an n-parcel segment) — gating on the raw total conflated detour tolerance
- * with the parcel's own service time and made segments with n ≥ 5 structurally
+ * {@link SharedUse#segmentDwellSeconds(int)} on the DROPOFF leg, together
+ * min(30·n, 600) + min(120·n, 900) s for an n-parcel segment, i.e. 150·n s up to n = 7 and
+ * less than that above, where the 900 s door cap binds) — gating on the raw total conflated
+ * detour tolerance with the parcel's own service time and made segments with n ≥ 5 structurally
  * uninsertable at χ=600. The gate therefore subtracts the request's own dwell, but leg by
  * leg, and gates on
  * <pre>

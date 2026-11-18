@@ -126,6 +126,22 @@ class ParseScenarioSharedUseTest {
     }
 
     @Test
+    @DisplayName("idleThreshold=NaN is rejected at parse time (it passes every '< 0 || > 1' range test)")
+    void idleThresholdNaNIsRejected() {
+        // Double.parseDouble("NaN") succeeds, and NaN < 0.0 and NaN > 1.0 are both false - so NaN
+        // went through the parser and the config ctor, and the gate "idleShare > NaN" then
+        // dispatched nothing all day in a run that looked healthy.
+        assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario(
+                "concept=DRT_MODULAR,date=2025-06-10,maxIter=1,jspritIter=1,idleThreshold=NaN"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("idleThreshold");
+        // the lower bound stays inclusive
+        assertThat(SimulationRunnerUtils.parseScenario(
+                "concept=DRT_MODULAR,date=2025-06-10,maxIter=1,jspritIter=1,idleThreshold=0.0")
+                .getIdleThreshold()).isEqualTo(0.0);
+    }
+
+    @Test
     @DisplayName("carrier-module guard: married yes, shareduse no, MODULAR NO (double-delivery), lmd n/a")
     void carrierModuleGuard() {
         assertThat(SimulationRunnerUtils.runsCarrierModules(Scenario.DRT_BASELINE, true)).isTrue();

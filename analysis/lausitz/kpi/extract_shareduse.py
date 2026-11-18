@@ -15,9 +15,10 @@ Population -- that is where SharedUseKpiHandler sources its LOAD-weighted
 parcel counts, already pre-aggregated for us in shareduse_channel_stats.csv).
 
 Best-effort D10(c) fare split: output_drt_legs_drt.csv already carries a
-native `fareForLeg` column (MATSim's own per-leg DRT-fare output, populated
-by PtAndDrtFareModule at fare-computation time when fares are configured for
-the run; 0.0 per leg otherwise). Summing it split by the same parcel/pax
+native `fareForLeg` column (MATSim's own per-leg DRT-fare output, filled only
+by MATSim's own DrtFareHandler (personMoney purpose `drtFare`); HAGRID prices
+DRT through PtAndDrtFareModule, whose money events carry another purpose, so
+the column is 0 in every run). Summing it split by the same parcel/pax
 predicate is equivalent to summing the underlying PersonMoney(DRT-fare)
 events without opening the (large, gzipped) events file -- 1e has no
 existing personMoney reader (extract_drt.py/economics.py do not touch fares
@@ -165,10 +166,16 @@ def extract(run_dir, prefix):
                     float(pax["waitTime"].median()), "s", "output_drt_legs pax-filter"),
                 # NB estimator caveat: MATSim's own wait_p95 / percentage_WT_below_*
                 # come from its internal accumulators; these are pandas
-                # re-derivations over the same served-leg population. On a
-                # pure-pax run they agree to ~1e-4 -- far below the parcel
-                # contamination they replace -- and the `source` column keeps
-                # the basis switch visible in kpis_long.csv.
+                # re-derivations over the same served-leg population. Measured
+                # on parcel-free runs (b120rgs, d1d_f130_d30 s2337/s3337):
+                # wait_p95 is identical. The two shares are NOT the same
+                # estimator: this module counts `<=` the threshold, MATSim's
+                # percentage_WT_below_* counts `<`, so the rows here sit
+                # 3.3e-4 .. 8.8e-4 above MATSim's (b120rgs: +8.8e-4 at 10 min,
+                # +6.6e-4 at 15 min -- the rides waiting exactly 600 / 900 s).
+                # That is far below the parcel contamination they replace
+                # (1.6e-2 / 2.7e-2 on d1c_f140_c900 s1337), and the `source` column
+                # keeps the basis switch visible in kpis_long.csv.
                 row("passenger", "wait_p95_pax_only",
                     float(pax["waitTime"].quantile(0.95)), "s", "output_drt_legs pax-filter"),
                 row("passenger", "wait_below_10min_pax_only",
@@ -313,9 +320,11 @@ def _modal_share_rows(run_dir, prefix):
     Parcel-persons are a full subpopulation whose single trip is always `drt`,
     so they inflate `modal_share_drt` (modestats) and deflate every other mode.
     The shares therefore have to be recomputed TOGETHER -- correcting drt alone
-    would leave the set not summing to 1. Verified against modestats on a
-    parcel-free run: agreement to ~1e-4 (main-mode share over trips is the same
-    basis), which is negligible next to the contamination removed."""
+    would leave the set not summing to 1. Measured against modestats on
+    parcel-free runs (b120rgs, d1d_f130_d30 s2337/s3337): the per-mode shares
+    differ by up to 3.7e-4 (car higher, drt 2.2e-4 .. 3.6e-4 lower in
+    output_trips; cause not established), against a contamination of 6.4e-3 on
+    the drt share that the filter removes."""
     f = run_dir / (prefix + ".output_trips.csv.gz")
     if not f.exists():
         return []

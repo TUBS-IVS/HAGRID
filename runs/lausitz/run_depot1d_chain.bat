@@ -13,7 +13,7 @@ set "JAR=target\hagrid-1.0-SNAPSHOT.jar"
 if not exist "%JAR%" ( echo JAR not found %JAR% & exit /b 1 )
 if not exist "hagrid-matsim-output\logs" mkdir "hagrid-matsim-output\logs"
 set "LOG=hagrid-matsim-output\logs\depot1d_chain.log"
-rem Standing 1d config: theta=0.15 winner (campaign 2026-08-18), fleet 150, 150 MATSim iters.
+rem 1d config of the 2026-08 depot campaign (NOT the current operating point): theta=0.15 winner (campaign 2026-08-18), fleet 150, 150 MATSim iters.
 rem Depot logic per spec 2026-08-17 section 7 stage 1. Baseline is NOT re-run (D2).
 set "BASE=date=2025-05-13,fleetSize=150,idleThreshold=0.15,maxIter=150,jspritIter=100,writeDashboard=true"
 echo [%DATE% %TIME%] DEPOT1D CHAIN START - 5 arms, dev >> "%LOG%"

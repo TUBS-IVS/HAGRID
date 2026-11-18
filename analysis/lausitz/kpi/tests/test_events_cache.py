@@ -145,3 +145,24 @@ def test_caches_of_a_pruned_run_are_still_used(tmp_path):
     (run / (prefix + STAMP_SUFFIX)).unlink()
     drt2, _ = ensure_caches(run, prefix)
     assert drt2 == drt and len(drt2.read_text(encoding="utf-8").splitlines()) == 2
+
+
+def test_caches_of_a_pruned_run_from_another_filter_version_are_refused(tmp_path, monkeypatch):
+    """Once the events file is gone the stamp is the only evidence left of which
+    filter wrote the caches. A pair from another CACHE_VERSION holds different
+    lines and cannot be rebuilt -- it must not be handed out as if current."""
+    import events_cache
+    import pytest
+    run, prefix = _make_run(tmp_path)
+    ensure_caches(run, prefix)                                  # stamp carries the old version
+    (run / (prefix + ".output_events.xml.gz")).unlink()
+    monkeypatch.setattr(events_cache, "CACHE_VERSION", events_cache.CACHE_VERSION + 1)
+    with pytest.raises(RuntimeError, match="cache_version"):
+        ensure_caches(run, prefix)
+
+
+def test_caches_of_a_pruned_run_with_a_current_stamp_are_used(tmp_path):
+    run, prefix = _make_run(tmp_path)
+    drt, frt = ensure_caches(run, prefix)
+    (run / (prefix + ".output_events.xml.gz")).unlink()
+    assert ensure_caches(run, prefix) == (drt, frt)

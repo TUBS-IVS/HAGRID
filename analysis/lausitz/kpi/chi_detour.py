@@ -27,11 +27,13 @@ What it is not
 --------------
 Not a counterfactual. A higher chi accepts more parcels, which changes vehicle states and
 shifts every later minimum -- per dispatch round the value is a bound, over the run the
-derived curve is an approximation. Only candidates that survived the insertion search's
-earlier feasibility filters (capacity, time windows) and reached the cost calculator are
-seen at all. Segments the router downgraded to a walk fallback never emitted a request and
-are absent from the file entirely (C2/F5), so this file's denominators are SUBMITTED
-segments, not injected ones.
+derived curve is an approximation. The instrument sees the candidates that passed the
+insertion generator's capacity and pickup-slack filter, and it records them BEFORE the
+delegate cost calculator checks the request's own latest pickup/arrival times and the slack
+of the requests already scheduled -- so a segment's minimum can come from a candidate that
+was never feasible at any chi. Segments the router downgraded to a walk fallback never
+emitted a request and are absent from the file entirely (C2/F5), so this file's
+denominators are SUBMITTED segments, not injected ones.
 
 Emission policy: absent file -> ([], []) silently (every non-1c run, and every 1c run from
 before 2026-08-10). Present but empty -> the same, since a header-only file legitimately

@@ -29,8 +29,12 @@ Key metric definitions (for readers of this extractor):
    events -- which is why the metric names carry _planned.
 5. tours_rejected_at_splice is a DIAGNOSTIC that overlaps the delta buckets, not a fourth
    bucket: it counts tours the splicer refused at least once, which is a different failure
-   from the dispatcher's pending expiry (car-network plannedDuration vs. the actual DRT-routed
-   completion plus approach leg). Read against tours_dispatched: a tour counted here that
+   from the dispatcher's pending expiry. The expiry compares the dispatcher's chain estimate
+   (the longest routed excursion observed for the tour in the buffered iterations, else
+   minimumChainDurationS x CHAIN_BOOTSTRAP_FACTOR) against the deadline cap; the splicer
+   judges the actual DRT-routed completion from the chosen vehicle, approach leg included.
+   Until 2026-09-05 the expiry used 2*RETOOLING_S + the car-network plannedDuration instead
+   (METHODS-LOG 2.58). Read against tours_dispatched: a tour counted here that
    never reached DISPATCHED had the gate open for it and still did not fit, so the answer is
    "loosen the tour cap", not "lower theta".
 
@@ -91,9 +95,15 @@ The honest-envelope plan (2026-09-05, METHODS-LOG 2.58) added an eleventh:
     budget_overrides_expiry, which is now the terminal branch (deadline already passed) -- the
     two must not be summed, since a large override count still means the budget was decorative.
 
+    Both counters are incremented per ATTEMPT, when the budget admits the tour and BEFORE the
+    splicer gives its verdict. A tour the splicer then refuses stays pending and is counted
+    again on every dispatch tick until it leaves or expires, so neither number is a count of
+    dispatches and neither may be read against tours_dispatched; the unit string says
+    "attempts", as for budget_blocked_dispatches.
+
     `chain_ratio_p90` / `chain_ratio_max` are the observed routedDurationS divided by the
     scheduler's free-flow lower bound, i.e. the measurement that retires
-    Modular.CHAIN_BOOTSTRAP_FACTOR (1.25, the one guessed constant of that fix). They exist
+    Modular.CHAIN_BOOTSTRAP_FACTOR (1.15 since 2026-09-06; 1.25 before). They exist
     ONLY when at least one tour was dispatched -- `chain_ratio_samples` says how many -- and
     ABSENCE rather than NaN is how "nothing was dispatched" is stated, matching the
     budget_active convention one level up. Same silent backward-compat: absent on every CSV
@@ -379,7 +389,7 @@ def _rows_from_stats(stats, core, run_dir, prefix):
                             int(stats["budget_blocked_dispatches"]), "attempts",
                             "modular_tour_stats (per ATTEMPT, not per tour - see module docstring)"))
             rows.append(row("modular", "budget_overrides_expiry",
-                            int(stats["budget_overrides_expiry"]), "dispatches",
+                            int(stats["budget_overrides_expiry"]), "attempts",
                             "modular_tour_stats (high = the budget was decorative)"))
             # 2026-09-05 (METHODS-LOG 2.58). .get() with a None default here and NOT stats[...]
             # -- unlike the two counters above, because a budget_active;1 CSV written between
@@ -388,7 +398,7 @@ def _rows_from_stats(stats, core, run_dir, prefix):
             # like the pre-Task-6 CSVs the block above tolerates.
             if stats.get("budget_urgency_admits") is not None:
                 rows.append(row("modular", "budget_urgency_admits",
-                                int(stats["budget_urgency_admits"]), "dispatches",
+                                int(stats["budget_urgency_admits"]), "attempts",
                                 "modular_tour_stats (0 = the urgency ramp never bound)"))
             # The ratio pair is present only when something was dispatched; chain_ratio_samples
             # carries that fact, so it is emitted whenever it exists and the pair follows it.
@@ -400,7 +410,7 @@ def _rows_from_stats(stats, core, run_dir, prefix):
                     rows.append(row("modular", "chain_ratio_p90",
                                     float(stats["chain_ratio_p90"]), "ratio",
                                     "modular_tour_stats (routedDurationS / minimumChainDurationS;"
-                                    " retires CHAIN_BOOTSTRAP_FACTOR=1.25)"))
+                                    " checks CHAIN_BOOTSTRAP_FACTOR, 1.15 since 2026-09-06)"))
                     rows.append(row("modular", "chain_ratio_max",
                                     float(stats["chain_ratio_max"]), "ratio",
                                     "modular_tour_stats (worst observed routed/bound ratio)"))

@@ -31,9 +31,11 @@ import java.util.Set;
 
 /**
  * Composes the native Lausitz DRT configuration into a HAGRID {@link Config},
- * with two deliberate divergences from the native setup: full DVRP simulation
- * (real dispatched fleet) and DRT-only (no PT intermodality). Parameter values
- * mirror matsim-lausitz {@code LausitzDrtScenario}/{@code DrtAndIntermodalityOptions}.
+ * with a deliberate divergence from the native setup: full DVRP simulation
+ * (real dispatched fleet). Rail intermodality is added by
+ * {@link LausitzDrtConfigurator} (when a rail schedule is configured), not here.
+ * Parameter values mirror matsim-lausitz
+ * {@code LausitzDrtScenario}/{@code DrtAndIntermodalityOptions}.
  */
 public final class DrtConfigComposer {
 
@@ -141,7 +143,7 @@ public final class DrtConfigComposer {
         // Staging activity + drt scoring/routing params (core helper, not Lausitz-specific).
         DrtConfigs.adjustMultiModeDrtConfig(multi, config.scoring(), config.routing());
 
-        // Offer drt in mode choice (DRT-only: no intermodal access/egress).
+        // Offer drt in mode choice.
         List<String> modes = new ArrayList<>(List.of(config.subtourModeChoice().getModes()));
         if (!modes.contains(TransportMode.drt)) {
             modes.add(TransportMode.drt);

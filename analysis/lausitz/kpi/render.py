@@ -552,10 +552,16 @@ def _second_tab(data, uid, compact=False, map_block=None):
 
     The renderer is imported at call time, not at module level, for the same
     circular-import reason as render_run_page's imports (every tab renderer
-    imports names back out of this module)."""
+    imports names back out of this module).
+
+    `map_block` is the LMD map (van tours, stops, link heat) and goes to the
+    LMD tab only. The integrated arms have no van fleet, so their map data is
+    empty: handed to a mechanism tab it drew a blank map under provider /
+    carrier / vehicle selectors with nothing to select."""
     label, module = _MECHANISM_TABS.get(_scenario_of(data.kpis), ("LMD", "render_lmd"))
     renderer = importlib.import_module(module)
-    h, j = renderer.build_tab(data, uid, compact=compact, map_block=map_block)
+    h, j = renderer.build_tab(data, uid, compact=compact,
+                              map_block=map_block if module == "render_lmd" else None)
     return label, h, j
 
 

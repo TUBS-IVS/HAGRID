@@ -25,8 +25,8 @@ import org.matsim.run.prepare.PrepareTransitSchedule;
  * </ol>
  *
  * <p>The public {@link #build(HAGRIDSimulationConfig)} overload maps a fully initialised
- * {@link HAGRIDSimulationConfig} to the path-based package-private overload. The path-based
- * overload is package-private so it can be driven directly by tests with temp-dir fixtures,
+ * {@link HAGRIDSimulationConfig} to the seed-aware path-based overload. The path-based
+ * overloads are public as well, so they can be driven directly by tests with temp-dir fixtures,
  * without needing a fully wired {@link HAGRIDSimulationConfig}.
  */
 public final class DrtScenarioBuilder {
@@ -132,9 +132,9 @@ public final class DrtScenarioBuilder {
 
     /**
      * Seed-aware variant of the 11-arg overload (review F3): additionally applies the MATSim
-     * global random seed to the composed config, overriding whatever the base Lausitz config
-     * pins (4711). This is the overload the {@link HAGRIDSimulationConfig} path delegates to,
-     * so a {@code seed=} runner key genuinely reaches
+     * global random seed to the composed config, overriding the MATSim default (4711; the base
+     * Lausitz config sets none). This is the overload the {@link HAGRIDSimulationConfig} path
+     * delegates to, so a {@code seed=} runner key genuinely reaches
      * {@code config.global().setRandomSeed(...)} on the DRT simulation path —
      * {@code AbstractController} resets {@code MatsimRandom} from it every iteration.
      *
@@ -169,8 +169,11 @@ public final class DrtScenarioBuilder {
 
         // 4. Tag rail stops reachable by DRT as intermodal access/egress. The intermodal-area IS
         //    the DRT service-area shapefile (single source of truth — plan decision 1), so every
-        //    rail stop inside the DRT zone (incl. Hoyerswerda + Ruhland Bahnhof) becomes
-        //    DRT-feedable, and expanding the service area later auto-expands intermodal coverage.
+        //    rail stop inside the DRT zone becomes DRT-feedable, and expanding the service area
+        //    later auto-expands intermodal coverage. The active service area
+        //    (drt-service-area.shp) is Hoyerswerda WITHOUT the Ruhland corridor (METHODS-LOG 4.6),
+        //    so Ruhland Bahnhof is not tagged; drt-service-area-with-ruhland.shp is not the
+        //    configured file.
         if (railScheduleFile != null && !railScheduleFile.isBlank()) {
             String shp = Paths.get(serviceAreaShp).toAbsolutePath().normalize().toString();
             PrepareTransitSchedule.tagIntermodalStops(

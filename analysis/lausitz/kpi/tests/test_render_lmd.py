@@ -414,8 +414,8 @@ def _unified_kpis():
 
 def test_unified_cost_hides_every_jsprit_euro_figure():
     """'Never both' (tile 17): once C exists, no jsprit-rate euro figure may
-    sit beside it -- the legacy rate overstates distance by ~70 % and
-    understates the daily total by ~15 %. Until 2026-09-28 four did on every
+    sit beside it -- the legacy rate overstates distance by ~70 % and the
+    daily totals differ by -5 ... +15 % across runs. Until 2026-09-28 four did on every
     Lausitz baseline: the Fixkosten tile, the cost-components chart and the
     EUR columns of both provider tables."""
     data = _data(_unified_kpis(), _full_provider(), vehicles=_full_vehicles())

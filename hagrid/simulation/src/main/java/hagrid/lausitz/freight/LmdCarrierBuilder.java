@@ -34,12 +34,19 @@ import java.util.Random;
  * services that get driven (the vehicle still attempts every stop), exactly as in the legacy model.
  *
  * <p>{@link #build} is the LMD_BASELINE (and Hannover-parity) entry point: dispatch-wave vehicles with
- * jittered departures. {@link #buildSingleWindow} is the 1d DRT_MODULAR entry point: the capsule
- * "vehicles" are virtual placeholders for the DRT fleet, so it builds ONE un-jittered vehicle per van
- * type with an explicit operating window instead. Both share the same carrier-skeleton/service/overlay
- * core, so the missed-delivery overlay behaves identically either way.
+ * jittered departures, one carrier per LSP. {@link #buildDistrict} is the 1d DRT_MODULAR entry point
+ * ({@code LausitzFreightPreprocessor.runModular}, spec 2026-08-17): one carrier per delivery district,
+ * one service per pooled stop; the capsule "vehicles" are virtual placeholders for the DRT fleet, so
+ * it builds ONE un-jittered vehicle per vehicle type with an explicit operating window, and its
+ * missed-delivery overlay draws each parcel against its own provider's rate.
+ * {@link #buildSingleWindow} is the per-LSP predecessor of {@code buildDistrict}; it has no
+ * production caller any more and is exercised by tests only. {@code build} and
+ * {@code buildSingleWindow} share the carrier-skeleton/service/overlay core ({@code buildCore}).
  */
 public final class LmdCarrierBuilder {
+
+    private static final org.apache.logging.log4j.Logger LOG =
+            org.apache.logging.log4j.LogManager.getLogger(LmdCarrierBuilder.class);
 
     /**
      * Whole-day service time window for the delivery stops: <b>07:30-21:00</b>, the delivery day
@@ -48,10 +55,8 @@ public final class LmdCarrierBuilder {
      * comparison against the Baseline (the arm the integrated scenarios are measured against).
      * <b>All Baseline runs produced before that change are comparison-invalid</b> (METHODS-LOG §1.2).
      */
-    private static final org.apache.logging.log4j.Logger LOG =
-            org.apache.logging.log4j.LogManager.getLogger(LmdCarrierBuilder.class);
-
     private static final double DAY_START = hagrid.lausitz.DeliveryDay.START_S;
+    /** End of the service time window, see {@link #DAY_START}. */
     private static final double DAY_END = hagrid.lausitz.DeliveryDay.END_S;
 
     /** Absolute cap on any vehicle's operating end: the vehicle must be back by the day's end. */
@@ -81,7 +86,8 @@ public final class LmdCarrierBuilder {
             "dhl", 94.0, "gls", 91.0, "hermes", 91.0, "dpd", 89.0,
             "ups", 89.0, "amazon", 93.0, "fedex", 89.0);
     /** Fallback only: all seven Lausitz providers are in {@link #DELIVERY_RATES}, so reaching
-     *  it means an unknown provider id -- logged as a warning, see {@code buildCore}. */
+     *  it means an unknown provider id -- logged as a warning, see {@code buildCore} (once per
+     *  carrier) and {@link #buildDistrict} (once per provider and district). */
     private static final double DEFAULT_DELIVERY_RATE = 90.0;
     private static final double B2B_DELIVERY_RATE = 99.0;
     /** Effective B2C rate is capped here (100% is never realistic), matching the legacy clamp. */
@@ -135,8 +141,11 @@ public final class LmdCarrierBuilder {
     /**
      * 1d single-window variant (plan C4 revised, user 2026-07-28): the capsule "vehicles" are
      * virtual (the DRT fleet executes the tours), so NO dispatch waves, NO departure jitter -
-     * ONE vehicle per van type with an explicit operating window, services with the aligned
-     * start time window (07:30-21:00 for 1d instead of the baseline's 08:00-20:00).
+     * ONE vehicle per van type with an explicit operating window, services with the start time
+     * window the caller passes. When this was written 1d used 07:30-21:00 against the Baseline's
+     * 08:00-20:00; since 2026-07-30 the Baseline's service window is 07:30-21:00 as well
+     * ({@link hagrid.lausitz.DeliveryDay}). Per-LSP carriers: superseded in production by
+     * {@link #buildDistrict} (spec 2026-08-17), reached from tests only.
      */
     public static Carrier buildSingleWindow(String provider, List<Delivery> deliveries,
             Id<Link> depotLink, Network network, VehicleType[] vanTypes, int durationPerParcelMin,
@@ -165,6 +174,10 @@ public final class LmdCarrierBuilder {
      *
      * <p>Draw order (contract): providers in first-appearance order get one daily bias each, then
      * stops in list order, within a stop the parts in list order, within a part one draw per parcel.
+     *
+     * <p>A provider without an entry in {@link #DELIVERY_RATES} falls back to
+     * {@link #DEFAULT_DELIVERY_RATE} for its B2C parcels and is warned once per provider and
+     * district (the warning draws nothing, so the draw order above is unaffected).
      */
     public static Carrier buildDistrict(String districtId,
             List<hagrid.lausitz.DeliveryDistrictBuilder.PooledStop> stops, Id<Link> depotLink,
@@ -182,6 +195,13 @@ public final class LmdCarrierBuilder {
         for (var stop : stops) {
             for (Delivery d : stop.parts()) {
                 String p = d.getProvider() == null ? "" : d.getProvider().trim().toLowerCase();
+                // First appearance of a provider in this district: warn if it has no rate. Log
+                // only - no draw, so the RNG stream is the same with and without the warning.
+                if (!dailyBias.containsKey(p) && !DELIVERY_RATES.containsKey(p)) {
+                    LOG.warn("District '{}': unknown provider '{}' - no delivery rate in"
+                            + " LmdCarrierBuilder.DELIVERY_RATES, its B2C parcels fall back to"
+                            + " DEFAULT_DELIVERY_RATE = {} %", districtId, p, DEFAULT_DELIVERY_RATE);
+                }
                 dailyBias.computeIfAbsent(p, key ->
                         random.nextGaussian() * ("dhl".equals(key) ? 2.5 : 5.0));
             }

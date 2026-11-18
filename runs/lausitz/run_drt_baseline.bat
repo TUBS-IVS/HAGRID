@@ -5,7 +5,8 @@ cd /d "%~dp0..\.."
 
 set "MAVEN_OPTS=-Xmx16g -Xms4g -Dhagrid.log.dir=hagrid-output/logs --add-opens java.base/java.lang=ALL-UNNAMED"
 
-rem Lausitz passenger-only DRT_BASELINE: preprocessing then the MATSim DRT sim.
+rem Lausitz DRT_BASELINE (married: passenger DRT + LMD carriers, freight defaults to true):
+rem preprocessing, then the MATSim sim.
 rem Both invocations use IDENTICAL scenario args so the runId (and therefore the
 rem clipped-input + output paths) matches between the two steps.
 
