@@ -119,11 +119,14 @@ public final class DrtConfigComposer {
             mcf.setZonalDemandEstimatorType(
                     MinCostFlowRebalancingStrategyParams.ZonalDemandEstimatorType.PreviousIterationDemand);
             mcf.setDemandEstimationPeriod(DEMAND_ESTIMATION_PERIOD_S);
-            // alpha=1, beta=0 documents what actually runs: ReturnToDepotRebalancingModule
-            // overrides the RebalancingTargetCalculator with a plain
-            // DemandEstimatorAsTargetCalculator (target = 1.0 * estimated demand + 0), so any
-            // other alpha/beta here would be dead config misleading output_config readers.
-            // (The fields are bean-validated >= 0, they cannot simply be omitted.)
+            // alpha/beta ARE live (corrected 2026-11-18, checked against the MATSim 2025.0 JAR;
+            // the comment here used to call them dead config). ReturnToDepotRebalancingModule
+            // replaces the RebalancingTargetCalculator with a plain
+            // DemandEstimatorAsTargetCalculator, but MinCostFlowRebalancingStrategy still applies
+            // floor(alpha * target + beta) to whatever target that calculator returns - the daytime
+            // demand targets and the evening depot targets alike. The defaults are NaN, so do NOT
+            // remove these two lines. alpha=1, beta=0 keeps the targets as computed; tuning them
+            // has to look at day and evening targets separately, both run through these values.
             mcf.setTargetAlpha(1.0);
             mcf.setTargetBeta(0.0);
             rebalancing.addParameterSet(mcf);

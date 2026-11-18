@@ -35,9 +35,11 @@ import java.util.Objects;
  *   <li>the re-add point ({@link #tryAddFailedRequest}) — a parcel is never (re-)enqueued
  *       once its window has passed; and</li>
  *   <li>the retrieval point ({@link #getRequestsToRetryNow}) — a parcel enqueued just
- *       BEFORE its window but retrieved just AFTER it is filtered out, so it can never be
- *       handed back to the dispatcher and physically (re-)scheduled past its deadline.</li>
+ *       BEFORE its window but retrieved just AFTER it is filtered out, so it is not handed
+ *       back to the dispatcher after its deadline.</li>
  * </ul>
+ * Neither guard bounds the DROPOFF: a parcel offered (and inserted) shortly before its window
+ * end can still be dropped off after it ({@code delivered_late}, see above).
  * Both native methods are public and non-final in 2025.0, so no fragile re-implementation
  * of the queue's internal deque is needed (M5 dispatcher-enforced path). Per-request
  * deadlines are supplied as an immutable snapshot taken from the {@code Population}
@@ -69,10 +71,15 @@ public final class ParcelOnlyRetryQueue extends DrtRequestInsertionRetryQueue {
      * queue dequeues purely on the retry interval
      * ({@code lastAttemptTime <= now - retryInterval}) and is therefore window-unaware:
      * a parcel enqueued just BEFORE its window would be handed back on the first optimizer
-     * step after the window and — if a feasible sub-χ insertion now exists — scheduled and
-     * PHYSICALLY DELIVERED past its deadline, silently violating M5. We therefore drop any
-     * retrieved request whose window has already passed, so the window guard governs the
-     * success path too, not only the re-add path.
+     * step after the window and offered for insertion once more, i.e. re-offered after its
+     * deadline. We therefore drop any retrieved request whose window has already passed, so
+     * the window guard governs the retrieval path too, not only the re-add path.
+     *
+     * <p>What this guard does NOT do (audit 2026-11-17 §7.3, the old wording claimed it): it
+     * does not prevent a delivery after the deadline. It bounds the last OFFER to the
+     * dispatcher, not the dropoff - a parcel retrieved and inserted shortly before its window
+     * end can be dropped off after it; {@link SharedUseKpiHandler} counts those as
+     * {@code delivered_late}.
      *
      * <p>A dropped past-window parcel is already removed from the internal deque by the
      * native retrieval ({@code removeFirst}) and is simply not returned — no rejection event

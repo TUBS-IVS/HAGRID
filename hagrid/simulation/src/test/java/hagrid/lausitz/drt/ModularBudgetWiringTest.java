@@ -220,6 +220,44 @@ class ModularBudgetWiringTest {
                 .isTrue();
     }
 
+    /**
+     * MOD-07 (audit 2026-11-17 §7.2): the chain-ratio measurement - the number that retires
+     * {@code Modular.CHAIN_BOOTSTRAP_FACTOR} - is not a budget feature, yet it was only published
+     * when the budget ran, because it lived in the budget's counter object. Every budget-off arm
+     * therefore measured it and threw it away.
+     *
+     * <p>Run through the REAL module wiring (controler + QSim injectors, a real mobsim), not with
+     * a hand-built dispatcher and handler: what has to hold is that the dispatcher records into
+     * the very object the KPI handler publishes from. A missing or duplicated binding leaves the
+     * handler with an object nobody recorded into, and the published sample count is 0.
+     */
+    @Test
+    @DisplayName("off: chain_ratio_* are written from the dispatches, budget_active;0")
+    void chainRatioWrittenWithoutBudget() throws Exception {
+        AtomicReference<DispatcherProbe> probe = new AtomicReference<>();
+        Controler controler = buildRun(Modular.BudgetMode.OFF, probe);
+        controler.run();
+
+        Path csv = Path.of(utils.getOutputDirectory()).toAbsolutePath().resolve("matsim")
+                .resolve(RUN_ID + ".modular_tour_stats.csv");
+        java.util.Map<String, String> rows = new java.util.LinkedHashMap<>();
+        for (String line : java.nio.file.Files.readAllLines(csv)) {
+            String[] parts = line.split(";", 2);
+            rows.put(parts[0], parts[1]);
+        }
+        assertThat(rows.get("budget_active")).isEqualTo("0");
+        assertThat(rows).doesNotContainKey("budget_blocked_dispatches");
+        int dispatched = Integer.parseInt(rows.get("tours_dispatched"));
+        assertThat(dispatched).as("the fixture must really dispatch, or the next line is vacuous")
+                .isPositive();
+        assertThat(rows.get("chain_ratio_samples"))
+                .as("one sample per dispatched tour, recorded into the object the handler publishes")
+                .isEqualTo(String.valueOf(dispatched));
+        assertThat(Double.parseDouble(rows.get("chain_ratio_p90"))).isGreaterThan(0.0);
+        assertThat(Double.parseDouble(rows.get("chain_ratio_max")))
+                .isGreaterThanOrEqualTo(Double.parseDouble(rows.get("chain_ratio_p90")));
+    }
+
     // ------------------------------------------------------------------ fixture
 
     /**

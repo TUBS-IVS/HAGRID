@@ -687,3 +687,43 @@ def test_matsim_carriers_win_over_the_preprocessing_copy(tmp_path):
     by_name = {(r["kpi_group"], r["kpi_name"]): r for r in rows}
     assert by_name[("freight", "district_parcels_hoy_nord")]["value"] == 1886
     assert by_name[("freight", "district_segments_hoy_nord")]["value"] == 2
+
+
+def test_reads_csv_with_and_without_abort_row(tmp_path):
+    """Audit MOD-07/08 (2026-11-18 schema change), the reader reads BOTH variants.
+
+    New variant: chain_ratio_* are written on every run, also with budget_active;0, and a run
+    that died carries run_aborted;1 as its last row. That flag must reach kpis_long.csv as a
+    meta row, and the chain-ratio rows must be read although the budget was off.
+    Old variant: chain_ratio_* only with the budget, no run_aborted row -- extracts exactly as
+    before, with no abort flag invented for it."""
+    new_dir = tmp_path / "new"
+    old_dir = tmp_path / "old"
+    new_dir.mkdir()
+    old_dir.mkdir()
+    _write_stats_with_budget(new_dir, "N", active=0)
+    path = new_dir / "N.modular_tour_stats.csv"
+    path.write_text(path.read_text() + "\n" + "\n".join(
+        ["chain_ratio_samples;4", "chain_ratio_p90;1.12", "chain_ratio_max;1.19",
+         "peak_concurrent_swaps_hoy_sued;2", "run_aborted;1"]))
+    _write_stats_with_budget(old_dir, "O", active=0)
+
+    new = {(r["kpi_group"], r["kpi_name"]): r for r in extract_modular.extract(new_dir, "N")}
+    old = {(r["kpi_group"], r["kpi_name"]): r for r in extract_modular.extract(old_dir, "O")}
+
+    assert new[("meta", "modular_run_aborted")]["value"] == 1
+    assert new[("meta", "modular_run_aborted")]["unit"] == "flag"
+    assert new[("modular", "budget_active")]["value"] == 0
+    assert ("modular", "budget_blocked_dispatches") not in new
+    assert new[("modular", "chain_ratio_samples")]["value"] == 4
+    assert new[("modular", "chain_ratio_p90")]["value"] == 1.12
+    assert new[("modular", "chain_ratio_max")]["value"] == 1.19
+    assert new[("modular", "peak_concurrent_swaps_hoy_sued")]["value"] == 2
+
+    assert ("meta", "modular_run_aborted") not in old
+    assert ("modular", "chain_ratio_samples") not in old
+    assert old[("modular", "budget_active")]["value"] == 0
+    # the shared core is unaffected by the two extra rows
+    for key in [("freight", "parcels_served"), ("freight", "tours_dispatched"),
+                ("freight", "delivery_rate")]:
+        assert new[key]["value"] == old[key]["value"]

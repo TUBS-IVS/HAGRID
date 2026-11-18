@@ -161,6 +161,14 @@ public class ModularTourDispatcher {
     private final ModularBudgetStats budgetStats;
 
     /**
+     * Where each dispatch's routed/free-flow-bound chain ratio goes (audit MOD-07). NEVER null,
+     * same convention as {@link #budgetStats}: the older constructors get a private, unpublished
+     * one. Bound in EVERY arm by {@link ModularDispatchModule} - the ratio is not a budget
+     * feature - and only recorded into, never read by a dispatch decision.
+     */
+    private final ModularChainRatioStats chainRatioStats;
+
+    /**
      * Simulation time of the previous {@link #dispatch(double)} tick, or NaN before the first.
      * Only used to estimate the spacing to the NEXT tick.
      */
@@ -270,7 +278,29 @@ public class ModularTourDispatcher {
                                  Fleet fleet, DrtScheduleInquiry scheduleInquiry,
                                  ModularTourScheduler scheduler, Network network,
                                  EventsManager events) {
+        this(mode, tours, idleThreshold, maxConcurrentFreight, windows, profile, headroomShare,
+                budgetStats, null, chainProfile, urgencyLeadS,
+                fleet, scheduleInquiry, scheduler, network, events);
+    }
+
+    /**
+     * The production form: as above, plus the shared chain-ratio statistic the KPI handler
+     * publishes from (audit MOD-07).
+     *
+     * @param chainRatioStats the controller-scoped chain-ratio statistic, or {@code null} for a
+     *                        private, unpublished one.
+     */
+    public ModularTourDispatcher(String mode, List<ModularFreightTour> tours, double idleThreshold,
+                                 int maxConcurrentFreight, List<Modular.DispatchWindow> windows,
+                                 PassengerLoadProfile profile, double headroomShare,
+                                 ModularBudgetStats budgetStats,
+                                 ModularChainRatioStats chainRatioStats,
+                                 FreightChainProfile chainProfile, double urgencyLeadS,
+                                 Fleet fleet, DrtScheduleInquiry scheduleInquiry,
+                                 ModularTourScheduler scheduler, Network network,
+                                 EventsManager events) {
         this.budgetStats = budgetStats != null ? budgetStats : new ModularBudgetStats();
+        this.chainRatioStats = chainRatioStats != null ? chainRatioStats : new ModularChainRatioStats();
         this.chainProfile = chainProfile;
         if (!(urgencyLeadS > 0.0) || Double.isInfinite(urgencyLeadS)) {
             // Zero would divide by zero in the ramp and, worse, would silently restore the binary
@@ -430,7 +460,7 @@ public class ModularTourDispatcher {
                 if (chainProfile != null) {
                     chainProfile.observe(tour.tourId(), excursion.get().routedDurationS());
                 }
-                budgetStats.recordChainRatio(
+                chainRatioStats.recordChainRatio(
                         excursion.get().routedDurationS() / scheduler.minimumChainDurationS(tour));
                 events.processEvent(ModularTourEvent.dispatched(now, tour.tourId(),
                         vehicle.getId(), tour.totalParcels(),

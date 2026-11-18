@@ -142,8 +142,10 @@ class ModularKpiHandlerTest {
         // adds ONE more: this fixture's zeroPlanStats() carries an empty districtByTourId, so
         // dhl_t0's + hermes_t0's four swaps all land in the synthetic "unknown" site bucket,
         // producing exactly one peak_concurrent_swaps_unknown row -> 27, plus Task 6's
-        // always-written budget_active flag (budget OFF here, so no counter rows) -> 28.
-        assertThat(csv).hasSize(28);
+        // always-written budget_active flag (budget OFF here, so no counter rows) -> 28, plus
+        // chain_ratio_samples, written on every run since audit MOD-07 (0 here: the handler's
+        // own empty statistic, no p90/max rows) -> 29.
+        assertThat(csv).hasSize(29);
         assertThat(List.copyOf(csv.keySet()).get(20))
                 .as("appended LAST (before Task 1) so no existing column position shifts")
                 .isEqualTo("tours_rejected_at_splice");
@@ -325,10 +327,10 @@ class ModularKpiHandlerTest {
                 .doesNotThrowAnyException();
 
         Map<String, Double> csv = readMetricCsv(tmp, "TESTRUN.modular_tour_stats.csv");
-        // 26 pre-Task-10 metrics + Task 6's budget_active + one Task 10 row: t_ok's two swaps
-        // land in the synthetic "unknown" site bucket (zeroPlanStats()'s districtByTourId is
-        // empty).
-        assertThat(csv).as("CSV is still complete despite the anomaly").hasSize(28);
+        // 26 pre-Task-10 metrics + Task 6's budget_active + MOD-07's chain_ratio_samples + one
+        // Task 10 row: t_ok's two swaps land in the synthetic "unknown" site bucket
+        // (zeroPlanStats()'s districtByTourId is empty).
+        assertThat(csv).as("CSV is still complete despite the anomaly").hasSize(29);
 
         double dispatched = csv.get("parcels_dispatched");
         double served = csv.get("parcels_served");
@@ -387,10 +389,11 @@ class ModularKpiHandlerTest {
         assertThat(Files.exists(path)).as("CSV must be written even for a legitimately freight-free run").isTrue();
         List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
         assertThat(lines.get(0)).isEqualTo("metric;value");
-        assertThat(lines).as("header + all 26 metrics + Task 6's budget_active").hasSize(28);
+        assertThat(lines).as("header + all 26 metrics + Task 6's budget_active + MOD-07's"
+                + " chain_ratio_samples").hasSize(29);
 
         Map<String, Double> csv = readMetricCsv(tmp, "TESTRUN.modular_tour_stats.csv");
-        assertThat(csv).hasSize(27);
+        assertThat(csv).hasSize(28);
         csv.values().forEach(v -> assertThat(v).isEqualTo(0.0));
     }
 
@@ -517,6 +520,9 @@ class ModularKpiHandlerTest {
                         // follow - that absence is what keeps an off run distinguishable from a
                         // run whose budget was on and simply never bound.
                         "budget_active;0",
+                        // Audit MOD-07: written on every run, budget or not. 0 samples here (the
+                        // handler's own empty statistic), so no p90/max rows follow.
+                        "chain_ratio_samples;0",
                         // Task 10: dhl_t0 (2 swaps, peak 2) + gls_t0 (1 swap, peak 1) combined
                         // into "unknown" -> end times {30000,30200,50000}; the first two overlap
                         // (peak 2), the third is isolated -> site peak = 2.
@@ -860,6 +866,58 @@ class ModularKpiHandlerTest {
                         + " iterations while every other row describes iteration 1 alone")
                 .isEqualTo(1.0);
         assertThat(csv.get("budget_overrides_expiry")).isEqualTo(0.0);
+    }
+
+    /**
+     * MOD-07 (audit 2026-11-17 §7.2), handler half: with the budget OFF the chain-ratio rows come
+     * from the statistic handed in, next to {@code budget_active;0} and without any budget
+     * counter. The wiring half (dispatcher and handler share ONE statistic in a real run) is
+     * {@code ModularBudgetWiringTest#chainRatioWrittenWithoutBudget}.
+     */
+    @Test
+    @DisplayName("MOD-07: chain_ratio_* are written with the budget off")
+    void chainRatioRowsWrittenWithBudgetOff(@TempDir Path tmp) throws Exception {
+        ModularChainRatioStats chain = new ModularChainRatioStats();
+        chain.recordChainRatio(1.10);
+        chain.recordChainRatio(1.30);
+        new ModularKpiHandler(fixtureControlerIO(tmp, "TESTRUN"), zeroPlanStats(), null, chain)
+                .notifyShutdown(fixtureShutdownEvent());
+
+        Map<String, Double> csv = readMetricCsv(tmp, "TESTRUN.modular_tour_stats.csv");
+        assertThat(csv.get("budget_active")).isEqualTo(0.0);
+        assertThat(csv).doesNotContainKey("budget_blocked_dispatches")
+                .doesNotContainKey("budget_overrides_expiry")
+                .doesNotContainKey("budget_urgency_admits");
+        assertThat(csv.get("chain_ratio_samples")).isEqualTo(2.0);
+        assertThat(csv.get("chain_ratio_p90")).isEqualTo(1.30);
+        assertThat(csv.get("chain_ratio_max")).isEqualTo(1.30);
+    }
+
+    /**
+     * MOD-08 (audit 2026-11-17 §7.2): MATSim calls {@code notifyShutdown} also when the run dies
+     * ({@code ShutdownEvent.isUnexpected()}), and the handler wrote an ordinary-looking CSV then -
+     * the counters of a half iteration under the same names as a finished one. An aborted run
+     * now carries {@code run_aborted;1}; a normal run carries no such row (an old reader keeps
+     * reading it unchanged).
+     */
+    @Test
+    @DisplayName("abortedRunIsMarked - an unexpected shutdown writes run_aborted;1, a normal one does not")
+    void abortedRunIsMarked(@TempDir Path tmp) throws Exception {
+        Path aborted = tmp.resolve("aborted");
+        Path finished = tmp.resolve("finished");
+        new ModularKpiHandler(fixtureControlerIO(aborted, "TESTRUN"), zeroPlanStats())
+                .notifyShutdown(new ShutdownEvent(null, true, 0));
+        new ModularKpiHandler(fixtureControlerIO(finished, "TESTRUN"), zeroPlanStats())
+                .notifyShutdown(fixtureShutdownEvent());
+
+        List<String> abortedLines = Files.readAllLines(
+                aborted.resolve("TESTRUN.modular_tour_stats.csv"), StandardCharsets.UTF_8);
+        assertThat(abortedLines).contains("run_aborted;1");
+        assertThat(abortedLines.get(abortedLines.size() - 1))
+                .as("appended last, so no published row position moves")
+                .isEqualTo("run_aborted;1");
+        assertThat(readMetricCsv(finished, "TESTRUN.modular_tour_stats.csv"))
+                .doesNotContainKey("run_aborted");
     }
 
         /** Task 1: a zero-valued fixture for tests that exercise the ORIGINAL 21 metrics only and do

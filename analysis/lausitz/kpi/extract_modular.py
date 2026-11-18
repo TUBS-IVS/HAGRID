@@ -109,6 +109,13 @@ The honest-envelope plan (2026-09-05, METHODS-LOG 2.58) added an eleventh:
     budget_active convention one level up. Same silent backward-compat: absent on every CSV
     written before 2026-09-05, no flag row for it.
 
+The audit fixes of 2026-11-18 (MOD-07/08) changed the schema twice more; both variants read:
+12. The chain-ratio rows are written on EVERY run since then, not only with the budget, so
+    they are read independently of budget_active (older CSVs: only on budget runs).
+13. A run that died writes `run_aborted;1` as its last row; it becomes the flag row
+    ("meta", "modular_run_aborted"). Finished runs and older CSVs have no such row and emit
+    nothing.
+
 Unreadable-CSV policy (review M1): a MISSING modular_tour_stats.csv is a different case --
 `has_modular_stats` gates every call into `extract`, so that stays silent
 (has_modular_stats() == False, no row at all). A file that EXISTS but is 0 bytes
@@ -400,20 +407,33 @@ def _rows_from_stats(stats, core, run_dir, prefix):
                 rows.append(row("modular", "budget_urgency_admits",
                                 int(stats["budget_urgency_admits"]), "attempts",
                                 "modular_tour_stats (0 = the urgency ramp never bound)"))
-            # The ratio pair is present only when something was dispatched; chain_ratio_samples
-            # carries that fact, so it is emitted whenever it exists and the pair follows it.
-            if stats.get("chain_ratio_samples") is not None:
-                samples = int(stats["chain_ratio_samples"])
-                rows.append(row("modular", "chain_ratio_samples", samples, "dispatches",
-                                "modular_tour_stats (routed/free-flow-bound sample count)"))
-                if samples:
-                    rows.append(row("modular", "chain_ratio_p90",
-                                    float(stats["chain_ratio_p90"]), "ratio",
-                                    "modular_tour_stats (routedDurationS / minimumChainDurationS;"
-                                    " checks CHAIN_BOOTSTRAP_FACTOR, 1.15 since 2026-09-06)"))
-                    rows.append(row("modular", "chain_ratio_max",
-                                    float(stats["chain_ratio_max"]), "ratio",
-                                    "modular_tour_stats (worst observed routed/bound ratio)"))
+
+    # The ratio pair is present only when something was dispatched; chain_ratio_samples carries
+    # that fact, so it is emitted whenever it exists and the pair follows it. NOT nested under
+    # budget_active any more (audit MOD-07, 2026-11-18): Java writes these rows on every run
+    # since then, budget or not. Both CSV variants read correctly: before 2026-11-18 the rows
+    # exist only on budget runs, and where they are absent nothing is emitted.
+    if stats.get("chain_ratio_samples") is not None:
+        samples = int(stats["chain_ratio_samples"])
+        rows.append(row("modular", "chain_ratio_samples", samples, "dispatches",
+                        "modular_tour_stats (routed/free-flow-bound sample count)"))
+        if samples:
+            rows.append(row("modular", "chain_ratio_p90",
+                            float(stats["chain_ratio_p90"]), "ratio",
+                            "modular_tour_stats (routedDurationS / minimumChainDurationS;"
+                            " checks CHAIN_BOOTSTRAP_FACTOR, 1.15 since 2026-09-06)"))
+            rows.append(row("modular", "chain_ratio_max",
+                            float(stats["chain_ratio_max"]), "ratio",
+                            "modular_tour_stats (worst observed routed/bound ratio)"))
+
+    # Audit MOD-08 (2026-11-18): Java appends run_aborted;1 when MATSim shut down because the
+    # run died -- the counters then describe a half iteration under the same names as a
+    # finished one. Surfaced as a meta flag; absent on finished runs and on every older CSV
+    # (which could not say either way), so nothing is emitted there.
+    if stats.get("run_aborted") is not None and int(stats["run_aborted"]):
+        rows.append(row("meta", "modular_run_aborted", 1, "flag",
+                        "modular_tour_stats (run_aborted;1 - MATSim shut down unexpectedly,"
+                        " counters cover a partial iteration)"))
 
     # Zustellquoten-Konvention (2026-08-10, METHODS-LOG 2.21): dieser Arm hatte gar keine
     # Quote -- nur delta_share_*, das die NICHT-Zustellung nach Ursache aufteilt. Der

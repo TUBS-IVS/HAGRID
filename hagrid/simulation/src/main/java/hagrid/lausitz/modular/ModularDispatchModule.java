@@ -279,9 +279,14 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
         final boolean budgetOn = budgetMode == Modular.BudgetMode.SELFREF;
         final com.google.inject.Provider<ModularBudgetStats> budgetStatsProvider =
                 budgetOn ? binder().getProvider(ModularBudgetStats.class) : null;
+        // Audit MOD-07: the chain-ratio statistic is bound in EVERY arm (see its binding below),
+        // so the handler always gets it and always publishes chain_ratio_*.
+        final com.google.inject.Provider<ModularChainRatioStats> chainRatioStatsProvider =
+                binder().getProvider(ModularChainRatioStats.class);
         bind(ModularKpiHandler.class)
                 .toProvider(() -> new ModularKpiHandler(controlerIOProvider.get(), planStats,
-                        budgetStatsProvider == null ? null : budgetStatsProvider.get()))
+                        budgetStatsProvider == null ? null : budgetStatsProvider.get(),
+                        chainRatioStatsProvider.get()))
                 .asEagerSingleton();
         addEventHandlerBinding().to(ModularKpiHandler.class);
         addControlerListenerBinding().to(ModularKpiHandler.class);
@@ -342,6 +347,18 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
                 .asEagerSingleton();
         addControlerListenerBinding().to(FreightChainProfile.class);
 
+        // Audit MOD-07: the measured chain ratio (routed / free-flow bound) is bound
+        // UNCONDITIONALLY too, for the reason the chain profile above is - it is not a budget
+        // feature. Until 2026-11-18 it lived in ModularBudgetStats and was therefore only
+        // published by budget arms. Same shape again: one eager singleton, linked by the listener
+        // binding (per-iteration reset), recorded into by the QSim-scoped dispatcher and published
+        // by ModularKpiHandler. No injectable constructor, so a lost binding fails loudly instead
+        // of JIT-creating a second, never-recorded copy.
+        bind(ModularChainRatioStats.class)
+                .toProvider(ModularChainRatioStats::new)
+                .asEagerSingleton();
+        addControlerListenerBinding().to(ModularChainRatioStats.class);
+
         // ---- QSim half ---------------------------------------------------------------------
         // ScheduleTimingUpdater, VehicleEntry.EntryFactory and DrtOptimizer are QSim-scope keys
         // bound by DrtModeOptimizerQSimModule. Binding them at CONTROLLER scope would be a second,
@@ -394,7 +411,8 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
                                 budgetOn ? getter.get(PassengerLoadProfile.class) : null,
                                 budgetOn ? budgetHeadroom : 0.0,
                                 budgetOn ? getter.get(ModularBudgetStats.class) : null,
-                                // Unconditional, unlike the three above - see the binding.
+                                // Unconditional, unlike the three above - see the bindings.
+                                getter.get(ModularChainRatioStats.class),
                                 getter.get(FreightChainProfile.class),
                                 budgetUrgencyLeadS,
                                 getter.getModal(Fleet.class),

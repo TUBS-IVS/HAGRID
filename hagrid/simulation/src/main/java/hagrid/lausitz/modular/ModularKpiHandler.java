@@ -134,8 +134,9 @@ import java.util.function.ToIntFunction;
  * as uninterpretable as the pre-Finding-3 CSV was, and METHODS-LOG 2.18 records what that cost the
  * last time. {@link #notifyShutdown} therefore writes {@code budget_active} on EVERY run
  * (1 = the budget ran, 0 = {@code budgetMode=off}) and — only when it ran —
- * {@code budget_blocked_dispatches}, {@code budget_overrides_expiry}, {@code budget_urgency_admits}
- * (since 2026-09-05) and the {@code chain_ratio_*} rows. The flag is what keeps
+ * {@code budget_blocked_dispatches}, {@code budget_overrides_expiry} and
+ * {@code budget_urgency_admits} (since 2026-09-05). The {@code chain_ratio_*} rows are written on
+ * every run since 2026-11-18 (audit MOD-07, {@link ModularChainRatioStats}). The flag is what keeps
  * "the budget was off" distinguishable from "the budget was on and never bound"; the counters'
  * exact semantics, including that the first counts ATTEMPTS and not tours, are stated at their
  * emission site. {@link ModularBudgetStats} explains how they cross the QSim/controler
@@ -245,12 +246,19 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
      *  {@link ModularDispatchModule} - this handler never touches a {@code Carriers} object. */
     private final ModularPlanStats planStats;
     /**
-     * Task 6 (plan 2026-09-04): the look-ahead capacity budget's two dispatch counters, or
+     * Task 6 (plan 2026-09-04): the look-ahead capacity budget's dispatch counters (three since
+     * 2026-09-05), or
      * {@code null} when {@code budgetMode=off}. The NULLNESS is the published on/off flag - see
      * {@link #notifyShutdown} for the {@code budget_active} convention and
      * {@link ModularBudgetStats} for why the counters travel in an object rather than in events.
      */
     private final ModularBudgetStats budgetStats;
+    /**
+     * The measured chain ratios behind the {@code chain_ratio_*} rows, written on every run (audit
+     * MOD-07). In production the SAME object the dispatcher records into, bound by
+     * {@link ModularDispatchModule} independently of the budget.
+     */
+    private final ModularChainRatioStats chainRatioStats;
 
     /** Budget OFF: writes {@code budget_active;0} and no counter rows. */
     public ModularKpiHandler(OutputDirectoryHierarchy controlerIO, ModularPlanStats planStats) {
@@ -264,9 +272,21 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
      */
     public ModularKpiHandler(OutputDirectoryHierarchy controlerIO, ModularPlanStats planStats,
                              ModularBudgetStats budgetStats) {
+        this(controlerIO, planStats, budgetStats, new ModularChainRatioStats());
+    }
+
+    /**
+     * The production form ({@link ModularDispatchModule}): the shorter ones hand in an EMPTY
+     * chain-ratio statistic of their own, i.e. publish {@code chain_ratio_samples;0}.
+     *
+     * @param chainRatioStats the chain-ratio statistic the dispatcher records into; never null.
+     */
+    public ModularKpiHandler(OutputDirectoryHierarchy controlerIO, ModularPlanStats planStats,
+                             ModularBudgetStats budgetStats, ModularChainRatioStats chainRatioStats) {
         this.outputCsv = Path.of(controlerIO.getOutputFilename(FILE_NAME));
         this.planStats = planStats;
         this.budgetStats = budgetStats;
+        this.chainRatioStats = java.util.Objects.requireNonNull(chainRatioStats, "chainRatioStats");
     }
 
     @Override
@@ -430,18 +450,23 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
         //
         // THE CONVENTION, stated once, here (the extractor mirrors it, it does not redefine it):
         // budget_active is written on EVERY run - 1 when the budget was on, 0 when budgetMode=off -
-        // and the two counter rows exist ONLY when it was on. A reader holding the CSV can
+        // and the three counter rows (budget_blocked_dispatches, budget_overrides_expiry,
+        // budget_urgency_admits) exist ONLY when it was on. A reader holding the CSV can
         // therefore always separate the two cases that would otherwise look identical:
         //
         //   budget off              -> budget_active;0                and NO counter rows
         //   on, but never binding   -> budget_active;1                budget_blocked_dispatches;0
         //                                                             budget_overrides_expiry;0
+        //                                                             budget_urgency_admits;0
+        //
+        // The chain_ratio_* rows are NOT part of the budget block (audit MOD-07): they follow it
+        // on every run, see below.
         //
         // Emitting zeros in the OFF case with no flag was the alternative and is rejected: those
         // two runs answer different questions, and a zero that means "the feature was not running"
         // is exactly the kind of number that gets quoted as "the budget never bound".
         //
-        // WHY BOTH COUNTERS ARE NEEDED, not just the first: budget_blocked_dispatches is the THIRD
+        // WHY THE FIRST TWO COUNTERS ARE BOTH NEEDED: budget_blocked_dispatches is the THIRD
         // reason a tour does not go out, alongside tours_rejected_at_splice ("the tour never fit")
         // and tours_expired_pending ("the gate was too tight") - see this class's javadoc and
         // METHODS-LOG 2.18 for what conflating those two cost. budget_overrides_expiry is the
@@ -463,22 +488,24 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
             // which the ramp never bound indistinguishable from one in which it carried every
             // marginal tour - and the first of those tested nothing, while looking healthy.
             lines.add("budget_urgency_admits;" + budgetStats.urgencyAdmits());
-            // The measured routed-vs-free-flow-bound ratio, i.e. what Modular.CHAIN_BOOTSTRAP_FACTOR
-            // is guessing at. It is the only invented constant in the honest-envelope fix, and it
-            // can only be retired by measurement if the measurement leaves the run.
-            //
-            // ABSENCE, not an empty cell and not NaN, is how "nothing was dispatched" is said -
-            // the same convention the budget rows themselves use one level up (budget_active;0
-            // with no counter rows). Every value in this file is a number that a reader parses as
-            // one; an empty cell throws in the reader, and the literal NaN is worse, because it
-            // parses and then propagates silently through any mean taken downstream.
-            // chain_ratio_samples is always written, so "no dispatches" is still stated
-            // explicitly rather than left to the absence of the other two rows.
-            lines.add("chain_ratio_samples;" + budgetStats.chainRatioSamples());
-            if (budgetStats.chainRatioSamples() > 0) {
-                lines.add("chain_ratio_p90;" + budgetStats.chainRatioP90());
-                lines.add("chain_ratio_max;" + budgetStats.chainRatioMax());
-            }
+        }
+        // The measured routed-vs-free-flow-bound ratio, i.e. what Modular.CHAIN_BOOTSTRAP_FACTOR
+        // is guessing at. It is the only invented constant in the honest-envelope fix, and it can
+        // only be retired by measurement if the measurement leaves the run. Written on EVERY run
+        // since 2026-11-18 (audit MOD-07): the ratio is measured in every arm, and before it was
+        // published only when the budget ran. Same position as before for budget runs (right
+        // after the counters); on budget-off runs it now follows budget_active;0.
+        //
+        // ABSENCE, not an empty cell and not NaN, is how "nothing was dispatched" is said for the
+        // p90/max pair. Every value in this file is a number that a reader parses as one; an empty
+        // cell throws in the reader, and the literal NaN is worse, because it parses and then
+        // propagates silently through any mean taken downstream. chain_ratio_samples is always
+        // written, so "no dispatches" is still stated explicitly rather than left to the absence
+        // of the other two rows.
+        lines.add("chain_ratio_samples;" + chainRatioStats.chainRatioSamples());
+        if (chainRatioStats.chainRatioSamples() > 0) {
+            lines.add("chain_ratio_p90;" + chainRatioStats.chainRatioP90());
+            lines.add("chain_ratio_max;" + chainRatioStats.chainRatioMax());
         }
         // Task 10 (spec 2026-08-17, "make the idealisations measurable"): one MORE row per site
         // that ever recorded a swap, APPENDED after the twenty-six names above - same append-only
@@ -489,6 +516,13 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
         // global figure cannot regress; see ModularKpiHandlerTest for the pinning assertion.
         peakConcurrentSwapsBySite().forEach((site, peak) ->
                 lines.add("peak_concurrent_swaps_" + site + ";" + peak));
+        // Audit MOD-08: MATSim also shuts down - and calls this method - when the run dies. The
+        // CSV then holds a half iteration under the same names as a finished one, so it says so.
+        // Written only on abort and appended LAST: a finished run's CSV is unchanged and no row
+        // position moves. The extractor turns it into a meta flag row.
+        if (event != null && event.isUnexpected()) {
+            lines.add("run_aborted;1");
+        }
         try {
             Path parent = outputCsv.getParent();
             if (parent != null) {

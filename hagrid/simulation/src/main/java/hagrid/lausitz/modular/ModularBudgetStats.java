@@ -5,7 +5,7 @@ import org.matsim.core.controler.listener.IterationStartsListener;
 
 /**
  * The look-ahead capacity budget's three dispatch counters (blocked attempts, expiry overrides
- * and, since 2026-09-05, urgency admits) plus the per-dispatch chain ratios, and the ONE object
+ * and, since 2026-09-05, urgency admits), and the ONE object
  * that carries them across the QSim/controler boundary (plan
  * {@code 2026-09-04-selfreferential-capacity-budget}, Task 6).
  *
@@ -53,6 +53,9 @@ import org.matsim.core.controler.listener.IterationStartsListener;
  * runs that must not produce identical output. See {@link ModularKpiHandler#notifyShutdown} for
  * the {@code budget_active} convention this drives.
  *
+ * <p>The per-dispatch chain ratios lived here until 2026-11-18; they are not a budget feature and
+ * moved to {@link ModularChainRatioStats}, which is bound in every arm (audit MOD-07).
+ *
  * <p><b>Determinism / threading.</b> Plain int counters, no map iteration and no RNG. Not
  * thread-safe and does not need to be: DVRP's optimizer loop is single-threaded and
  * {@link #notifyIterationStarts} runs on the controler thread between mobsims.
@@ -73,18 +76,6 @@ public final class ModularBudgetStats implements IterationStartsListener {
      * but tested nothing.
      */
     private int urgencyAdmits = 0;
-
-    /**
-     * Observed {@code routedDurationS / minimumChainDurationS} per dispatch in the current
-     * iteration, kept so the CSV can publish a p90 and a max (plan 2026-09-05 §3).
-     *
-     * <p>These are the numbers that retire {@link Modular#CHAIN_BOOTSTRAP_FACTOR}: it is the one
-     * guessed constant in the honest-envelope fix, and it can only be replaced by measurement if
-     * the measurement is published. A plain list is enough - one entry per dispatched tour, i.e.
-     * tens per iteration, not the millions the blocked-dispatch counter would have produced as
-     * events.
-     */
-    private final java.util.List<Double> chainRatios = new java.util.ArrayList<>();
 
     /**
      * Package-private ON PURPOSE. Guice will JIT-create a binding for any class with a PUBLIC
@@ -116,20 +107,6 @@ public final class ModularBudgetStats implements IterationStartsListener {
         urgencyAdmits++;
     }
 
-    /**
-     * Records one dispatch's {@code routedDurationS / minimumChainDurationS}. Rejects
-     * non-positive and non-finite values rather than letting them poison the published p90 - the
-     * ratio's denominator is a proven positive lower bound, so anything else means the caller is
-     * passing something other than what this method is documented to take.
-     */
-    void recordChainRatio(double ratio) {
-        if (!(ratio > 0.0) || Double.isInfinite(ratio)) {
-            throw new IllegalArgumentException(
-                    "chain ratio must be positive and finite, got " + ratio);
-        }
-        chainRatios.add(ratio);
-    }
-
     /** Dispatch attempts refused by the budget in the current iteration ({@code per attempt}). */
     public int blockedDispatches() {
         return blockedDispatches;
@@ -145,42 +122,8 @@ public final class ModularBudgetStats implements IterationStartsListener {
         return urgencyAdmits;
     }
 
-    /** Dispatches whose chain ratio was recorded in the current iteration. */
-    public int chainRatioSamples() {
-        return chainRatios.size();
-    }
-
     /**
-     * Nearest-rank p90 of the observed {@code routedDurationS / minimumChainDurationS}, or
-     * {@link Double#NaN} when nothing was dispatched.
-     *
-     * <p>Nearest-rank rather than an interpolating percentile: with tens of samples the
-     * interpolation would invent a value between two measurements, and the point of this number
-     * is to report what was actually observed. Sorting a COPY - the insertion order of
-     * {@link #chainRatios} is not otherwise meaningful, but mutating it here would make the
-     * accessor order-dependent if it were ever called twice with a dispatch in between.
-     */
-    public double chainRatioP90() {
-        return chainRatioQuantile(0.90);
-    }
-
-    /** Largest observed chain ratio, or {@link Double#NaN} when nothing was dispatched. */
-    public double chainRatioMax() {
-        return chainRatioQuantile(1.0);
-    }
-
-    private double chainRatioQuantile(double q) {
-        if (chainRatios.isEmpty()) {
-            return Double.NaN;
-        }
-        java.util.List<Double> sorted = new java.util.ArrayList<>(chainRatios);
-        java.util.Collections.sort(sorted);
-        int rank = (int) Math.ceil(q * sorted.size());
-        return sorted.get(Math.min(sorted.size(), Math.max(1, rank)) - 1);
-    }
-
-    /**
-     * Zeroes all three counters and clears the chain ratios so they describe ONE iteration,
+     * Zeroes all three counters so they describe ONE iteration,
      * matching {@link ModularKpiHandler#reset(int)}'s basis (see the class javadoc). Fires before
      * the mobsim, hence before the iteration's QSim-scoped dispatcher exists.
      */
@@ -189,6 +132,5 @@ public final class ModularBudgetStats implements IterationStartsListener {
         blockedDispatches = 0;
         expiryOverrides = 0;
         urgencyAdmits = 0;
-        chainRatios.clear();
     }
 }

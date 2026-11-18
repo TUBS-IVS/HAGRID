@@ -238,6 +238,56 @@ class HAGRIDSimulationConfigTest {
     }
 
     /**
+     * Audit 2026-11-17 §7.3 (MOD-06 rest): NaN passes every {@code < 0 || > 1} range test, and a
+     * NaN theta never opens the gate - a green run without a single freight dispatch. The parser
+     * already rejects it; the constructor is the second door and must be shut too.
+     */
+    @Test
+    @DisplayName("constructorRejectsNaNIdleThreshold - NaN is not in [0, 1]")
+    void constructorRejectsNaNIdleThreshold() {
+        assertThatThrownBy(() -> new HAGRIDSimulationConfig(
+                "DRT_MODULAR", LocalDate.of(2025, 5, 13), 1, 1,
+                false, 0.0, 0.0, "", StudyArea.LAUSITZ_HOYERSWERDA, 4,
+                false, true, 600.0, false, 1337L,
+                Double.NaN, Modular.DEFAULT_MAX_TOUR_DURATION_S,
+                List.of("hoy_sued"), 300))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("idleThreshold");
+    }
+
+    /**
+     * DOC-02 (audit 2026-11-17 §7.2): every DRT scenario composes the PT/DRT fares
+     * ({@code LausitzDrtConfigurator.composePtFareConfig}), which points at the VVO Tarifzone 20
+     * shapefile next to the Lausitz base config. A missing shapefile used to pass the start-up
+     * check and fail only once the fare module loaded it. The expected location is spelled out
+     * here instead of asked from production code, so a wrong path in the check fails this test.
+     */
+    @Test
+    @DisplayName("missingTariffZoneShapefileIsReported - DRT start-up check names the VVO zone shapefile")
+    void missingTariffZoneShapefileIsReported(@TempDir Path tempDir) throws Exception {
+        System.setProperty("hagrid.pipeline.root", tempDir.toAbsolutePath().toString());
+        try {
+            HAGRIDSimulationConfig cfg = drtConfig(20);
+            stubDrtInputs(tempDir, cfg);
+            DrtInputsFingerprint.write(cfg, Path.of(cfg.getDrtInputsFingerprint()));
+            Files.delete(tariffZoneShapefile(cfg));
+
+            assertThatThrownBy(cfg::validateInputFiles)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("tariff zone shapefile")
+                    .hasMessageContaining("v2.0_vvo_tarifzone20_hoyerswerda_utm32n.shp");
+        } finally {
+            System.clearProperty("hagrid.pipeline.root");
+        }
+    }
+
+    /** Where the fare composition expects the VVO zone shapefile: next to the base config. */
+    private static Path tariffZoneShapefile(HAGRIDSimulationConfig cfg) {
+        return Path.of(cfg.getLausitzBaseConfig()).toAbsolutePath().getParent()
+                .resolve("vvo_tarifzone20").resolve("v2.0_vvo_tarifzone20_hoyerswerda_utm32n.shp");
+    }
+
+    /**
      * Review 2026-10-02 #2: MATSim deletes an existing output directory at startup, and the runId
      * is only CONCEPT_date[_tag], so a spec differing from a FINISHED run only in seed, fleetSize
      * or theta used to destroy it with nothing more than a log warning. A finished run is the
@@ -601,7 +651,8 @@ class HAGRIDSimulationConfigTest {
                 false);  // drtWithFreight=false: must NOT skip the LMD trio for DRT_MODULAR
     }
 
-    /** The 9 files a passenger-only DRT run requires (5 DRT-specific + 3 rail PT + 1 depot CSV). */
+    /** The 10 files a passenger-only DRT run requires (5 DRT-specific + 3 rail PT + 1 depot CSV
+     *  + the VVO tariff zone shapefile the fare composition reads). */
     private static void stubDrtInputs(Path tempDir, HAGRIDSimulationConfig cfg) throws Exception {
         createStub(tempDir, cfg.getDrtNetworkClipped());
         createStub(tempDir, cfg.getPassengerPlansClipped());
@@ -612,6 +663,7 @@ class HAGRIDSimulationConfigTest {
         createStub(tempDir, cfg.getLausitzTransitScheduleRaw());
         createStub(tempDir, cfg.getLausitzTransitVehiclesRaw());
         createStub(tempDir, cfg.getLausitzVehicleTypes());
+        createStub(tempDir, tariffZoneShapefile(cfg).toString());
     }
 
     /** Creates the file (and any missing parent directories) as an empty stub. */

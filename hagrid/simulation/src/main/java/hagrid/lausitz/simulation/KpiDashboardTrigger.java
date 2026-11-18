@@ -11,6 +11,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
@@ -25,8 +26,9 @@ import java.util.function.IntSupplier;
  * Python in Expat, unnoticed because nothing logged the exit code): the exit code of a failed
  * build is logged, Python runs with {@code -X faulthandler} so a native crash prints where it
  * happened, the log reader is joined so the last lines are not lost, and a build that exits
- * non-zero is tried once more. A timeout, a build that cannot start and an interrupted wait
- * are not retried.
+ * non-zero is tried once more. A timeout, a build that cannot start, an interrupted wait and a
+ * failure after the start are not retried; in every case that does not wait for the build's
+ * end, the build process is terminated.
  */
 public final class KpiDashboardTrigger {
 
@@ -40,6 +42,8 @@ public final class KpiDashboardTrigger {
     static final int NOT_STARTED = Integer.MIN_VALUE + 1;
     /** {@link #runOnce} result when the waiting thread was interrupted; the build was terminated. */
     static final int INTERRUPTED = Integer.MIN_VALUE + 2;
+    /** {@link #runOnce} result when the build started and a later step failed; the build was terminated. */
+    static final int FAILED_AFTER_START = Integer.MIN_VALUE + 3;
     private static final long READER_JOIN_MILLIS = 10_000;
 
     private KpiDashboardTrigger() {
@@ -73,24 +77,48 @@ public final class KpiDashboardTrigger {
 
     /**
      * Runs the command once and returns its exit code, or {@link #TIMED_OUT} / {@link #NOT_STARTED} /
-     * {@link #INTERRUPTED}. Every output line goes to {@code sink}; the reader is joined before
+     * {@link #INTERRUPTED} / {@link #FAILED_AFTER_START}. Every output line goes to {@code sink}; the reader is joined before
      * returning, so the last lines of a crashing build are logged too. A non-zero exit code is
      * logged (with its hex form, which is how Windows reports a native crash, e.g. 0xC0000005).
      * If the calling thread is interrupted while it waits, the build process is terminated, the
-     * thread's interrupt flag is set again and {@link #INTERRUPTED} is returned.
+     * thread's interrupt flag is set again and {@link #INTERRUPTED} is returned. Any other failure
+     * after the process has started is logged as such (not as "Could not start"), the build
+     * process is terminated and {@link #FAILED_AFTER_START} is returned.
      */
     static int runOnce(List<String> command, Path workDir, long timeoutMinutes, Consumer<String> sink) {
-        Thread reader = null;
-        Process started = null;
+        return runOnce(command, workDir, timeoutMinutes, sink, KpiDashboardTrigger::logReaderThread);
+    }
+
+    /** The daemon thread that copies the build's output into the sink. */
+    private static Thread logReaderThread(Runnable body) {
+        Thread t = new Thread(body, "kpi-dashboard-log");
+        t.setDaemon(true);
+        return t;
+    }
+
+    /** {@link #runOnce(List, Path, long, Consumer)} with the log-reader thread supplied by the
+     *  caller (tests use it to make the step after the process start fail). */
+    static int runOnce(List<String> command, Path workDir, long timeoutMinutes, Consumer<String> sink,
+                       ThreadFactory readerThreads) {
+        // Phase 1: start. A failure here means there is no build process at all.
+        Process p;
         try {
             ProcessBuilder pb = new ProcessBuilder(command);
             pb.redirectErrorStream(true);
             if (workDir != null) {
                 pb.directory(workDir.toFile());
             }
-            Process p = pb.start();
-            started = p;
-            reader = new Thread(() -> {
+            p = pb.start();
+        } catch (Exception e) {
+            LOG.warn("Could not start the KPI dashboard build: {}", e.toString());
+            return NOT_STARTED;
+        }
+        // Phase 2: the build runs. Every exit from here on that does not wait for its end
+        // terminates it - nobody observes the process once this method has returned (audit
+        // 2026-11-17 §7.3: a failure here used to be reported as "Could not start" and the
+        // process was left running).
+        try {
+            Thread reader = readerThreads.newThread(() -> {
                 try (BufferedReader r = new BufferedReader(
                         new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
@@ -100,8 +128,7 @@ public final class KpiDashboardTrigger {
                 } catch (IOException ignored) {
                     // stream closes when the process ends or is destroyed
                 }
-            }, "kpi-dashboard-log");
-            reader.setDaemon(true);
+            });
             reader.start();
             if (!p.waitFor(timeoutMinutes, TimeUnit.MINUTES)) {
                 p.destroyForcibly();
@@ -121,15 +148,20 @@ public final class KpiDashboardTrigger {
             // reader was being joined). Nobody waits for the build any more once this method
             // returns, so end it here instead of leaving it running unobserved, and hand the
             // interrupt on to the caller.
-            if (started != null) {
-                started.destroyForcibly();
-            }
+            p.destroyForcibly();
             Thread.currentThread().interrupt();
             LOG.warn("KPI dashboard build interrupted - the build process was terminated");
             return INTERRUPTED;
-        } catch (Exception e) {
-            LOG.warn("Could not start the KPI dashboard build: {}", e.toString());
-            return NOT_STARTED;
+        } catch (RuntimeException e) {
+            p.destroyForcibly();
+            LOG.warn("KPI dashboard build failed after it started - the build process was"
+                    + " terminated: {}", e.toString());
+            return FAILED_AFTER_START;
+        } catch (Error e) {
+            // e.g. "unable to create native thread": not ours to swallow, but the build must not
+            // outlive the method that started it.
+            p.destroyForcibly();
+            throw e;
         }
     }
 
@@ -140,8 +172,9 @@ public final class KpiDashboardTrigger {
     /**
      * Runs {@code attempt} until it returns 0, at most {@code maxAttempts} times. Only a real
      * non-zero exit code is retried - a timeout already cost the full budget, a build that
-     * cannot start will not start the second time either, and an interrupted wait means the
-     * caller is being stopped.
+     * cannot start will not start the second time either, an interrupted wait means the
+     * caller is being stopped, and a failure of this class's own steps after the start is not
+     * the sporadic Python crash the retry targets.
      *
      * @return {@code true} if an attempt returned 0
      */
@@ -154,7 +187,8 @@ public final class KpiDashboardTrigger {
                 }
                 return true;
             }
-            if (code == TIMED_OUT || code == NOT_STARTED || code == INTERRUPTED) {
+            if (code == TIMED_OUT || code == NOT_STARTED || code == INTERRUPTED
+                    || code == FAILED_AFTER_START) {
                 return false;
             }
             if (i < maxAttempts) {

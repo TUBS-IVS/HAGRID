@@ -265,6 +265,16 @@ public final class LausitzDrtConfigurator {
             "./vvo_tarifzone20/v2.0_vvo_tarifzone20_hoyerswerda_utm32n.shp";
 
     /**
+     * Where the fare composition's VVO zone shapefile lies for a given base config: MATSim
+     * resolves the relative {@link #VVO_FARE_ZONE_SHP} against the config file's directory.
+     * Used by the start-up input check (DOC-02), so the check and the fare config cannot name
+     * two different files.
+     */
+    public static java.nio.file.Path fareZoneShapefile(java.nio.file.Path baseConfigPath) {
+        return baseConfigPath.toAbsolutePath().getParent().resolve(VVO_FARE_ZONE_SHP).normalize();
+    }
+
+    /**
      * Replicates the native {@code LausitzScenario.prepareConfig} fare block: trips inside VVO
      * Tarifzone 20 (Hoyerswerda) pay the zone fare (prices in the shapefile), every other trip
      * pays the Deutschlandtarif 2024 deflated to 2021 prices (factor {@value #PT_FARE_DEFLATION_2024_TO_2021}).

@@ -81,4 +81,39 @@ class LmdDemandReaderTest {
         assertThat(grouped.get("hermes")).extracting(Delivery::getId)
                 .containsExactly("seg_1_B2C", "seg_2_B2C");
     }
+
+    /**
+     * Audit 2026-11-17 §7.3: a DBF column name holds at most 10 characters, so the PANDA export
+     * writes the Hermes B2B column as {@code hermes_typ}, not {@code hermes_type}. The fixture
+     * above names it {@code hermes_type} and carries 0 there, so the reader's {@code _typ} branch
+     * was never exercised. Here the column has the real, truncated name and a non-zero count.
+     */
+    @Test
+    @DisplayName("readsHermesTypColumn - the 10-character DBF column hermes_typ yields Hermes B2B deliveries")
+    void readsHermesTypColumn() {
+        SimpleFeatureTypeBuilder b = new SimpleFeatureTypeBuilder();
+        b.setName("demand");
+        b.add("the_geom", Point.class);
+        b.add("str_idx", String.class);
+        b.add("postal_cod", String.class);
+        b.add("hermes_tag", Long.class);
+        b.add("hermes_typ", Long.class);
+        SimpleFeatureType t = b.buildFeatureType();
+        SimpleFeatureBuilder fb = new SimpleFeatureBuilder(t);
+        fb.add(new GeometryFactory().createPoint(new org.locationtech.jts.geom.Coordinate(10, 20)));
+        fb.add("seg_7");
+        fb.add("02977");
+        fb.add(2L);
+        fb.add(6L);
+
+        Map<String, List<Delivery>> grouped = LmdDemandReader.group(List.of(fb.buildFeature("7")));
+
+        assertThat(grouped).containsOnlyKeys("hermes");
+        assertThat(grouped.get("hermes")).anyMatch(
+                d -> d.getParcelType() == Delivery.ParcelType.B2B && d.getAmount() == 6
+                        && d.getId().equals("seg_7_B2B"));
+        assertThat(grouped.get("hermes")).anyMatch(
+                d -> d.getParcelType() == Delivery.ParcelType.B2C && d.getAmount() == 2);
+        assertThat(grouped.get("hermes")).hasSize(2);
+    }
 }

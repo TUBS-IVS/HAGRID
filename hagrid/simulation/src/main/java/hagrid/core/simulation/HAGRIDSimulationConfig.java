@@ -552,7 +552,10 @@ public class HAGRIDSimulationConfig {
         if (zoneBasedCachingThresholdMeters < 0) {
             throw new IllegalArgumentException("zoneBasedCachingThresholdMeters must be >= 0");
         }
-        if (idleThreshold < 0.0 || idleThreshold > 1.0) {
+        // Written as "not inside" so NaN is rejected too: NaN fails every comparison, so the
+        // "< 0 || > 1" form let it through, and a NaN theta never opens the gate (audit
+        // 2026-11-17 §7.3 - the parser had already been closed, this constructor had not).
+        if (!(idleThreshold >= 0.0 && idleThreshold <= 1.0)) {
             throw new IllegalArgumentException(
                     "idleThreshold must be in [0.0, 1.0] (1.0 = never-dispatch control arm): " + idleThreshold);
         }
@@ -1230,6 +1233,11 @@ public class HAGRIDSimulationConfig {
             checkFile(Path.of(getLausitzTransitScheduleRaw()), "Lausitz transit schedule (raw)", missing);
             checkFile(Path.of(getLausitzTransitVehiclesRaw()), "Lausitz transit vehicles (raw)", missing);
             checkFile(Path.of(getLausitzVehicleTypes()), "Lausitz vehicle-types", missing);
+            // DOC-02: LausitzDrtConfigurator.build composes the PT/DRT fares for every DRT
+            // scenario, and the VVO zone fare reads this shapefile relative to the base config.
+            // Without this check a missing shapefile surfaced only when the fare module loaded it.
+            checkFile(hagrid.lausitz.drt.LausitzDrtConfigurator.fareZoneShapefile(
+                    Path.of(getLausitzBaseConfig())), "PT tariff zone shapefile (VVO Tarifzone 20)", missing);
 
             // DRT_MODULAR always needs the LMD preprocessing inputs regardless of the freight flag
             // (it always runs the offline jsprit preprocessing - runsCarrierModules() is what
