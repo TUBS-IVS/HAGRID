@@ -137,6 +137,13 @@ public class HAGRIDSimulationConfig {
     private final boolean rideCongested;
 
     /**
+     * Model-fidelity switch DRT-04 (spec 2026-11-17, key {@code accessEgressNative}, default false =
+     * state before the key): network modes routed with walk access/egress legs to and from the
+     * link ({@code accessEgressModeToLink}), see {@code hagrid.lausitz.simulation.AccessEgressNative}.
+     */
+    private final boolean accessEgressNative;
+
+    /**
      * Whether a DRT run also carries the offline-routed LMD carriers in the SAME Controler
      * (the "married" Baseline). Only meaningful when {@link #isDrtScenario()} is true.
      */
@@ -578,7 +585,7 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the model-fidelity switch DRT-03 (Lausitz v2, spec 2026-11-17).
+     * Adds the model-fidelity switch DRT-03 (Lausitz v2, spec 2026-11-17); DRT-04 off.
      *
      * @param rideCongested {@code ride} routed on the congested car travel time and with the car
      *                      travel disutility ({@code rideCongested} key)
@@ -593,12 +600,37 @@ public class HAGRIDSimulationConfig {
                           Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
                           double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
                           boolean rideCongested) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, incomeDependentMoney, rideCongested, false);
+    }
+
+    /**
+     * Fullest form: adds the model-fidelity switch DRT-04 (Lausitz v2, spec 2026-11-17).
+     *
+     * @param accessEgressNative network modes with walk access/egress legs
+     *                           ({@code accessEgressNative} key)
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
+                          boolean rideCongested, boolean accessEgressNative) {
         if (drtThreads < 1) {
             throw new IllegalArgumentException("drtThreads must be >= 1: " + drtThreads);
         }
         this.drtThreads = drtThreads;
         this.incomeDependentMoney = incomeDependentMoney;
         this.rideCongested = rideCongested;
+        this.accessEgressNative = accessEgressNative;
         this.concept = Objects.requireNonNull(concept, "concept must not be null");
         this.date = Objects.requireNonNull(date, "date must not be null");
         if (maxIterations < 0) {
@@ -930,6 +962,11 @@ public class HAGRIDSimulationConfig {
     /** Model-fidelity switch DRT-03 ({@code rideCongested} key, default false). */
     public boolean isRideCongested() {
         return rideCongested;
+    }
+
+    /** Model-fidelity switch DRT-04 ({@code accessEgressNative} key, default false). */
+    public boolean isAccessEgressNative() {
+        return accessEgressNative;
     }
 
     /**

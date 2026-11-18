@@ -63,11 +63,14 @@ public final class DrtScenarioBuilder {
     }
 
     /**
-     * Resolves every input from {@code cfg} and hands it to {@code pathBuild}. Package-private so a
-     * test can capture what the production path passes (a real run needs the whole input tree).
+     * Resolves every input from {@code cfg} and hands it to {@code pathBuild}, then applies the
+     * model-fidelity switch DRT-04 ({@link AccessEgressNative}) to the composed config: before
+     * {@code new Controler(scenario)}, which is where the routing config is read (loading network
+     * and plans does not depend on it). Package-private so a test can capture what the production
+     * path passes (a real run needs the whole input tree).
      */
     static Scenario build(HAGRIDSimulationConfig cfg, PathBuild pathBuild) {
-        return pathBuild.build(
+        Scenario scenario = pathBuild.build(
                 cfg.getLausitzBaseConfig(),
                 cfg.getDrtNetworkClipped(),
                 cfg.getPassengerPlansClipped(),
@@ -81,6 +84,8 @@ public final class DrtScenarioBuilder {
                 cfg.getMaxIterations(),
                 cfg.getSeed(),
                 cfg.getDrtThreads());
+        AccessEgressNative.apply(scenario.getConfig(), cfg);
+        return scenario;
     }
 
     // ===================================================================

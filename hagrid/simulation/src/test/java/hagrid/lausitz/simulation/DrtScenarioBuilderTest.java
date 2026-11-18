@@ -193,7 +193,8 @@ class DrtScenarioBuilderTest {
         int[] seen = {-1};
         DrtScenarioBuilder.build(cfg, (a, b, c, d, e, f, g, h, i, j, k, seed, drtThreads) -> {
             seen[0] = drtThreads;
-            return null;
+            // a real Scenario: build(cfg) applies the DRT-04 switch to its config
+            return org.matsim.core.scenario.ScenarioUtils.createScenario(ConfigUtils.createConfig());
         });
         assertThat(seen[0]).as("build(cfg) must pass cfg.getDrtThreads() (8), not a default")
                 .isEqualTo(8);

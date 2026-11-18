@@ -159,7 +159,8 @@ public final class SimulationRunnerUtils {
             "noParcels", "seed", "idleThreshold", "maxTourDuration", "openDepots",
             "maxJobsPerDistrict", "maxConcurrentFreight", "freightWindows", "budgetMode",
             "budgetSmoothing", "budgetHeadroom", "budgetUrgencyLeadS", "overwrite",
-            "writeDashboard", "drtThreads", "incomeDependentMoney", "rideCongested");
+            "writeDashboard", "drtThreads", "incomeDependentMoney", "rideCongested",
+            "accessEgressNative");
 
     private static String unknownKeyMessage(String key) {
         for (String known : KNOWN_KEYS) {
@@ -239,6 +240,10 @@ public final class SimulationRunnerUtils {
         // Model-fidelity switch DRT-03 (spec 2026-11-17): ride routed on the congested car travel
         // time and with the car travel disutility. Default false = the state before the key.
         boolean rideCongested = bool(map.getOrDefault("rideCongested", "false"), "rideCongested");
+        // Model-fidelity switch DRT-04 (spec 2026-11-17): network modes with walk access/egress
+        // legs (accessEgressModeToLink). Default false = the state before the key (none).
+        boolean accessEgressNative = bool(map.getOrDefault("accessEgressNative", "false"),
+                "accessEgressNative");
         boolean drtWithFreight = bool(map.getOrDefault("freight", "true"), "freight");
         boolean kpiDashboard = bool(map.getOrDefault("kpiDashboard", "true"), "kpiDashboard");
         // chi-gate threshold (seconds): max acceptable DRIVE-only added vehicle time per parcel
@@ -388,7 +393,8 @@ public final class SimulationRunnerUtils {
         if (!drtConcept) {
             for (Map.Entry<String, Boolean> sw : List.of(
                     Map.entry("incomeDependentMoney", incomeDependentMoney),
-                    Map.entry("rideCongested", rideCongested))) {
+                    Map.entry("rideCongested", rideCongested),
+                    Map.entry("accessEgressNative", accessEgressNative))) {
                 if (sw.getValue()) {
                     throw new IllegalArgumentException(sw.getKey() + "=true has no effect on concept '"
                             + concept + "': it acts on the passenger population of the DRT concepts"
@@ -414,12 +420,12 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={}",
+        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
                 budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, overwrite, drtThreads,
-                incomeDependentMoney, rideCongested);
+                incomeDependentMoney, rideCongested, accessEgressNative);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
@@ -427,7 +433,7 @@ public final class SimulationRunnerUtils {
                 idleThreshold, maxTourDuration, openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight, freightWindows,
                 budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, drtThreads,
-                incomeDependentMoney, rideCongested);
+                incomeDependentMoney, rideCongested, accessEgressNative);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -921,6 +927,10 @@ public final class SimulationRunnerUtils {
                              congested car travel time and with the car travel disutility (both
                              bindings together, as the native LausitzScenario); off = ride on
                              free flow with its own disutility; rejected (true) on non-DRT concepts
+              accessEgressNative true/false (default false) — DRT concepts: network modes
+                             (car, ride, ...) routed with walk access/egress legs to and from the
+                             link (accessEgressModeToLink), as the native LausitzScenario; off =
+                             none (no access/egress legs); rejected (true) on non-DRT concepts
               freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular
               kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard
