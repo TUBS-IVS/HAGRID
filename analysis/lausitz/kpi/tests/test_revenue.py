@@ -214,3 +214,48 @@ def test_pruned_run_with_a_refused_drt_stream_reports_it_and_nans_totals(tmp_pat
     assert "service_ratio_active" not in {f[5] for f in fields}
     k = {f[5]: f for f in fields}
     assert k["fare_revenue_pt_and_feeder"][6] == "2.6"       # money stream still used
+
+
+# --- fix round A18 #2: the PT and native-DRT rows are components only ---------
+
+TOTAL = "fare_revenue_passengers_total"
+COMPONENTS = ("fare_revenue_drt_fare_a", "fare_revenue_drt_surcharge_b",
+              "fare_revenue_drt_or_intermodal_native", "fare_revenue_pt_and_feeder")
+
+
+def _nan0(v):
+    return 0.0 if math.isnan(v) else v
+
+
+def test_passenger_total_is_the_sum_of_the_components(tmp_path):
+    k = _by_name(revenue.revenue_rows(_cache(tmp_path)))
+    assert k[TOTAL]["kpi_group"] == "economic" and k[TOTAL]["unit"] == "EUR"
+    # 3.5 + 1.0 + 2.6 + (2.6 - 1.2); parcel persons and the unknown purpose excluded
+    assert k[TOTAL]["value"] == pytest.approx(8.5)
+    assert k[TOTAL]["value"] == pytest.approx(sum(k[c]["value"] for c in COMPONENTS))
+
+
+def test_negative_pt_component_total_stays_the_net_passenger_revenue(tmp_path):
+    """v1 shape: the daily-cap refund (booked as 'pt fare refund') also
+    refunds native DRT fares, so the PT component goes negative; only the
+    total is meaningful."""
+    p = tmp_path / "Neg.money_events_filtered.txt"
+    p.write_text(_ev(1.0, "p1", -3.0, "drt or drt-pt intermodal fare")
+                 + _ev(2.0, "p1", -3.0, "drt or drt-pt intermodal fare")
+                 + _ev(3.0, "p1", -1.0, "pt fare")
+                 + _ev(129600.0, "p1", 2.5, "pt fare refund")
+                 + _ev(5.0, "parcel_x_1_B2C", -9.0, "drt or drt-pt intermodal fare"),
+                 encoding="utf-8")
+    k = _by_name(revenue.revenue_rows(p))
+    assert k["fare_revenue_pt_and_feeder"]["value"] == pytest.approx(-1.5)
+    assert k[TOTAL]["value"] == pytest.approx(4.5)
+    assert k[TOTAL]["value"] == pytest.approx(sum(_nan0(k[c]["value"]) for c in COMPONENTS))
+    for c in ("fare_revenue_pt_and_feeder", "fare_revenue_drt_or_intermodal_native"):
+        assert "not meaningful alone" in k[c]["source"]
+        assert TOTAL in k[c]["source"]
+    assert revenue.revenue_by_purpose(p)[TOTAL] == pytest.approx(4.5)
+
+
+def test_missing_stream_total_is_nan():
+    k = _by_name(revenue.revenue_rows(None, missing=revenue.MISSING_OLD_CACHE))
+    assert math.isnan(k[TOTAL]["value"])

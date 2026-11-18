@@ -22,7 +22,13 @@ revenue (spec KPI-04):
   leg, pure DRT and DRT-PT feeder alike. Not separable; kept apart from PT.
 - `fare_revenue_pt_and_feeder`: "pt fare" net of "pt fare refund". The
   daily-cap refund spans the PT and the native DRT purpose and cannot be
-  split between them; the row's source text says so.
+  split between them; the row's source text says so. On v1 runs the refund
+  exceeds the PT fares, so this row is negative.
+- `fare_revenue_passengers_total`: the HEADLINE row, the net sum of the four
+  passenger components above (a nan tariff row adds 0: its purpose did not
+  occur). The PT and native-DRT rows are components only and are not
+  meaningful alone; their source text points here. Unknown purposes are not
+  in it (they have their own meta row).
 
 Parcel "persons" (1c, id prefix `parcel_`) are kept out of every passenger
 KPI; what they paid is reported apart as `fare_revenue_parcel_persons`
@@ -44,6 +50,7 @@ SURCHARGE_B = "fare_revenue_drt_surcharge_b"
 NATIVE_DRT = "fare_revenue_drt_or_intermodal_native"
 PT = "fare_revenue_pt_and_feeder"
 PARCEL_KPI = "fare_revenue_parcel_persons"
+TOTAL = "fare_revenue_passengers_total"
 
 #: personMoney `purpose` -> revenue KPI. Exactly one KPI per purpose.
 PURPOSE_TO_KPI = {
@@ -58,7 +65,9 @@ PURPOSE_TO_KPI = {
 }
 #: The Teilplan-B purposes; none of them in the stream -> tariff KPIs nan.
 TARIFF_PURPOSES = ("drt fare A", "drt surcharge B")
-REVENUE_KPIS = (TARIFF_A, SURCHARGE_B, NATIVE_DRT, PT, PARCEL_KPI)
+REVENUE_KPIS = (TARIFF_A, SURCHARGE_B, NATIVE_DRT, PT, PARCEL_KPI, TOTAL)
+#: The passenger components TOTAL sums (each purpose maps to one of them).
+COMPONENT_KPIS = (TARIFF_A, SURCHARGE_B, NATIVE_DRT, PT)
 
 MISSING_OLD_CACHE = "revenue_missing_old_cache"
 MISSING_NO_EVENTS = "revenue_missing_no_events"
@@ -67,11 +76,15 @@ UNKNOWN_PURPOSE = "revenue_unknown_purpose"
 
 SRC = ("personMoney net by purpose (-sum amount, refunds netted), passengers "
        "only (person id not '" + PARCEL_PREFIX + "')")
+_COMPONENT_NOTE = ("; component; not meaningful alone -- the daily-cap refund spans "
+                   "both; use " + TOTAL)
 _KPI_SRC = {
     NATIVE_DRT: SRC + "; native PtAndDrtFareModule: pure DRT + DRT-PT feeder, "
-                      "not separable",
+                      "not separable" + _COMPONENT_NOTE,
     PT: SRC + "; 'pt fare' net of 'pt fare refund' -- the daily-cap refund spans "
-              "this and the native DRT purpose and cannot be split",
+              "this and the native DRT purpose and cannot be split" + _COMPONENT_NOTE,
+    TOTAL: SRC + "; headline: net sum of " + ", ".join(COMPONENT_KPIS)
+                 + " (a nan tariff row adds 0); unknown purposes excluded",
 }
 
 
@@ -115,6 +128,7 @@ def _to_kpis(by_purpose, parcel, seen):
         if k is not None:
             out[k] += v
     out[PARCEL_KPI] = parcel
+    out[TOTAL] = sum(out[k] for k in COMPONENT_KPIS)
     if not _tariff_in_run(seen):
         out[TARIFF_A] = out[SURCHARGE_B] = float("nan")
     return out

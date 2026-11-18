@@ -73,3 +73,23 @@ def test_main_prints_ascii_table(tmp_path, capsys):
     assert "changed;fleet;drive_h;100;110;10;0.1;h" in out
     assert "only_old;meta;gone_kpi;1;;;;flag" in out
     assert "4 rows differ" in out
+
+
+def test_nan_equals_nan_and_empty_equals_empty(tmp_path):
+    old = _long(tmp_path / "o.csv", [("e", "rev", "nan", "EUR"), ("e", "blank", "", "-")])
+    new = _long(tmp_path / "n.csv", [("e", "rev", "nan", "EUR"), ("e", "blank", "", "-")])
+    assert kba.compare(kba.read_long(old), kba.read_long(new)) == []
+
+
+def test_duplicate_key_warns_on_stderr(tmp_path, capsys):
+    old = _long(tmp_path / "o.csv", [("g", "k", "1", "u"), ("g", "k", "2", "u")])
+    new = _long(tmp_path / "n.csv", [("g", "k", "1", "u")])
+    kba.main([str(old), str(new)])
+    err = capsys.readouterr().err
+    assert "WARNING" in err and "g.k" in err and "2 times" in err
+
+
+def test_header_says_source_is_not_compared(tmp_path, capsys):
+    old, new = _pair(tmp_path)
+    kba.main([str(old), str(new)])
+    assert "source column is not compared" in capsys.readouterr().out

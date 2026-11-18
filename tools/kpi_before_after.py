@@ -5,7 +5,8 @@ Usage:  python -u tools/kpi_before_after.py <old> <new> [--out FILE]
 
 <old>/<new> are a kpis_long.csv file or a directory holding one. Rows are
 matched on (kpi_group, kpi_name); a name that occurs more than once is
-matched by its occurrence index. Printed (';'-separated, ASCII only):
+matched by its occurrence index (with a WARNING on stderr). The `source`
+column is not compared (the output header says so). Printed (';'-separated, ASCII only):
 every row whose value or unit differs ("changed"), every row only in <old>
 ("only_old") and every row only in <new> ("only_new"), with old value, new
 value, difference new-old and relative difference (new-old)/|old| where
@@ -19,6 +20,7 @@ import sys
 from pathlib import Path
 
 LONG_NAME = "kpis_long.csv"
+NOTE = "# value and unit compared; the source column is not compared"
 COLUMNS = ["status", "kpi_group", "kpi_name", "old", "new", "diff", "rel", "unit"]
 
 
@@ -39,6 +41,15 @@ def read_long(path):
             i = seen.get(k, 0)
             seen[k] = i + 1
             out[k + (i,)] = r
+    return out
+
+
+def duplicates(rows):
+    """{(kpi_group, kpi_name): count} for keys that occur more than once."""
+    out = {}
+    for (g, n, i) in rows:
+        if i >= 1:
+            out[(g, n)] = max(out.get((g, n), 1), i + 1)
     return out
 
 
@@ -113,6 +124,10 @@ def main(argv=None):
     ap.add_argument("--out", help="also write the table to this file")
     a = ap.parse_args(argv)
     old, new = read_long(a.old), read_long(a.new)
+    for label, rows in (("old", old), ("new", new)):
+        for (g, n), c in sorted(duplicates(rows).items()):
+            sys.stderr.write("WARNING: %s file has %s.%s %d times; matched by "
+                             "occurrence index\n" % (label, _ascii(g), _ascii(n), c))
     res = compare(old, new)
     lines = format_rows(res)
     counts = {}
@@ -121,11 +136,12 @@ def main(argv=None):
     summary = ("# %d rows differ (changed %d, only_old %d, only_new %d) of %d old / %d new rows"
                % (len(res), counts.get("changed", 0), counts.get("only_old", 0),
                   counts.get("only_new", 0), len(old), len(new)))
+    print(NOTE)
     for line in lines:
         print(line)
     print(summary)
     if a.out:
-        Path(a.out).write_text("\n".join(lines + [summary]) + "\n", encoding="ascii")
+        Path(a.out).write_text("\n".join([NOTE] + lines + [summary]) + "\n", encoding="ascii")
     return 0
 
 
