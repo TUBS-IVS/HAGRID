@@ -235,6 +235,8 @@ def _tile(value, label, sub="", tip=""):
 
 
 def _fmt_pct(v, digits=1):
+    if v != v:   # nan: a KPI that is undefined (e.g. share of zero trips)
+        return "–"
     return ("{:." + str(digits) + "f}").format(v * 100).replace(".", ",") + " %"
 
 

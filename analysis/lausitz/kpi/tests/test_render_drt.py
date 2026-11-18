@@ -306,3 +306,14 @@ def test_feeder_tile_is_labelled_rail_trips_with_drt_feeder():
     html, js = render_drt.build_tab(_data(rows), uid="drt")
     assert "Bahnwege mit DRT-Zubringer" in html
     assert "der Bahnwege" in html
+
+
+def test_feeder_tile_with_nan_share_shows_no_nan():
+    """A run with a schedule but no rail trips emits a nan share: no 'nan %' in the tile."""
+    rows = [{"kpi_group": "channel", "kpi_name": "rail_trips_drt_fed", "value": 0, "unit": "", "source": ""},
+            {"kpi_group": "channel", "kpi_name": "rail_trips_drt_fed_share", "value": float("nan"),
+             "unit": "", "source": ""}]
+    html, js = render_drt.build_tab(_data(rows), uid="drt")
+    assert "Bahnwege mit DRT-Zubringer" in html
+    assert "nan" not in html.lower().replace("financ", "")
+    assert render._fmt_pct(float("nan")) == "–"

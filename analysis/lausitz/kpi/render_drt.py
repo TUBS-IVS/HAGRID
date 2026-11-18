@@ -296,8 +296,8 @@ def _tiles(data):
     # Nenner nur Wege mit Bahn-Etappe, nicht alle pt-Wege)
     v = _kpi(kpis, "rail_trips_drt_fed")
     if v is not None:
-        share = _kpi(kpis, "rail_trips_drt_fed_share")
-        sub = (_fmt_pct(share) + " der Bahnwege") if share is not None else ""
+        share = _kpi(kpis, "rail_trips_drt_fed_share", float("nan"))
+        sub = (_fmt_pct(share) + " der Bahnwege") if share == share else ""  # nan: no rail trips
         t.append(_tile(_fmt_de(v), "Bahnwege mit DRT-Zubringer", sub,
                         tip="Wege mit mindestens einer Bahn-Etappe (Linie ueber den "
                             "Fahrplan des Laufs aufgeloest), die auch eine DRT-Etappe "
