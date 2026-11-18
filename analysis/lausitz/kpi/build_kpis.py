@@ -16,9 +16,10 @@ import extract_shareduse
 import freight_events
 import kpi_writer
 import pax_only
+import revenue
 import timeseries
 from common import row as common_row
-from events_cache import ensure_caches
+from events_cache import ensure_streams, has_any_cache
 from run_meta import load_run_meta
 import run_paths
 
@@ -80,9 +81,24 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None):
     is_drt = (run_dir / (meta.prefix + ".drt_customer_stats_drt.csv")).exists()
     has_freight = (run_dir / "analysis" / "freight" / "TimeDistance_perCarrier.tsv").exists()
 
+    # Event caches, one per stream (events_cache). A pruned run (events file
+    # deleted, caches kept) is served from the caches it still has; a stream
+    # it lacks is MISSING (None), never rebuilt from nothing -- the revenue
+    # KPIs then say so instead of reading 0 (plan Review Focus 4).
     drt_cache = frt_cache = None
-    if not no_events and (run_dir / (meta.prefix + ".output_events.xml.gz")).exists():
-        drt_cache, frt_cache = ensure_caches(run_dir, meta.prefix)
+    revenue_source = {"money_cache": None, "missing": revenue.MISSING_NO_EVENTS,
+                      "note": "build without event caches (--no-events, or no "
+                              "events file and no cache)"}
+    events_file = run_dir / (meta.prefix + ".output_events.xml.gz")
+    if not no_events and (events_file.exists() or has_any_cache(run_dir, meta.prefix)):
+        streams = ensure_streams(run_dir, meta.prefix)
+        drt_cache, frt_cache = streams.paths["drt"], streams.paths["freight"]
+        if streams.paths["money"] is not None:
+            revenue_source = {"money_cache": streams.paths["money"]}
+        else:
+            revenue_source = {"money_cache": None,
+                              "missing": revenue.MISSING_OLD_CACHE,
+                              "note": "money: " + streams.missing["money"]}
 
     fleet = Path(fleet_file) if fleet_file else _default_fleet_file(run_dir, meta)
 
@@ -118,7 +134,7 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None):
     rows = []
     if is_drt:
         rows += extract_drt.extract(run_dir, meta.prefix, fleet_file=fleet, recon=recon,
-                                     modular=modular)
+                                     modular=modular, revenue_source=revenue_source)
     if has_freight:
         rows += extract_freight.extract(run_dir, meta.prefix, pf=pf)
     for predicate, extract_fn in EXTRACTORS:
@@ -143,14 +159,15 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None):
     veh_path = veh_path_ts = link_geo = None
     veh_km = occ_km_shares = None
     network = run_dir / (meta.prefix + ".output_network.xml.gz")
-    # `drt_cache is not None` is NOT a DRT-only gate: events_cache.ensure_caches
-    # returns BOTH cache paths unconditionally, so a DRT-less freight/LMD run
-    # gets an EMPTY drt cache file (not None) and still enters this block --
-    # reconstruct yields ({}, set()) and link_geo is loaded from `freight_used`
-    # alone, which is what maps.py needs for the LMD layers.
-    # drt_cache is None only for --no-events / no events file, and both skip the
-    # maps entirely below. Verified 2026-07-28 (retracts a BACKLOG finding that
-    # claimed LMD maps render empty here).
+    # `drt_cache is not None` is NOT a DRT-only gate: events_cache.ensure_streams
+    # builds every stream whenever the events file exists, so a DRT-less
+    # freight/LMD run gets an EMPTY drt cache file (not None) and still enters
+    # this block -- reconstruct yields ({}, set()) and link_geo is loaded from
+    # `freight_used` alone, which is what maps.py needs for the LMD layers.
+    # drt_cache is None for --no-events, for no events file and no cache, and
+    # for a pruned run whose drt stream is missing or refused. Verified
+    # 2026-07-28 (retracts a BACKLOG finding that claimed LMD maps render
+    # empty here).
     if drt_cache is not None and network.exists():
         # DETAILED form (4-tuples incl. the pax/parcel split and the event
         # time): the emissions extractor needs both -- the 1d freight arm

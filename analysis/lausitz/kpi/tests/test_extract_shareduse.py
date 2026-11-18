@@ -326,37 +326,26 @@ def test_pax_only_corrections_exclude_parcel_legs():
     assert k["wait_median_pax_only"]["kpi_group"] == "passenger"
 
 
-def test_fare_split_best_effort_d10c():
-    """fareForLeg is a native column on the same legs CSV: pax legs carry
-    2.0 EUR each (x3 = 6.0), parcel legs carry 1.5 EUR each (x2 = 3.0)."""
-    k = _rows_by_name(es.extract(FIX, "SHAREDUSE_TEST"))
-
-    assert k["fare_revenue_pax_only"]["kpi_group"] == "economic"
-    assert k["fare_revenue_pax_only"]["value"] == pytest.approx(6.0)
-    assert k["parcel_fare_revenue"]["kpi_group"] == "economic"
-    assert k["parcel_fare_revenue"]["value"] == pytest.approx(3.0)
-    # fares ARE configured here -> the I3 not-configured flag must not fire
+def test_no_fare_rows_from_the_legs_csv(tmp_path):
+    """Audit KPI-04 (Task A14): fareForLeg is filled only by MATSim's own
+    DrtFareHandler; HAGRID prices through PtAndDrtFareModule, so the column is
+    0 on every run and `fare_not_configured` fired on every 1c run although
+    fares WERE charged. Revenue now comes from personMoney (revenue.py); this
+    extractor emits no fare rows and no fare flag, whatever the column holds."""
+    k = _rows_by_name(es.extract(FIX, "SHAREDUSE_TEST"))   # fixture fares 2.0 / 1.5
+    assert "fare_revenue_pax_only" not in k
+    assert "parcel_fare_revenue" not in k
     assert "fare_not_configured" not in k
 
-
-def test_fare_rows_suppressed_when_all_fares_zero(tmp_path):
-    """I3: fareForLeg is 0.0 per leg when no DRT fare is configured -- an
-    all-zero pax AND parcel sum must suppress the fare rows (they would render
-    as a spurious '0 EUR revenue' finding) and emit the meta flag instead."""
     _seed_stats(tmp_path, "ZEROFARE")
     (tmp_path / "ZEROFARE.output_drt_legs_drt.csv").write_text(
         "submissionTime;departureTime;personId;requestId;vehicleId;waitTime;fareForLeg\n"
         "25000;25200;p1;drt_1;drt_veh_1;300;0.0\n"
         "30000;30100;parcel_dhl_1_B2C;drt_4;drt_veh_2;9999;0.0\n",
         encoding="utf-8")
-
     k = _rows_by_name(es.extract(tmp_path, "ZEROFARE"))
-
+    assert "fare_not_configured" not in k
     assert "fare_revenue_pax_only" not in k
-    assert "parcel_fare_revenue" not in k
-    assert k["fare_not_configured"]["kpi_group"] == "meta"
-    assert k["fare_not_configured"]["value"] == 1
-    assert k["fare_not_configured"]["unit"] == "flag"
 
 
 def test_all_rows_have_five_keys_and_valid_kpi_group():
@@ -398,9 +387,9 @@ def test_extract_omits_wait_rows_when_pax_slice_is_empty(tmp_path):
     assert k["drt_rides_pax_only"]["value"] == 0
     assert "wait_mean_pax_only" not in k
     assert "wait_median_pax_only" not in k
-    # fare split still computable (pax sum over zero rows is a clean 0.0, no NaN)
-    assert k["fare_revenue_pax_only"]["value"] == pytest.approx(0.0)
-    assert k["parcel_fare_revenue"]["value"] == pytest.approx(1.5)
+    # no fare rows from the legs CSV any more (Task A14: revenue.py, personMoney)
+    assert "fare_revenue_pax_only" not in k
+    assert "parcel_fare_revenue" not in k
 
 
 def test_extract_skips_fare_rows_when_column_absent(tmp_path):

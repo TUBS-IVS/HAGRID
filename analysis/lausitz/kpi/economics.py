@@ -99,7 +99,8 @@ SRC = ("cost_parameters.csv v0.7-draft; DIRECT OPERATING COST (driver hours, "
        "dispatch centre, platform, workshop, depot or administration. "
        "VHT basis = durH = drt_tour_hours_total (first-to-last task, dwell "
        "incl.), user decision 2026-08-28; assumes free driver swap, see "
-       "cost_drivers_per_vehicle_min")
+       "cost_drivers_per_vehicle_min. COSTS ONLY: no fare revenue is netted "
+       "(revenue: fare_revenue_* rows from personMoney, passengers only)")
 
 
 def _lmd_type_counts(pf, expected_n):

@@ -71,6 +71,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "drt-headline"))
 import drt_service_time  # noqa: E402
 
 from common import row  # noqa: E402
+import revenue  # noqa: E402
 
 #: Name of the meta provenance row emitted on a 1d Modular run. Mirrors
 #: pax_only.CONTAMINATION_KPI (the Shared-Use equivalent) -- one name, defined
@@ -154,7 +155,13 @@ _MARKER_SOURCE = (
 )
 
 
-def extract(run_dir, prefix, fleet_file=None, recon=None, modular=False):
+def extract(run_dir, prefix, fleet_file=None, recon=None, modular=False,
+            revenue_source=None):
+    """`revenue_source`: None -> no fare-revenue rows (direct callers that
+    do not deal with events); else the kwargs of revenue.revenue_rows
+    (money_cache, and for a missing money stream `missing` + `note`), so
+    the revenue KPIs are either measured from personMoney or nan with a
+    meta row saying why -- never 0 for "not looked at" (audit KPI-04)."""
     run_dir = Path(run_dir)
 
     def p(suffix):
@@ -236,6 +243,9 @@ def extract(run_dir, prefix, fleet_file=None, recon=None, modular=False):
     # output_events.xml.gz was never cached -- published the capacity/shift KPIs'
     # absence with nothing in kpis_long.csv saying why.
     rows += _fleet_file_rows(fleet_file)
+
+    if revenue_source is not None:
+        rows += revenue.revenue_rows(**revenue_source)
 
     if recon is not None:
         fl = recon["fleet"]

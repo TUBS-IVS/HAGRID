@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
 import gzip
+import json
 import shutil
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from events_cache import ensure_caches, _freight_wanted, FREIGHT_SUFFIX, STAMP_SUFFIX
+from events_cache import (ensure_caches, ensure_streams, _freight_wanted,
+                          read_freight_service_starts, FREIGHT_SUFFIX,
+                          FREIGHT_SERVICE_SUFFIX, MONEY_SUFFIX, STAMP_SUFFIX)
 
 EVENTS = """<?xml version="1.0" encoding="utf-8"?>
 <events version="1.0">
@@ -15,6 +18,9 @@ EVENTS = """<?xml version="1.0" encoding="utf-8"?>
 <event time="300.0" type="actstart" person="freight_dhl_veh_1" actType="service" link="l1"/>
 <event time="400.0" type="actend" person="freight_dhl_veh_1" actType="service" link="l1"/>
 <event time="500.0" type="actstart" person="p2" actType="home" link="l2"/>
+<event time="600.0" type="personMoney" person="p1" amount="-2.6" purpose="pt fare" transactionPartner="VVO Tarifzone 20" reference="p1"  />
+<event time="28826.0" type="Freight service starts" link="-159577522" vehicle="freight_dhl_veh_dhl_ct_cep_size_m_13" carrierId="dhl" serviceId="dhl_333" serviceDuration="120.0" capacityDemand="1"  />
+<event time="28947.0" type="Freight service ends" link="-159577522" vehicle="freight_dhl_veh_dhl_ct_cep_size_m_13" carrierId="dhl" serviceId="dhl_333" serviceDuration="120.0"  />
 </events>
 """
 
@@ -149,16 +155,21 @@ def test_caches_of_a_pruned_run_are_still_used(tmp_path):
 
 def test_caches_of_a_pruned_run_from_another_filter_version_are_refused(tmp_path, monkeypatch):
     """Once the events file is gone the stamp is the only evidence left of which
-    filter wrote the caches. A pair from another CACHE_VERSION holds different
-    lines and cannot be rebuilt -- it must not be handed out as if current."""
+    filter wrote the caches. A stream from another filter version holds different
+    lines and cannot be rebuilt -- it must not be handed out as if current.
+    Since the per-stream stamp (Task A14) the refusal is per STREAM: the other
+    streams stay usable."""
     import events_cache
     import pytest
     run, prefix = _make_run(tmp_path)
     ensure_caches(run, prefix)                                  # stamp carries the old version
     (run / (prefix + ".output_events.xml.gz")).unlink()
-    monkeypatch.setattr(events_cache, "CACHE_VERSION", events_cache.CACHE_VERSION + 1)
-    with pytest.raises(RuntimeError, match="cache_version"):
+    monkeypatch.setitem(events_cache.STREAMS, "drt", events_cache.STREAMS["drt"] + 1)
+    with pytest.raises(RuntimeError, match="stream version"):
         ensure_caches(run, prefix)
+    cs = ensure_streams(run, prefix)
+    assert cs.paths["drt"] is None and "stream version" in cs.missing["drt"]
+    assert cs.paths["freight"] is not None and cs.paths["money"] is not None
 
 
 def test_caches_of_a_pruned_run_with_a_current_stamp_are_used(tmp_path):
@@ -166,3 +177,92 @@ def test_caches_of_a_pruned_run_with_a_current_stamp_are_used(tmp_path):
     drt, frt = ensure_caches(run, prefix)
     (run / (prefix + ".output_events.xml.gz")).unlink()
     assert ensure_caches(run, prefix) == (drt, frt)
+
+
+# --- Task A14: per-stream versioning; money + freight_service streams --------------
+
+def test_money_and_freight_service_streams_are_built(tmp_path):
+    run, prefix = _make_run(tmp_path)
+    cs = ensure_streams(run, prefix)
+    assert cs.missing == {}
+    money = cs.paths["money"].read_text(encoding="utf-8").splitlines()
+    assert len(money) == 1 and 'purpose="pt fare"' in money[0]
+    assert cs.paths["money"].name == prefix + MONEY_SUFFIX
+    svc = cs.paths["freight_service"].read_text(encoding="utf-8").splitlines()
+    assert len(svc) == 1 and 'type="Freight service starts"' in svc[0]   # not "ends"
+    assert cs.paths["freight_service"].name == prefix + FREIGHT_SERVICE_SUFFIX
+    stamp = json.loads((run / (prefix + STAMP_SUFFIX)).read_text(encoding="utf-8"))
+    assert stamp["streams"] == {"drt": 1, "freight": 1, "money": 1, "freight_service": 1}
+
+
+def test_freight_service_reader_keeps_the_carrier_service_attributes(tmp_path):
+    """Task A13 consumes this stream: carrier id, service id, capacityDemand and
+    the time must survive the cache verbatim."""
+    run, prefix = _make_run(tmp_path)
+    cs = ensure_streams(run, prefix)
+    [ev] = read_freight_service_starts(cs.paths["freight_service"])
+    assert ev["time"] == 28826.0
+    assert ev["carrierId"] == "dhl" and ev["serviceId"] == "dhl_333"
+    assert ev["capacityDemand"] == "1"
+    assert ev["vehicle"] == "freight_dhl_veh_dhl_ct_cep_size_m_13"
+
+
+def _make_v1_cache(run, prefix, with_events):
+    """A run as the two-cache code left it: drt + freight caches and a stamp
+    {"cache_version": 1, ...}, no streams key, no money/freight_service file."""
+    events = run / (prefix + ".output_events.xml.gz")
+    ensure_caches(run, prefix)
+    for suffix in (MONEY_SUFFIX, FREIGHT_SERVICE_SUFFIX):
+        (run / (prefix + suffix)).unlink()
+    st = events.stat()
+    (run / (prefix + STAMP_SUFFIX)).write_text(json.dumps(
+        {"cache_version": 1, "events_size": st.st_size,
+         "events_mtime_ns": st.st_mtime_ns}), encoding="utf-8")
+    if not with_events:
+        events.unlink()
+
+
+def test_v1_stamp_with_events_only_adds_the_new_streams(tmp_path):
+    """A v1 stamp vouches for drt + freight: those are kept as they are (the
+    sentinel survives), only money and freight_service are built."""
+    run, prefix = _make_run(tmp_path)
+    _make_v1_cache(run, prefix, with_events=True)
+    drt = run / (prefix + ".drt_events_filtered.txt")
+    drt.write_text("SENTINEL\n", encoding="utf-8")
+    cs = ensure_streams(run, prefix)
+    assert cs.missing == {}
+    assert drt.read_text(encoding="utf-8") == "SENTINEL\n"
+    assert 'type="personMoney"' in cs.paths["money"].read_text(encoding="utf-8")
+    stamp = json.loads((run / (prefix + STAMP_SUFFIX)).read_text(encoding="utf-8"))
+    assert stamp["streams"] == {"drt": 1, "freight": 1, "money": 1, "freight_service": 1}
+    assert ensure_streams(run, prefix).missing == {}     # and is stable afterwards
+
+
+def test_v1_cache_of_a_pruned_run_reports_the_new_streams_missing(tmp_path):
+    """Plan Review Focus 4: old cache, events gone -> drt/freight usable, money
+    and freight_service MISSING (with a reason), and no file is invented."""
+    run, prefix = _make_run(tmp_path)
+    _make_v1_cache(run, prefix, with_events=False)
+    cs = ensure_streams(run, prefix)
+    assert cs.paths["drt"] is not None and cs.paths["freight"] is not None
+    assert cs.paths["money"] is None and cs.paths["freight_service"] is None
+    assert "events file is gone" in cs.missing["money"]
+    assert set(cs.missing) == {"money", "freight_service"}
+    assert not (run / (prefix + MONEY_SUFFIX)).exists()
+    assert ensure_caches(run, prefix)[0] == cs.paths["drt"]   # two-stream API still works
+
+
+def test_pruned_run_with_a_full_stamp_keeps_every_stream(tmp_path):
+    run, prefix = _make_run(tmp_path)
+    ensure_streams(run, prefix)
+    (run / (prefix + ".output_events.xml.gz")).unlink()
+    cs = ensure_streams(run, prefix)
+    assert cs.missing == {} and all(p is not None for p in cs.paths.values())
+
+
+def test_no_events_and_no_cache_raises(tmp_path):
+    import pytest
+    run = tmp_path / "empty"
+    run.mkdir()
+    with pytest.raises(FileNotFoundError):
+        ensure_streams(run, "X")

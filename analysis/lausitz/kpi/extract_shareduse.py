@@ -14,18 +14,13 @@ here (the Java side additionally carries the dvrp:load attribute on the
 Population -- that is where SharedUseKpiHandler sources its LOAD-weighted
 parcel counts, already pre-aggregated for us in shareduse_channel_stats.csv).
 
-Best-effort D10(c) fare split: output_drt_legs_drt.csv already carries a
-native `fareForLeg` column (MATSim's own per-leg DRT-fare output, filled only
-by MATSim's own DrtFareHandler (personMoney purpose `drtFare`); HAGRID prices
-DRT through PtAndDrtFareModule, whose money events carry another purpose, so
-the column is 0 in every run). Summing it split by the same parcel/pax
-predicate is equivalent to summing the underlying PersonMoney(DRT-fare)
-events without opening the (large, gzipped) events file -- 1e has no
-existing personMoney reader (extract_drt.py/economics.py do not touch fares
-at all), so this leg-column sum is the only readily-available source and is
-emitted here, guarded by the column's presence. economic/parcel_fare_revenue
-is the PPC-enabling field (1c Task 8 brief); PPC itself is a deferred
-post-hoc computation on kpis_long.csv, not built here.
+Fares (D10(c)) are NOT read here any more (audit KPI-04, Task A14): the
+legs CSV's `fareForLeg` column is filled only by MATSim's own
+DrtFareHandler, HAGRID prices through PtAndDrtFareModule, so the column is 0
+on every run and the old `fare_not_configured` flag fired on every 1c run
+although fares were charged. Revenue now comes from the personMoney events
+(revenue.py, wired through extract_drt), passengers only, with the parcel
+persons' payments as the separate diagnostic `fare_revenue_parcel_persons`.
 
 D10(a) system/freight_veh_km is deliberately NOT emitted (deferred, see the
 Task 8 report): the legs CSV's travelDistance_m is a per-PERSON trip
@@ -147,7 +142,7 @@ def extract(run_dir, prefix):
     legs_f = run_dir / (prefix + ".output_drt_legs_drt.csv")
     if legs_f.exists():
         legs = pd.read_csv(legs_f, sep=";")
-        pax, parcel = pax_only.split_parcels(legs, "personId")
+        pax, _parcel = pax_only.split_parcels(legs, "personId")
         pax_rides = int(len(pax))
 
         rows.append(row("passenger", "drt_rides_pax_only", pax_rides,
@@ -199,26 +194,6 @@ def extract(run_dir, prefix):
                         rows.append(row("passenger", "detour_factor_pax_only",
                                          float(pax["travelDistance_m"].mean()) / direct_mean,
                                          "ratio", "output_drt_legs pax-filter"))
-
-        if "fareForLeg" in legs.columns:
-            pax_fare = float(pax["fareForLeg"].sum())
-            parcel_fare = float(parcel["fareForLeg"].sum())
-            if pax_fare == 0.0 and parcel_fare == 0.0:
-                # I3: fareForLeg is 0.0 per leg whenever no DRT fare is configured
-                # for the run, so an all-zero sum is a NOT-CONFIGURED signal, not a
-                # measured "0 EUR revenue" -- emitting the fare rows would render as
-                # a spurious zero-revenue finding downstream. Flag it instead.
-                rows.append(row("meta", "fare_not_configured", 1, "flag",
-                                "fareForLeg sums to 0 for pax AND parcels -- no DRT"
-                                " fare configured; fare_revenue_pax_only/"
-                                "parcel_fare_revenue suppressed"))
-            else:
-                rows += [
-                    row("economic", "fare_revenue_pax_only",
-                        pax_fare, "EUR", "output_drt_legs pax-filter"),
-                    row("economic", "parcel_fare_revenue",
-                        parcel_fare, "EUR", "output_drt_legs pax-filter"),
-                ]
 
     rows += _rejection_rows(run_dir, prefix, pax_rides)
     rows += _modal_share_rows(run_dir, prefix)
