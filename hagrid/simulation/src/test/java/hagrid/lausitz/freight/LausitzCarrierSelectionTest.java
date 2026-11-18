@@ -12,11 +12,15 @@ import org.matsim.api.core.v01.network.Node;
 import org.matsim.core.network.NetworkUtils;
 import org.matsim.freight.carriers.Carrier;
 import org.matsim.freight.carriers.CarrierVehicleTypes;
+import org.matsim.freight.carriers.CarrierPlan;
 import org.matsim.freight.carriers.Carriers;
+import org.matsim.freight.carriers.ScheduledTour;
+import org.matsim.freight.carriers.Tour;
 import org.matsim.vehicles.VehicleType;
 import org.matsim.vehicles.VehicleUtils;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 
@@ -101,22 +105,101 @@ class LausitzCarrierSelectionTest {
         // algorithm, own RNG), and the shared NetworkBasedTransportCosts is a deterministic
         // memoisation. So a single-carrier probe measures exactly what a full-arm run would measure
         // for that carrier. If this ever breaks, the probe's results stop transferring.
+        // Compared is the canonical plan CONTENT (service ids, vehicles, stop order, departures,
+        // routes, times), not tour count and score, which a changed plan can leave untouched (FRT-07).
         Fixture full = new Fixture();
         LausitzFreightPreprocessor.routeWithDurationCap(full.carriers, full.net, full.types, JSPRIT_ITERS);
-        double costAmongAll = full.carrier("big").getSelectedPlan().getJspritScore();
-        int toursAmongAll = full.carrier("big").getSelectedPlan().getScheduledTours().size();
+        Carrier fullBig = full.carrier("big");
+        String amongAll = CanonicalPlan.of(fullBig);
+
+        // Preconditions: a degenerate fixture (one tour, everything assigned) would pass vacuously.
+        assertThat(fullBig.getSelectedPlan().getScheduledTours())
+                .as("the fixture must branch into several tours (binding capacity)")
+                .hasSizeGreaterThanOrEqualTo(2);
+        assertThat(amongAll).as("the 9-parcel stop exceeds every vehicle capacity and stays unassigned")
+                .contains("unassigned=[big_7]");
 
         Fixture solo = new Fixture();
         System.setProperty(HAGRIDRouterUtils.JSPRIT_ONLY_CARRIER_PROPERTY, "big");
         LausitzFreightPreprocessor.routeWithDurationCap(solo.carriers, solo.net, solo.types, JSPRIT_ITERS);
 
-        assertThat(solo.carrier("big").getSelectedPlan().getScheduledTours()).hasSize(toursAmongAll);
-        assertThat(solo.carrier("big").getSelectedPlan().getJspritScore())
-                .as("routing one carrier alone must yield the same solution as routing it in the set")
-                .isEqualTo(costAmongAll);
+        assertThat(CanonicalPlan.of(solo.carrier("big")))
+                .as("routing one carrier alone must yield the same plan as routing it in the set")
+                .isEqualTo(amongAll);
     }
 
-    /** Three carriers of clearly different size ("big" 6 stops, "mid" 4, "small" 2) on a line network. */
+    @Test
+    @DisplayName("canonical plan comparison detects two swapped stops (same tour count, same score)")
+    void canonicalPlanDetectsReorderedStops() {
+        Fixture f = new Fixture();
+        LausitzFreightPreprocessor.routeWithDurationCap(f.carriers, f.net, f.types, JSPRIT_ITERS);
+        Carrier big = f.carrier("big");
+        String before = CanonicalPlan.of(big);
+        int tours = big.getSelectedPlan().getScheduledTours().size();
+        Double score = big.getSelectedPlan().getJspritScore();
+
+        // Mutation: in the first tour with two or more stops, swap the order of the first two stops
+        // (legs, vehicle, departure and the per-position arrival times stay as they were).
+        CarrierPlan original = big.getSelectedPlan();
+        List<ScheduledTour> mutated = new ArrayList<>();
+        boolean swapped = false;
+        for (ScheduledTour st : original.getScheduledTours()) {
+            long stops = st.getTour().getTourElements().stream()
+                    .filter(e -> e instanceof Tour.ServiceActivity).count();
+            mutated.add(!swapped && stops >= 2 ? swapFirstTwoStops(st) : st);
+            swapped |= stops >= 2;
+        }
+        assertThat(swapped).as("the fixture needs a tour with two stops").isTrue();
+        CarrierPlan changed = new CarrierPlan(big, mutated);
+        changed.setJspritScore(score);
+        big.addPlan(changed);
+        big.setSelectedPlan(changed);
+
+        assertThat(big.getSelectedPlan().getScheduledTours()).hasSize(tours);
+        assertThat(big.getSelectedPlan().getJspritScore()).isEqualTo(score);
+        assertThat(CanonicalPlan.of(big)).as("tour count and score are unchanged, the content is not")
+                .isNotEqualTo(before);
+    }
+
+    private static ScheduledTour swapFirstTwoStops(ScheduledTour st) {
+        List<Tour.TourElement> src = st.getTour().getTourElements();
+        List<Tour.ServiceActivity> stops = new ArrayList<>();
+        for (Tour.TourElement e : src) {
+            if (e instanceof Tour.ServiceActivity sa) {
+                stops.add(sa);
+            }
+        }
+        Collections.swap(stops, 0, 1);
+        Tour.Builder b = Tour.Builder.newInstance(st.getTour().getId());
+        b.scheduleStart(st.getTour().getStartLinkId());
+        int next = 0;
+        for (Tour.TourElement e : src) {
+            if (e instanceof Tour.Leg leg) {
+                Tour.Leg copy = b.createLeg(leg.getRoute(), leg.getExpectedDepartureTime(),
+                        leg.getExpectedTransportTime());
+                b.addLeg(copy);
+            } else if (e instanceof Tour.ServiceActivity) {
+                b.scheduleService(stops.get(next++).getService());
+            }
+        }
+        b.scheduleEnd(st.getTour().getEndLinkId());
+        Tour rebuilt = b.build();
+        // Keep the arrival time of each POSITION, so only the stop order differs.
+        List<Tour.TourElement> out = rebuilt.getTourElements();
+        for (int i = 0; i < out.size() && i < src.size(); i++) {
+            if (out.get(i) instanceof Tour.TourActivity oa && src.get(i) instanceof Tour.TourActivity sa) {
+                oa.setExpectedArrival(sa.getExpectedArrival());
+            }
+        }
+        return ScheduledTour.newInstance(rebuilt, st.getVehicle(), st.getDeparture());
+    }
+
+    /**
+     * Three carriers of clearly different size ("big" 8 stops, "mid" 4, "small" 2) on a branching
+     * network: an east line N1..N6 and a north spur B1..B3 off the junction C. "big" uses a van of
+     * capacity 4 against stop demands {2,2,2,3,1,2,2,9}: capacity binds (several tours) and the
+     * 9-parcel stop fits no vehicle (unassigned). "mid" and "small" use the roomy van.
+     */
     private static final class Fixture {
         final Network net = NetworkUtils.createNetwork();
         final CarrierVehicleTypes types = new CarrierVehicleTypes();
@@ -134,6 +217,13 @@ class LausitzCarrierSelectionTest {
                 NetworkUtils.createAndAddLink(net, Id.createLinkId("R" + i), n, prev, 2000.0, 13.9, 1800, 1);
                 prev = n;
             }
+            prev = c;
+            for (int i = 1; i <= 3; i++) {
+                Node n = NetworkUtils.createAndAddNode(net, Id.createNodeId("B" + i), new Coord(0, 2000.0 * i));
+                NetworkUtils.createAndAddLink(net, Id.createLinkId("U" + i), prev, n, 2000.0, 13.9, 1800, 1);
+                NetworkUtils.createAndAddLink(net, Id.createLinkId("W" + i), n, prev, 2000.0, 13.9, 1800, 1);
+                prev = n;
+            }
 
             VehicleType van = VehicleUtils.createVehicleType(Id.create("ct_cep_size_l", VehicleType.class));
             van.getCapacity().setOther(230);
@@ -141,17 +231,25 @@ class LausitzCarrierSelectionTest {
             van.getCostInformation().setCostsPerMeter(0.0004).setCostsPerSecond(0.0).setFixedCost(170.0);
             types.getVehicleTypes().put(van.getId(), van);
 
-            addCarrier("big", 6, van);
-            addCarrier("mid", 4, van);
-            addCarrier("small", 2, van);
+            VehicleType smallVan = VehicleUtils.createVehicleType(Id.create("ct_cep_size_s", VehicleType.class));
+            smallVan.getCapacity().setOther(4);
+            smallVan.setNetworkMode("car");
+            smallVan.getCostInformation().setCostsPerMeter(0.0004).setCostsPerSecond(0.0).setFixedCost(170.0);
+            types.getVehicleTypes().put(smallVan.getId(), smallVan);
+
+            addCarrier("big", new int[]{2, 2, 2, 3, 1, 2, 2, 9}, smallVan);
+            addCarrier("mid", new int[]{1, 1, 1, 1}, van);
+            addCarrier("small", new int[]{1, 1}, van);
         }
 
-        private void addCarrier(String provider, int stops, VehicleType van) {
+        private void addCarrier(String provider, int[] amounts, VehicleType van) {
             List<Delivery> deliveries = new ArrayList<>();
-            for (int i = 1; i <= stops; i++) {
+            for (int i = 1; i <= amounts.length; i++) {
+                // Stops 1-6 on the east line, further ones on the north spur.
+                Coord at = i <= 6 ? new Coord(2000.0 * i, 0) : new Coord(0, 2000.0 * (i - 6));
                 deliveries.add(Delivery.builder().id(provider + "_" + i)
-                        .coordinate(new Coord(2000.0 * i, 0)).provider(provider)
-                        .parcelType(Delivery.ParcelType.B2B).amount(1)
+                        .coordinate(at).provider(provider)
+                        .parcelType(Delivery.ParcelType.B2B).amount(amounts[i - 1])
                         .deliveryMode(Delivery.DeliveryMode.HOME).postalCode("02977").build());
             }
             carriers.addCarrier(LmdCarrierBuilder.build(provider, deliveries, Id.createLinkId("D_C"),
