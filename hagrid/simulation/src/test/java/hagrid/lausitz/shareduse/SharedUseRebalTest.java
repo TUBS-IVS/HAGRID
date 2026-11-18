@@ -3,13 +3,10 @@ package hagrid.lausitz.shareduse;
 import com.google.inject.Key;
 import hagrid.lausitz.drt.DrtConfigComposer;
 import hagrid.lausitz.drt.DrtFleetGenerator;
-import hagrid.lausitz.drt.DrtNetworkPreparer;
+import hagrid.lausitz.drt.DrtE2eFixtures;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
-import org.locationtech.jts.geom.Coordinate;
-import org.locationtech.jts.geom.Geometry;
-import org.locationtech.jts.geom.GeometryFactory;
 import org.matsim.api.core.v01.Coord;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.Scenario;
@@ -35,6 +32,7 @@ import org.matsim.core.config.groups.ReplanningConfigGroup;
 import org.matsim.core.config.groups.ScoringConfigGroup;
 import org.matsim.core.controler.Controler;
 import org.matsim.core.controler.OutputDirectoryHierarchy;
+import org.matsim.run.prepare.PrepareNetwork;
 import org.matsim.core.network.NetworkUtils;
 import org.matsim.core.network.io.NetworkWriter;
 import org.matsim.core.scenario.ScenarioUtils;
@@ -73,8 +71,10 @@ class SharedUseRebalTest {
         Path dir = Path.of(utils.getOutputDirectory());
 
         Network net = grid();
-        Geometry area = square(2000);
-        Network drtNet = DrtNetworkPreparer.prepare(net, area);
+        Path serviceAreaShp = dir.resolve("service_area.shp");
+        DrtE2eFixtures.writeSquareShapefile(serviceAreaShp, 2000);
+        PrepareNetwork.prepareDrtNetwork(net, serviceAreaShp.toString());
+        Network drtNet = net;
         Path netFile = dir.resolve("net.xml.gz");
         new NetworkWriter(drtNet).write(netFile.toString());
 
@@ -208,13 +208,6 @@ class SharedUseRebalTest {
         p.addPlan(plan);
         p.setSelectedPlan(plan);
         scenario.getPopulation().addPerson(p);
-    }
-
-    private Geometry square(double size) {
-        GeometryFactory gf = new GeometryFactory();
-        return gf.createPolygon(new Coordinate[]{
-                new Coordinate(0, 0), new Coordinate(size, 0),
-                new Coordinate(size, size), new Coordinate(0, size), new Coordinate(0, 0)});
     }
 
     private Network grid() {

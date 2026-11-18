@@ -1,7 +1,7 @@
 package hagrid.lausitz.simulation;
 
 import hagrid.lausitz.drt.DrtFleetGenerator;
-import hagrid.lausitz.drt.DrtNetworkPreparer;
+import hagrid.lausitz.drt.DrtE2eFixtures;
 import hagrid.core.util.PopulationClipper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,6 +19,7 @@ import org.matsim.core.config.ConfigUtils;
 import org.matsim.core.network.NetworkUtils;
 import org.matsim.core.network.io.NetworkWriter;
 import org.matsim.core.population.PopulationUtils;
+import org.matsim.run.prepare.PrepareNetwork;
 
 import java.net.URL;
 import java.nio.file.Path;
@@ -34,7 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Asserts that the returned {@link Scenario} has:
  * <ul>
  *   <li>a non-empty population (proves plans were loaded)</li>
- *   <li>at least one network link carrying the {@code drt} mode (proves DrtNetworkPreparer
+ *   <li>at least one network link carrying the {@code drt} mode (proves PrepareNetwork.prepareDrtNetwork
  *       ran and ScenarioUtils.loadScenario loaded the augmented network)</li>
  *   <li>the {@link DrtRoute} route-factory registered on the population factory (proves
  *       the two-step create+register+load pattern was used)</li>
@@ -58,9 +59,13 @@ class DrtScenarioBuilderTest {
         Path rawNetFile = tmp.resolve("raw_network.xml.gz");
         new NetworkWriter(rawNet).write(rawNetFile.toString());
 
-        // --- 2. Run DrtNetworkPreparer to produce a drt-annotated network ---
+        // --- 2. Run PrepareNetwork.prepareDrtNetwork to produce a drt-annotated network ---
         Geometry area = square(AREA_SIZE);
-        Network drtNet = DrtNetworkPreparer.prepare(rawNet, area);
+        Path serviceAreaShp = tmp.resolve("service_area.shp");
+        DrtE2eFixtures.writeSquareShapefile(serviceAreaShp, AREA_SIZE);
+        // in place, exactly as LausitzDrtPreprocessor does; rawNet is already written above
+        PrepareNetwork.prepareDrtNetwork(rawNet, serviceAreaShp.toString());
+        Network drtNet = rawNet;
         Path drtNetFile = tmp.resolve("drt_network.xml.gz");
         new NetworkWriter(drtNet).write(drtNetFile.toString());
 

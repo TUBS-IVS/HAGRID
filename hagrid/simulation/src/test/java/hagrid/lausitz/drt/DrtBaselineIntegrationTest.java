@@ -24,6 +24,7 @@ import org.matsim.core.network.io.NetworkWriter;
 import org.matsim.core.population.PopulationUtils;
 import org.matsim.core.scenario.ScenarioUtils;
 import org.matsim.testcases.MatsimTestUtils;
+import org.matsim.run.prepare.PrepareNetwork;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -45,7 +46,10 @@ class DrtBaselineIntegrationTest {
         // --- tiny grid network fully inside a 0..2000 service square ---
         Network net = grid();
         Geometry area = square(2000);
-        Network drtNet = DrtNetworkPreparer.prepare(net, area);
+        Path serviceAreaShp = dir.resolve("service_area.shp");
+        DrtE2eFixtures.writeSquareShapefile(serviceAreaShp, 2000);
+        PrepareNetwork.prepareDrtNetwork(net, serviceAreaShp.toString());
+        Network drtNet = net;
         Path netFile = dir.resolve("drt_network.xml.gz");
         new NetworkWriter(drtNet).write(netFile.toString());
 
