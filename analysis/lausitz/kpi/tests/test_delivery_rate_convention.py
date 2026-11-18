@@ -133,6 +133,12 @@ def test_kpis_provider_csv_carries_no_delivery_rate(tmp_path):
     assert "assignment_rate_plan" in names
     src = next(r["source"] for r in rows if r["kpi_name"] == "assignment_rate_plan")
     assert "not a delivery rate" in src
+    # fix round 2: same rule for the cost -- per PLANNED parcel here, so not under the
+    # economics name cost_per_parcel (per delivered parcel)
+    assert "cost_per_parcel" not in names
+    assert "cost_per_parcel_planned" in names
+    src = next(r["source"] for r in rows if r["kpi_name"] == "cost_per_parcel_planned")
+    assert "jsprit plan basis, not per delivered parcel" in src
 
 
 def test_provider_physical_and_cost_bases_are_gross():
@@ -156,10 +162,11 @@ def test_provider_physical_and_cost_bases_are_gross():
         assert k["parcels_per_km"] == pytest.approx(gross / k["km"]), prov
         if net != gross:   # nur wo das Overlay ueberhaupt greift, diskriminiert der Test
             assert k["parcels_per_km"] != pytest.approx(net / k["km"]), prov
-            assert k["cost_per_parcel"] != pytest.approx(
+            assert k["cost_per_parcel_planned"] != pytest.approx(
                 k["cost_total"] / max(1, net)), prov
             checked += 1
-        assert k["cost_per_parcel"] == pytest.approx(k["cost_total"] / max(1, gross)), prov
+        assert k["cost_per_parcel_planned"] == pytest.approx(
+            k["cost_total"] / max(1, gross)), prov
     assert checked, "die Fixture muss mindestens einen Provider mit missed > 0 liefern"
 
 

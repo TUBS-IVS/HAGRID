@@ -300,7 +300,11 @@ def extract(run_dir, prefix, pf=None):
             prow(prov, "stops_per_km", stops_per_km, "stops/km", "computed"),
             prow(prov, "parcels_per_km", parcels_per_km, "parcels/km",
                  "computed (gross: overlay NOT deducted)"),
-            prow(prov, "cost_per_parcel", cost_per_parcel, "EUR/parcel", "computed"),
+            # Task A13 fix round 2: per PLANNED parcel, so not under the economics name
+            # cost_per_parcel (per DELIVERED parcel, parcel_counts).
+            prow(prov, "cost_per_parcel_planned", cost_per_parcel, "EUR/parcel",
+                 "computed: cost_total / (total - unassigned) -- jsprit plan basis, not per "
+                 "delivered parcel"),
             prow(prov, "excluded_vehicles", excluded_n, "vehicles", "computed"),
         ]
 

@@ -800,8 +800,8 @@ def _table_vrp(pv, with_cost=True):
             _cell(pv.loc[p, "parcels_per_km"] if "parcels_per_km" in pv.columns else None, 2),
         ]
         if with_cost:
-            cells.append(_cell(pv.loc[p, "cost_per_parcel"]
-                               if "cost_per_parcel" in pv.columns else None, 2))
+            cells.append(_cell(pv.loc[p, "cost_per_parcel_planned"]
+                               if "cost_per_parcel_planned" in pv.columns else None, 2))
         rows.append("<tr><td>" + p + "</td><td>" + "</td><td>".join(cells) + "</td></tr>")
     header = ("<tr><th>Provider</th><th>Touren</th><th>km</th><th>km/Tour</th>"
                "<th>Stopps/h</th><th>Stopps/km</th><th>Pakete/km</th>"
