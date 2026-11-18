@@ -3,6 +3,8 @@
 Usage:
   python tools/compare_run_outputs.py --a DIR_A --run-a RUNID_A --b DIR_B --run-b RUNID_B
          [--routed-a FILE --routed-b FILE] [--modular]
+         [--arm {baseline,shareduse,modular}] [--allow-field FILE:KEY]... [--allow-file NAME]...
+         [--allow-missing NAME]...
 
 Criterion (decided 2026-10-02 after the first gate run, spec section 9.3):
 - Every MATSim output file is compared with its own run id replaced by "<RUN>": the DRT CSVs
@@ -15,6 +17,33 @@ Criterion (decided 2026-10-02 after the first gate run, spec section 9.3):
 
 One ASCII line per file; exit code 0 only if every compared file exists in both runs and is
 EQUAL (or REORDERED, for the events file only).
+
+Per-arm mode (Lausitz v2 identity gate, plan A, task A21b): `--arm {baseline,shareduse,modular}`
+selects an arm-specific mandatory list (ARMS below). Without `--arm` the legacy lists above
+apply unchanged (the jsprit cache gate depends on them); `--modular` stays an alias for the old
+modular list. A mandatory file missing on EITHER side is MISSING (exit 1): the side that lacks
+it is the side that should have it. Per arm:
+- all arms: events, DRT stats, modestats, output_plans.xml.gz, output_trips.csv.gz,
+  output_legs.csv.gz (legs are mandatory everywhere: v1 runs lacked them, so a reference run
+  without legs is MISSING, not silently skipped; `--allow-missing NAME` downgrades one file
+  to SKIPPED when the user decides that explicitly).
+- baseline: + output_carriers.xml.gz (carrier plans; no Shared-Use statistics).
+- shareduse: + shareduse_channel_stats.csv, shareduse_channel_stats_iterations.csv,
+  shareduse_detour_min.csv (no carrier file).
+- modular: + modular_tour_stats.csv.
+- run_metadata.json (no run-id prefix) is optional: compared when present in either run, and
+  normally exempted with `--allow-file run_metadata.json`.
+
+Exceptions (everything else in the same file is still compared):
+  --allow-field FILE:KEY    CSV only (FILE = name without the run prefix, e.g.
+                            modular_tour_stats.csv). KEY matches (a) a header column name -> that
+                            column is masked in every row, or (b) the first-column value of a row
+                            -> that row is dropped on both sides, so rows that exist on only one
+                            side (added rows) are covered as well as changed values. A KEY ending
+                            in '*' is a prefix pattern (chain_ratio_*); no other wildcard. Repeat
+                            the option for several keys.
+  --allow-file NAME         whole file exempt (verdict ALLOWED), existence not required.
+An allowed difference is reported as `EQUAL (allowed: ...)`.
 """
 import argparse
 import gzip
@@ -28,6 +57,14 @@ COMMON = [EVENTS, "drt_vehicle_stats_drt.csv", "drt_customer_stats_drt.csv",
           "output_drt_legs_drt.csv", "modestats.csv"]
 BASELINE_ONLY = ["output_carriers.xml.gz"]
 MODULAR_ONLY = ["modular_tour_stats.csv"]
+V2_COMMON = COMMON + ["output_plans.xml.gz", "output_trips.csv.gz", "output_legs.csv.gz"]
+ARMS = {
+    "baseline": V2_COMMON + BASELINE_ONLY,
+    "shareduse": V2_COMMON + ["shareduse_channel_stats.csv", "shareduse_channel_stats_iterations.csv",
+                              "shareduse_detour_min.csv"],
+    "modular": V2_COMMON + MODULAR_ONLY,
+}
+OPTIONAL = ["run_metadata.json"]   # never run-id prefixed
 RUN = b"<RUN>"
 TIME = re.compile(rb'time="([^"]+)"')
 MOD = 1 << 160
@@ -65,7 +102,37 @@ def events_verdict(a: Path, run_a: str, b: Path, run_b: str) -> str:
     return "REORDERED (%d events, %d of %d time steps in another order)" % (n, reordered, len(sa))
 
 
-def verdict(name: str, a: Path, run_a: str, b: Path, run_b: str) -> str:
+def _hit(key: str, pat: str) -> bool:
+    return key.startswith(pat[:-1]) if pat.endswith("*") else key == pat
+
+
+def _mask_csv(data: bytes, pats):
+    """Apply allow-field patterns to CSV bytes: drop rows by first-column key, blank columns by
+    header name. Returns (masked lines, set of patterns that matched anything)."""
+    lines = data.decode("latin-1").splitlines()
+    if not lines:
+        return lines, set()
+    sep = ";" if ";" in lines[0] or "," not in lines[0] else ","
+    header = lines[0].split(sep)
+    cols = {i for i, h in enumerate(header) if any(_hit(h, p) for p in pats)}
+    used = {p for p in pats if any(_hit(h, p) for h in header)}
+    out = [lines[0]]
+    for ln in lines[1:]:
+        cells = ln.split(sep)
+        hit = [p for p in pats if _hit(cells[0], p)]
+        if hit:
+            used.update(hit)
+            continue
+        for i in cols:
+            if i < len(cells):
+                cells[i] = ""
+        out.append(sep.join(cells))
+    return out, used
+
+
+def verdict(name: str, a: Path, run_a: str, b: Path, run_b: str, pats=(), allowed_file=False) -> str:
+    if allowed_file:
+        return "ALLOWED"
     if not a.is_file() or not b.is_file():
         return "MISSING"
     if name == EVENTS:
@@ -73,11 +140,17 @@ def verdict(name: str, a: Path, run_a: str, b: Path, run_b: str) -> str:
     da, db = _read(a), _read(b)
     if run_a is not None:
         da, db = da.replace(run_a.encode(), RUN), db.replace(run_b.encode(), RUN)
-    return "EQUAL" if da == db else "DIFF"
+    if da == db:
+        return "EQUAL"
+    if pats and ".csv" in name:
+        (la, ua), (lb, ub) = _mask_csv(da, pats), _mask_csv(db, pats)
+        if la == lb:
+            return "EQUAL (allowed: %s)" % ",".join(sorted(ua | ub))
+    return "DIFF"
 
 
 def main(argv=None) -> int:
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--a", required=True)
     p.add_argument("--run-a", required=True)
     p.add_argument("--b", required=True)
@@ -85,20 +158,50 @@ def main(argv=None) -> int:
     p.add_argument("--routed-a")
     p.add_argument("--routed-b")
     p.add_argument("--modular", action="store_true")
+    p.add_argument("--arm", choices=sorted(ARMS))
+    p.add_argument("--allow-field", action="append", default=[], metavar="FILE:KEY")
+    p.add_argument("--allow-file", action="append", default=[], metavar="NAME")
+    p.add_argument("--allow-missing", action="append", default=[], metavar="NAME")
     args = p.parse_args(argv)
 
-    names = COMMON + (MODULAR_ONLY if args.modular else BASELINE_ONLY)
-    pairs = [(n, Path(args.a) / f"{args.run_a}.{n}", args.run_a, Path(args.b) / f"{args.run_b}.{n}", args.run_b)
-             for n in names]
+    allow = {}
+    for spec in args.allow_field:
+        f, _, k = spec.partition(":")
+        if not f or not k:
+            p.error("--allow-field needs FILE:KEY, got %r" % spec)
+        allow.setdefault(f, []).append(k)
+
+    if args.arm:
+        names = ARMS[args.arm] + OPTIONAL
+    else:
+        names = COMMON + (MODULAR_ONLY if args.modular else BASELINE_ONLY)
+
+    pairs = []
+    for n in names:
+        if n in OPTIONAL:
+            fa, fb, ra, rb = Path(args.a) / n, Path(args.b) / n, None, None
+            if not fa.is_file() and not fb.is_file():
+                continue
+        else:
+            fa, fb = Path(args.a) / f"{args.run_a}.{n}", Path(args.b) / f"{args.run_b}.{n}"
+            ra, rb = args.run_a, args.run_b
+        pairs.append((n, fa, ra, fb, rb))
     if args.routed_a and args.routed_b:
         # raw: the routed carriers file must be byte-identical as it stands
         pairs.append(("lmd_carriers_routed.xml", Path(args.routed_a), None, Path(args.routed_b), None))
 
     bad = 0
     for name, fa, ra, fb, rb in pairs:
-        v = verdict(name, fa, ra, fb, rb)
+        v = verdict(name, fa, ra, fb, rb, allow.get(name, ()), name in args.allow_file)
+        if v == "MISSING" and name in args.allow_missing:
+            v = "SKIPPED"
         print(f"{v:8s} {name}")
-        bad += not (v == "EQUAL" or (name == EVENTS and v.startswith("REORDERED")))
+        bad += not (v.startswith("EQUAL") or v in ("ALLOWED", "SKIPPED")
+                    or (name == EVENTS and v.startswith("REORDERED")))
+    compared = {n for n, *_ in pairs}
+    for f in sorted(allow):
+        if f not in compared:
+            print(f"NOTE     --allow-field names {f}, which is not compared in this mode")
     print("ALL EQUAL" if bad == 0 else f"{bad} file(s) not equal")
     return 0 if bad == 0 else 1
 
