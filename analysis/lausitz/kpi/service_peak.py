@@ -32,9 +32,12 @@ or homing drive that runs past the window end stays `passenger`/`homing`; that t
 is reported as `vehicle_hours_overtime`. Only inactive time is split by the window.
 
 A DRIVE/STOP task that none of the rules reach (a drive followed by a STAY, a stop
-nobody boards or leaves at) is counted as ``passenger`` -- the DRIVE/STOP task types
-are passenger-service tasks by construction -- and its time is reported separately
-as `unattributed_service_s` so the fallback stays visible. A task type the
+nobody boards or leaves at) is NOT passenger (ruling A16 fix round 1: spec 4.9 allows
+passenger only for "Fahrgast an Bord oder Anfahrt zu einem Fahrgast", and booking it
+there could only bias the peak upward). It is booked like inactive time by the
+vehicle's window -- idle inside, off_duty outside -- so the six categories still
+close, and reported as `unattributed_service_s` / `unattributed_service_tasks` (meta
+rows) so it stays visible. On the v1 runs it is 0 h. A task type the
 reconstruction does not know (anything outside `drt_service_time.COMPOSITION_KEYS`)
 is counted as inactive and reported as `unknown_task_s`.
 
@@ -113,9 +116,16 @@ def _step_count(changes, mids):
 
 def _task_flags(seq, events):
     """(pax_task, parcel_task) boolean arrays over `seq`: STOPs with a boarding or
-    alighting of that kind (inclusive bounds: MATSim drops off at stop start and
-    picks up at stop end), plus the DRIVE run immediately preceding a STOP with a
-    pickup of that kind (the approach)."""
+    alighting of that kind, plus the DRIVE run immediately preceding a STOP with a
+    pickup of that kind (the approach).
+
+    Boundary rule, from MATSim's event order (checked on b120rgs/d1c/d1d): a
+    passenger BOARDS at the END of the stop (PersonEntersVehicle at the stop's
+    task-end time, emitted just before its dvrpTaskEnded) and ALIGHTS at its START
+    (PersonLeavesVehicle right after dvrpTaskStarted). So at a time t shared by two
+    back-to-back STOPs, a boarding belongs to the stop ENDING at t and an
+    alighting to the stop STARTING at t. (The three v1 runs hold no back-to-back
+    STOPs at all; the rule matters for robustness only.)"""
     n = len(seq)
     pax, parcel = np.zeros(n, bool), np.zeros(n, bool)
     stop_idx = [i for i, r in enumerate(seq) if r[2] == "STOP"]
@@ -125,9 +135,14 @@ def _task_flags(seq, events):
     s1 = np.array([seq[i][1] for i in stop_idx])
     pickup_pax, pickup_parcel = set(), set()
     for t, d, is_parcel in events:
-        k = int(np.searchsorted(s0, t, side="right")) - 1
-        if k < 0 or t > s1[k]:
-            continue
+        if d > 0:   # boarding: the first stop that ends at or after t
+            k = int(np.searchsorted(s1, t, side="left"))
+            if k >= len(s1) or t < s0[k]:
+                continue
+        else:       # alighting: the last stop that starts at or before t
+            k = int(np.searchsorted(s0, t, side="right")) - 1
+            if k < 0 or t > s1[k]:
+                continue
         i = stop_idx[k]
         (parcel if is_parcel else pax)[i] = True
         if d > 0:
@@ -168,6 +183,7 @@ def _vehicle(seq, events, window, horizon):
     else:
         bucket = np.full(len(mids), "", dtype=object)
         in_pax_task = in_parcel_task = np.zeros(len(mids), bool)
+        ic = np.zeros(len(mids), int)
 
     is_service = np.isin(bucket, SERVICE_BUCKETS)
     passenger = pax_on | in_pax_task
@@ -178,9 +194,8 @@ def _vehicle(seq, events, window, horizon):
     rest &= ~rebalancing
     homing = rest & (bucket == "HOMING")
     rest &= ~homing
-    unattributed = rest & is_service          # fallback: passenger (module docstring)
-    passenger = passenger | unattributed
-    rest &= ~unattributed
+    # Not passenger (module docstring): stays in `rest`, i.e. idle/off_duty by window.
+    unattributed = rest & is_service
     unknown = rest & (bucket != "") & ~np.isin(bucket, KNOWN_BUCKETS)
     in_window = (mids >= w0) & (mids < w1)
     idle = rest & in_window
@@ -192,6 +207,7 @@ def _vehicle(seq, events, window, horizon):
     active = passenger | freight | rebalancing | homing
     extras = {"overtime_s": float(dur[active & ~in_window].sum()),
               "unattributed_service_s": float(dur[unattributed].sum()),
+              "unattributed_service_tasks": int(len(np.unique(ic[unattributed]))),
               "unknown_task_s": float(dur[unknown].sum())}
     return b, masks, extras
 
@@ -211,7 +227,8 @@ def profile_and_totals(recon, drt_cache, step_s=STEP_S):
 
     totals: n_vehicles, horizon_s, vehicle_seconds {category + mixed_diag},
     per_vehicle {veh: {category + mixed_diag: s}}, overtime_s,
-    unattributed_service_s, unknown_task_s, windows_known."""
+    unattributed_service_s, unattributed_service_tasks, unknown_task_s,
+    windows_known."""
     horizon = float(recon.get("sim_horizon") or recon["fleet"].get("sim_end_s") or 0.0)
     windows = recon["fleet"].get("windows") or {}
     vehicles = list(recon["per_veh"])
@@ -222,7 +239,8 @@ def profile_and_totals(recon, drt_cache, step_s=STEP_S):
     acc = {c: np.zeros(len(edges) - 1) for c in keys}
     totals = {"n_vehicles": len(vehicles), "horizon_s": horizon,
               "vehicle_seconds": {c: 0.0 for c in keys}, "per_vehicle": {},
-              "overtime_s": 0.0, "unattributed_service_s": 0.0, "unknown_task_s": 0.0,
+              "overtime_s": 0.0, "unattributed_service_s": 0.0,
+              "unattributed_service_tasks": 0, "unknown_task_s": 0.0,
               "windows_known": bool(windows)}
     if horizon > 0:
         for v in vehicles:
@@ -276,10 +294,13 @@ def kpi_rows(df, totals):
     out.append(row("system", "vehicle_hours_mixed_diag", vs["mixed_diag"] / 3600.0, "h",
                    src + "; passenger and parcel aboard, diagnosis, not additive"))
     if totals["unattributed_service_s"] > 0:
+        note = ("DRIVE/STOP time without passenger/parcel attribution, in %d task(s); "
+                "NOT passenger, booked as idle/off_duty by the service window"
+                % totals["unattributed_service_tasks"])
         out.append(row("meta", "service_profile_unattributed_hours",
-                       totals["unattributed_service_s"] / 3600.0, "h",
-                       "DRIVE/STOP time without passenger/parcel attribution, "
-                       "counted as passenger"))
+                       totals["unattributed_service_s"] / 3600.0, "h", note))
+        out.append(row("meta", "service_profile_unattributed_tasks",
+                       totals["unattributed_service_tasks"], "tasks", note))
     if totals["unknown_task_s"] > 0:
         out.append(row("meta", "service_profile_unknown_task_hours",
                        totals["unknown_task_s"] / 3600.0, "h",

@@ -130,18 +130,57 @@ def test_drive_to_parcel_pickup_is_freight_not_passenger(tmp_path):
 
 
 def test_only_the_drive_immediately_before_the_pickup_stop_is_approach(tmp_path):
-    """A drive followed by a STAY (not a pickup stop) is not an approach: it lands
-    in the visible fallback (unattributed service, counted as passenger)."""
+    """A drive followed by a STAY (not a pickup stop) is not an approach. It is NOT
+    passenger (ruling A16 fix round 1): booked as idle/off_duty by the window and
+    exposed as unattributed service in the meta rows."""
     seqs = {"drt_1": [(0.0, 300.0, "DRIVE"), (300.0, 900.0, "STAY"),
                       (900.0, 1200.0, "DRIVE"), (1200.0, 1260.0, "STOP"),
                       (1260.0, 3600.0, "STAY")]}
     cache = _cache(tmp_path, [("drt_1", "p1", 1260.0, 1300.0)])
-    df, tot = sp.profile_and_totals(_recon(seqs, 3600.0), cache)
+    df, tot = sp.profile_and_totals(_recon(seqs, 3600.0, {"drt_1": (150.0, 3600.0)}),
+                                    cache)
     assert tot["unattributed_service_s"] == pytest.approx(300.0)     # only 0-300
-    # 0-300 fallback + 900-1260 approach and stop + 1260-1300 aboard
-    assert tot["vehicle_seconds"]["passenger"] == pytest.approx(300.0 + 400.0)
-    rows = {r["kpi_name"]: r["value"] for r in sp.kpi_rows(df, tot)}
-    assert rows["service_profile_unattributed_hours"] == pytest.approx(300.0 / 3600.0)
+    assert tot["unattributed_service_tasks"] == 1
+    # 900-1260 approach and stop + 1260-1300 aboard; the 0-300 drive is not passenger
+    assert tot["vehicle_seconds"]["passenger"] == pytest.approx(400.0)
+    assert _slot(df, 0.0)["passenger"] == pytest.approx(0.0)
+    # booked by the window: 0-150 off duty, 150-300 idle
+    assert _slot(df, 0.0)["off_duty"] == pytest.approx(0.5)
+    assert _slot(df, 0.0)["idle"] == pytest.approx(0.5)
+    rows = {r["kpi_name"]: r for r in sp.kpi_rows(df, tot)}
+    assert rows["service_profile_unattributed_hours"]["value"] == pytest.approx(300.0 / 3600.0)
+    assert rows["service_profile_unattributed_tasks"]["value"] == 1
+    assert rows["service_profile_unattributed_hours"]["kpi_group"] == "meta"
+    assert "NOT passenger" in rows["service_profile_unattributed_hours"]["source"]
+
+
+def test_back_to_back_stops_board_at_end_alight_at_start(tmp_path):
+    """MATSim boards at the stop's END and alights at its START. At the shared
+    boundary t=660 of two back-to-back STOPs, a boarding belongs to the stop
+    ending at t (600-660), an alighting to the stop starting at t (660-720)."""
+    seqs = {"drt_1": [(0.0, 600.0, "DRIVE"), (600.0, 660.0, "STOP"),
+                      (660.0, 720.0, "STOP"), (720.0, 3600.0, "STAY")],
+            "drt_2": [(0.0, 600.0, "DRIVE"), (600.0, 660.0, "STOP"),
+                      (660.0, 720.0, "STOP"), (720.0, 3600.0, "STAY")]}
+    # drt_1: parcel boards at 660 (end of stop 1) and leaves at 1000 -- stop 2 has a
+    #        passenger alighting at its start (660): p0 aboard since 100.
+    # drt_2: passenger boards at 660, i.e. at the end of stop 1 -> the 0-600 drive is
+    #        the approach to stop 1; p2 alights at 720 (stop 2 runs 660-720).
+    cache = _cache(tmp_path, [("drt_1", "parcel_1", 660.0, 1000.0),
+                              ("drt_1", "p0", 100.0, 660.0),
+                              ("drt_2", "p2", 660.0, 720.0)])
+    df, tot = sp.profile_and_totals(_recon(seqs, 3600.0), cache)
+    pv = tot["per_vehicle"]
+    # drt_2: approach 0-600 + stop 1 + ride/stop 2 up to 720, all passenger. Under the
+    #        old rule (boarding at t -> the stop STARTING at t) stop 1 had no pickup
+    #        and the 0-600 drive fell to unattributed.
+    assert pv["drt_2"]["passenger"] == pytest.approx(720.0)
+    assert tot["unattributed_service_s"] == pytest.approx(0.0)
+    # drt_1: stop 1 has the parcel pickup at its end, so the drive is a parcel
+    #        approach (0-100 freight), overruled by p0 aboard from 100 on.
+    #        Stop 2 (660-720) carries p0's alighting -> passenger.
+    assert pv["drt_1"]["passenger"] == pytest.approx(720.0 - 100.0)
+    assert pv["drt_1"]["freight"] == pytest.approx(100.0 + (1000.0 - 720.0))
 
 
 # (d) RELOCATE after the homing start -> homing (through the real reconstruct) ----
