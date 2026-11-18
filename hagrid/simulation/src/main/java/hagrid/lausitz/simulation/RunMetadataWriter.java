@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.util.concurrent.TimeUnit;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,6 +14,9 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import hagrid.core.simulation.HAGRIDSimulationConfig;
+import hagrid.core.HagridPaths;
+import hagrid.lausitz.drt.DrtConfigComposer;
+import hagrid.lausitz.freight.JarFingerprint;
 import hagrid.lausitz.freight.JspritCacheResult;
 import hagrid.lausitz.modular.Modular;
 
@@ -55,6 +59,19 @@ public final class RunMetadataWriter {
      */
     public static Path write(HAGRIDSimulationConfig cfg, Path targetDir, JspritCacheResult jspritCache)
             throws IOException {
+        return write(cfg, targetDir, jspritCache, null, null);
+    }
+
+    /**
+     * As above, plus the run's own clock.
+     *
+     * @param startedAt when the run began (remembered by the runner before any work, written here at
+     *                  the end); {@code null} = unknown, serialized as JSON null
+     * @param simEndS   QSim clock at the end of the last iteration's mobsim ({@link SimEndRecorder});
+     *                  {@code null} when no recorder was installed (LMD baseline, Hannover)
+     */
+    public static Path write(HAGRIDSimulationConfig cfg, Path targetDir, JspritCacheResult jspritCache,
+                             LocalDateTime startedAt, Double simEndS) throws IOException {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("run_id", cfg.getRunId());
         m.put("run_dir_name", targetDir.getFileName().toString());
@@ -108,8 +125,52 @@ public final class RunMetadataWriter {
         m.put("jsprit_cache", jspritCache == null ? "not_applicable" : jspritCache.status().wireName());
         m.put("jsprit_cache_key", jspritCache == null ? null : jspritCache.key());
         m.put("jsprit_cache_source_run", jspritCache == null ? null : jspritCache.sourceRun());
-        m.put("created", LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
+        // Homing timing (spec 2026-11-17 section 4.9, audit DRT-10): the same constants the
+        // simulation setup uses (DrtConfigComposer), so the metadata cannot drift from the run.
+        // Only DRT runs install the return-to-depot rebalancing; null elsewhere.
+        m.put("homing_start_s", cfg.isDrtScenario() ? DrtConfigComposer.HOMING_START_S : null);
+        m.put("service_end_s", cfg.isDrtScenario() ? DrtConfigComposer.SERVICE_END_S : null);
+        m.put("rebalancing_interval_s", cfg.isDrtScenario() ? DrtConfigComposer.REBALANCE_INTERVAL_S : null);
+        m.put("sim_end_s", simEndS);
+        m.put("code_commit", gitHead(new HagridPaths().getPipelineRoot()));
+        m.put("jar_sha256", JarFingerprint.ofRunningCode().orElse("none"));
+        String finishedAt = LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+        m.put("started_at", startedAt == null ? null : startedAt.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
+        m.put("finished_at", finishedAt);
+        m.put("created", finishedAt); // alias of finished_at: old readers keep working
         return writeMap(m, targetDir);
+    }
+
+    /**
+     * {@code git rev-parse HEAD} in {@code root}, or {@code "unknown"} on ANY failure (no git, not a
+     * repository, non-zero exit, timeout, odd output). Never throws: provenance must not abort a run.
+     */
+    static String gitHead(Path root) {
+        Process p = null;
+        try {
+            p = new ProcessBuilder("git", "rev-parse", "HEAD")
+                    .directory(root.toFile())
+                    .redirectErrorStream(true)
+                    .start();
+            p.getOutputStream().close();
+            // wait first, read after: the output is one line (far below the pipe buffer), and a
+            // blocking read before the wait would defeat the timeout on a hung git
+            if (!p.waitFor(10, TimeUnit.SECONDS)) {
+                return "unknown";
+            }
+            byte[] out = p.getInputStream().readNBytes(256);
+            String sha = new String(out, StandardCharsets.UTF_8).trim();
+            return p.exitValue() == 0 && sha.matches("[0-9a-f]{40}") ? sha : "unknown";
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return "unknown";
+        } finally {
+            if (p != null) {
+                p.destroyForcibly();
+            }
+        }
     }
 
     /**

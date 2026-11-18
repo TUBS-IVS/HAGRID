@@ -32,6 +32,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -567,17 +568,17 @@ public final class SimulationRunnerUtils {
             Controler controler = new Controler(scenario);
             java.util.List<org.matsim.api.core.v01.Coord> depots =
                     hagrid.lausitz.drt.DrtDepotReader.readCoords(java.nio.file.Path.of(cfg.getLmdDepotCsv()));
-            double serviceEnd = 86400.0;       // matches LausitzDrtPreprocessor default
-            // The depot target switches on at serviceEnd - 5400 s (22:30). Only THAT rebalancing
-            // tick moves vehicles: MATSim's minServiceTime (3600 s default) excludes every vehicle
-            // at 23:00 and 23:30 (see ReturnToDepotTargetCalculator).
-            double returnWindow = 5400.0;
+            // Homing timing (service end 86400 s, return start 81000 s, tick 1800 s) is single-sourced
+            // in DrtConfigComposer and also written to run_metadata.json by RunMetadataWriter.
             // Depot parking capacity = even fleet split (matches the spawn distribution): each depot
             // zone absorbs at most ceil(fleet/depots) returning vehicles, so the end-of-day return
             // fills the nearest depot first and overflows to the next once full.
             double perDepotCapacity = Math.ceil((double) cfg.getFleetSize() / Math.max(1, depots.size()));
             hagrid.lausitz.drt.DrtConfigComposer.installModules(controler, depots,
-                    serviceEnd - returnWindow, perDepotCapacity, 1800.0);
+                    hagrid.lausitz.drt.DrtConfigComposer.HOMING_START_S, perDepotCapacity,
+                    hagrid.lausitz.drt.DrtConfigComposer.DEMAND_ESTIMATION_PERIOD_S);
+            hagrid.lausitz.simulation.SimEndRecorder simEnd =
+                    hagrid.lausitz.simulation.SimEndRecorder.install(controler);
             if (carrierModules) {
                 hagrid.lausitz.freight.FreightRunComposer.installCarrierModules(controler, scenario);
                 LOG.info("MARRIED baseline run '{}' (DRT fleet {} + LMD carriers).",
@@ -654,7 +655,7 @@ public final class SimulationRunnerUtils {
             }
             controler.run();
             logDuration("Simulation '" + cfg.getRunId() + "'", t0);
-            writeRunMetadataSafely(cfg, jspritCache);
+            writeRunMetadataSafely(cfg, jspritCache, t0, simEnd);
             KpiDashboardTrigger.triggerSafely(cfg);
             return;
         }
@@ -691,7 +692,7 @@ public final class SimulationRunnerUtils {
             LOG.info("LMD baseline run '{}' on the Lausitz network.", cfg.getRunId());
             controler.run();
             logDuration("Simulation '" + cfg.getRunId() + "'", t0);
-            writeRunMetadataSafely(cfg, jspritCache);
+            writeRunMetadataSafely(cfg, jspritCache, t0, null);
             KpiDashboardTrigger.triggerSafely(cfg);
             return;
         }
@@ -721,7 +722,7 @@ public final class SimulationRunnerUtils {
         controler.run();
 
         logDuration("Simulation '" + cfg.getRunId() + "'", t0);
-        writeRunMetadataSafely(cfg, null);
+        writeRunMetadataSafely(cfg, null, t0, null);
         KpiDashboardTrigger.triggerSafely(cfg);
 
         // GC hint between scenarios
@@ -738,9 +739,13 @@ public final class SimulationRunnerUtils {
      * is swallowed the same way.
      */
     private static void writeRunMetadataSafely(HAGRIDSimulationConfig cfg,
-                                               hagrid.lausitz.freight.JspritCacheResult jspritCache) {
+                                               hagrid.lausitz.freight.JspritCacheResult jspritCache,
+                                               Instant startedAt,
+                                               hagrid.lausitz.simulation.SimEndRecorder simEnd) {
         try {
-            RunMetadataWriter.write(cfg, cfg.getOutputDirectory(), jspritCache);
+            RunMetadataWriter.write(cfg, cfg.getOutputDirectory(), jspritCache,
+                    LocalDateTime.ofInstant(startedAt, java.time.ZoneId.systemDefault()),
+                    simEnd == null ? null : simEnd.simEndS());
             LOG.info("run_metadata.json written to {}", cfg.getOutputDirectory());
         } catch (Exception e) {
             LOG.warn("Could not write run_metadata.json (analysis falls back to dir-name parsing)", e);

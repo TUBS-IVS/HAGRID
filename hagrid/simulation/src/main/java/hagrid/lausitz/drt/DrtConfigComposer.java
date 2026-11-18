@@ -50,8 +50,21 @@ public final class DrtConfigComposer {
 
     // Depot-dispatching rebalancing (PoC defaults).
     private static final double ZONE_CELL_SIZE_M = 2000.0;
-    private static final int REBALANCE_INTERVAL_S = 1800;
-    private static final int DEMAND_ESTIMATION_PERIOD_S = 1800;
+    public static final int REBALANCE_INTERVAL_S = 1800;
+    public static final int DEMAND_ESTIMATION_PERIOD_S = 1800;
+
+    // Homing (end-of-day return to depot): single source for the simulation setup AND for
+    // run_metadata.json (homing_start_s / service_end_s / rebalancing_interval_s).
+    /** Service end of the DRT fleet; matches the LausitzDrtPreprocessor default. */
+    public static final double SERVICE_END_S = 86400.0;
+    /**
+     * The depot target switches on at serviceEnd - 5400 s (22:30). Only THAT rebalancing tick moves
+     * vehicles: MATSim's minServiceTime (3600 s default) excludes every vehicle at 23:00 and 23:30
+     * (see ReturnToDepotTargetCalculator).
+     */
+    public static final double HOMING_RETURN_WINDOW_S = 5400.0;
+    /** Simulation time at which vehicles start homing (81000 s = 22:30). */
+    public static final double HOMING_START_S = SERVICE_END_S - HOMING_RETURN_WINDOW_S;
 
     private DrtConfigComposer() {}
 

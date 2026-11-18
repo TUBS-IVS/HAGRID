@@ -31,7 +31,7 @@ import java.util.zip.ZipFile;
  * <p>Outside a JAR (tests, IDE) there is no fingerprint and the cache stays off. So it is when the
  * JAR was changed after this JVM started ({@link #keepIfUnchangedSinceJvmStart}).
  */
-final class JarFingerprint {
+public final class JarFingerprint {
 
     private static final Logger LOG = LogManager.getLogger(JarFingerprint.class);
 
@@ -42,7 +42,7 @@ final class JarFingerprint {
     private JarFingerprint() {
     }
 
-    static Optional<String> ofRunningCode() {
+    public static Optional<String> ofRunningCode() {
         String override = overrideForTests;
         if (override != null) {
             return Optional.of(override);
