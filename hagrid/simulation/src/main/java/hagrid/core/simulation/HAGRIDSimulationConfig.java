@@ -114,6 +114,21 @@ public class HAGRIDSimulationConfig {
     private final int drtThreads;
 
     /**
+     * Model-fidelity switch DRT-02 (spec 2026-11-17, key {@code incomeDependentMoney}, default
+     * false = state before the key): income-dependent marginal utility of money with the native
+     * reference income, see {@code hagrid.lausitz.simulation.IncomeDependentMoney}.
+     */
+    private final boolean incomeDependentMoney;
+
+    /**
+     * The native reference income the run actually used, recorded by
+     * {@code IncomeDependentMoney.install} at run start for {@code run_metadata.json}; null while
+     * not computed or when the switch is off. A run result, not a scenario parameter, hence not in
+     * the constructor chain (same reasoning as {@link #overwriteCompletedRun}).
+     */
+    private Double incomeReference = null;
+
+    /**
      * Whether a DRT run also carries the offline-routed LMD carriers in the SAME Controler
      * (the "married" Baseline). Only meaningful when {@link #isDrtScenario()} is true.
      */
@@ -508,8 +523,8 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the DRT thread count (Lausitz v2, spec section 4.6). Runtime setting,
-     * not part of the DRT inputs fingerprint.
+     * Adds the DRT thread count (Lausitz v2, spec section 4.6). Runtime setting, not part of the
+     * DRT inputs fingerprint. Model-fidelity switches off.
      *
      * @param drtThreads {@code DrtConfigGroup.numberOfThreads}; must be &gt;= 1
      * @throws IllegalArgumentException if {@code drtThreads} is &lt; 1
@@ -523,10 +538,34 @@ public class HAGRIDSimulationConfig {
                           int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
                           Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
                           double budgetUrgencyLeadS, int drtThreads) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, false);
+    }
+
+    /**
+     * Fullest form: adds the model-fidelity switch DRT-02 (Lausitz v2, spec 2026-11-17).
+     *
+     * @param incomeDependentMoney income-dependent marginal utility of money with the native
+     *                             reference income ({@code incomeDependentMoney} key)
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney) {
         if (drtThreads < 1) {
             throw new IllegalArgumentException("drtThreads must be >= 1: " + drtThreads);
         }
         this.drtThreads = drtThreads;
+        this.incomeDependentMoney = incomeDependentMoney;
         this.concept = Objects.requireNonNull(concept, "concept must not be null");
         this.date = Objects.requireNonNull(date, "date must not be null");
         if (maxIterations < 0) {
@@ -848,6 +887,21 @@ public class HAGRIDSimulationConfig {
      */
     public int getFleetSize() {
         return fleetSize;
+    }
+
+    /** Model-fidelity switch DRT-02 ({@code incomeDependentMoney} key, default false). */
+    public boolean isIncomeDependentMoney() {
+        return incomeDependentMoney;
+    }
+
+    /** @return the native reference income this run used; null if not (yet) computed or off */
+    public Double getIncomeReference() {
+        return incomeReference;
+    }
+
+    /** Records the native reference income the run uses (set by {@code IncomeDependentMoney}). */
+    public void setIncomeReference(double reference) {
+        this.incomeReference = reference;
     }
 
     /** DRT thread count ({@code drtThreads} key, default {@link #DEFAULT_DRT_THREADS}). */

@@ -4,6 +4,7 @@ import hagrid.core.HagridConfig;
 import hagrid.lausitz.freight.ShapefileFamily;
 import hagrid.lausitz.shareduse.SharedUse;
 import hagrid.core.simulation.HAGRIDSimulationConfig;
+import hagrid.lausitz.simulation.NativeIncomeReference;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -61,6 +62,7 @@ public final class DrtInputsFingerprint {
     private static final String K_SEATS = "sharedUse.SEATS";
     private static final String K_PARCEL_SLOTS = "sharedUse.PARCEL_SLOTS";
     private static final String K_OPEN_DEPOTS = "openDepots";
+    private static final String K_INCOME_REFERENCE = "incomeReference";
     private static final String SOURCE_PREFIX = "source.";
 
     private DrtInputsFingerprint() {}
@@ -148,6 +150,14 @@ public final class DrtInputsFingerprint {
         putSource(m, "depotCsv", cfg.getLmdDepotCsv());
         putSource(m, "transitScheduleRaw", cfg.getLausitzTransitScheduleRaw());
         putSource(m, "transitVehiclesRaw", cfg.getLausitzTransitVehiclesRaw());
+        // DRT-02 (incomeDependentMoney): the native reference income over the unclipped plans.
+        // Only with the switch on, so a switch-off fingerprint stays byte-identical to the one
+        // before the key existed. Computed, not cached (about half a minute on the 100 % file).
+        if (cfg.isIncomeDependentMoney()) {
+            Path plansRaw = Path.of(cfg.getPassengerPlansRaw());
+            m.put(K_INCOME_REFERENCE, Files.exists(plansRaw)
+                    ? Double.toString(NativeIncomeReference.compute(plansRaw)) : "absent");
+        }
         HagridConfig.Scenario scenario = HagridConfig.Scenario.valueOf(cfg.getConcept().toUpperCase());
         // Parcel demand feeds the artifacts on a parcel-injecting Shared-Use run only.
         if (scenario == HagridConfig.Scenario.DRT_SHAREDUSE && !cfg.isNoParcels()) {

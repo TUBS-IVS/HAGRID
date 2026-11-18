@@ -84,6 +84,10 @@ public final class RunMetadataWriter {
         m.put("jsprit_iterations", cfg.getJspritIterations());
         m.put("fleet_size", cfg.isDrtScenario() ? cfg.getFleetSize() : null);
         m.put("drt_threads", cfg.isDrtScenario() ? cfg.getDrtThreads() : null);
+        // Model-fidelity switch DRT-02 and the native reference income the run actually used
+        // (null when off or not computed).
+        m.put("income_dependent_money", cfg.isIncomeDependentMoney());
+        m.put("income_reference", cfg.getIncomeReference());
         m.put("drt_with_freight", cfg.isDrtWithFreight());
         // I2/M5: chiThreshold/noParcels define the DRT_SHAREDUSE sweep point but are NOT part
         // of the runId — persisting them here is the only machine-readable binding between a

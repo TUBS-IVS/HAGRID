@@ -159,7 +159,7 @@ public final class SimulationRunnerUtils {
             "noParcels", "seed", "idleThreshold", "maxTourDuration", "openDepots",
             "maxJobsPerDistrict", "maxConcurrentFreight", "freightWindows", "budgetMode",
             "budgetSmoothing", "budgetHeadroom", "budgetUrgencyLeadS", "overwrite",
-            "writeDashboard", "drtThreads");
+            "writeDashboard", "drtThreads", "incomeDependentMoney");
 
     private static String unknownKeyMessage(String key) {
         for (String known : KNOWN_KEYS) {
@@ -232,6 +232,10 @@ public final class SimulationRunnerUtils {
         // (MATSim's own default is the machine's core count, which made runs machine-dependent).
         int drtThreads = positiveInt(map.getOrDefault("drtThreads",
                 Integer.toString(HAGRIDSimulationConfig.DEFAULT_DRT_THREADS)), "drtThreads");
+        // Model-fidelity switch DRT-02 (spec 2026-11-17): income-dependent marginal utility of
+        // money with the native reference income. Default false = the state before the key.
+        boolean incomeDependentMoney = bool(map.getOrDefault("incomeDependentMoney", "false"),
+                "incomeDependentMoney");
         boolean drtWithFreight = bool(map.getOrDefault("freight", "true"), "freight");
         boolean kpiDashboard = bool(map.getOrDefault("kpiDashboard", "true"), "kpiDashboard");
         // chi-gate threshold (seconds): max acceptable DRIVE-only added vehicle time per parcel
@@ -385,18 +389,20 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={}",
+        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
-                budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, overwrite, drtThreads);
+                budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, overwrite, drtThreads,
+                incomeDependentMoney);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
                 drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed,
                 idleThreshold, maxTourDuration, openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight, freightWindows,
-                budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, drtThreads);
+                budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, drtThreads,
+                incomeDependentMoney);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -566,6 +572,9 @@ public final class SimulationRunnerUtils {
             }
 
             Controler controler = new Controler(scenario);
+            // DRT-02 switch: no-op when off; when on, aborts on a population without incomes and
+            // binds ScoringParametersForPerson with the native reference income.
+            hagrid.lausitz.simulation.IncomeDependentMoney.install(controler, cfg);
             java.util.List<org.matsim.api.core.v01.Coord> depots =
                     hagrid.lausitz.drt.DrtDepotReader.readCoords(java.nio.file.Path.of(cfg.getLmdDepotCsv()));
             // Homing timing (service end 86400 s, return start 81000 s, tick 1800 s) is single-sourced
@@ -875,6 +884,10 @@ public final class SimulationRunnerUtils {
               seed           MATSim global random seed (default 1337; vary for error-band replicates)
               drtThreads     DRT optimiser thread count, DrtConfigGroup.numberOfThreads (default 12;
                              positive int; runtime setting, not part of the DRT inputs fingerprint)
+              incomeDependentMoney true/false (default false) \u2014 DRT concepts: marginal utility
+                             of money scaled by reference income / person income, with the native
+                             reference (mean positive income of the unclipped plans file); aborts
+                             if the passengers carry no income attribute
               freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular
               kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard
