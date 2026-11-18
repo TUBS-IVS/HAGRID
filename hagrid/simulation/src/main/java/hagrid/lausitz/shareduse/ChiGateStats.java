@@ -60,12 +60,40 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class ChiGateStats {
 
+    /**
+     * A recorder that discards everything (Audit SU-02, METHODS-LOG 2.35 follow-up). MATSim's
+     * extensive insertion search calls the cost calculator TWICE per candidate: once in the
+     * pre-filter with admissible (free-flow, optimistic) detour estimates and once in the exact
+     * stage with routed detours. Only the exact stage is the measurement; the pre-filter's values
+     * are lower-bound estimates of a different quantity. {@link SharedUseModule} therefore hands
+     * the pre-filter a gate on this instance — same decision, same cost, no record.
+     *
+     * <p>Consequence for the counters: a candidate the pre-filter already rejects (its optimistic
+     * detour exceeds χ, or the delegate's constraints fail on the estimate) never reaches the exact
+     * stage and is not recorded at all. {@code chi_blocked_*} and the per-segment minimum describe
+     * the exact stage only.
+     */
+    static final ChiGateStats NO_OP = new ChiGateStats(false);
+
+    private final boolean recording;
     private final AtomicLong blockedAttempts = new AtomicLong();
     private final Set<Id<Person>> blockedSegments = ConcurrentHashMap.newKeySet();
     private final Map<Id<Person>, SegmentDetour> detourBySegment = new ConcurrentHashMap<>();
 
+    /** The recording instance; Guice builds the controller-scope singleton through this. */
+    public ChiGateStats() {
+        this(true);
+    }
+
+    private ChiGateStats(boolean recording) {
+        this.recording = recording;
+    }
+
     /** Called by the gate on every insertion evaluation it declares infeasible. */
     void recordBlocked(Id<Person> parcelPersonId) {
+        if (!recording) {
+            return;
+        }
         blockedAttempts.incrementAndGet();
         blockedSegments.add(parcelPersonId);
     }
@@ -111,6 +139,9 @@ public final class ChiGateStats {
      * has seen its best candidate.
      */
     void recordEvaluation(Id<Person> parcelPersonId, int parcels, double detourOnly) {
+        if (!recording) {
+            return;
+        }
         detourBySegment.computeIfAbsent(parcelPersonId, id -> new SegmentDetour(parcels))
                 .record(detourOnly);
     }
@@ -154,6 +185,19 @@ public final class ChiGateStats {
         long evaluations() {
             return evaluations.get();
         }
+    }
+
+    /**
+     * Total parcel evaluations recorded this iteration (sum of
+     * {@link SegmentDetour#evaluations()} over all segments). Exists so a test can check that the
+     * recorder sees exactly the exact-stage evaluations and not the pre-filter's as well.
+     */
+    long recordedEvaluations() {
+        long total = 0;
+        for (SegmentDetour d : detourBySegment.values()) {
+            total += d.evaluations();
+        }
+        return total;
     }
 
     long blockedAttempts() {

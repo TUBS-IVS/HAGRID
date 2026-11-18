@@ -10,7 +10,10 @@ import org.matsim.contrib.drt.optimizer.DrtRequestInsertionRetryParams;
 import org.matsim.contrib.drt.optimizer.DrtRequestInsertionRetryQueue;
 import org.matsim.contrib.drt.optimizer.insertion.CostCalculationStrategy;
 import org.matsim.contrib.drt.optimizer.insertion.DefaultInsertionCostCalculator;
+import org.matsim.contrib.drt.optimizer.insertion.DrtInsertionSearch;
 import org.matsim.contrib.drt.optimizer.insertion.InsertionCostCalculator;
+import org.matsim.contrib.drt.optimizer.insertion.extensive.ExtensiveInsertionSearchParams;
+import org.matsim.contrib.drt.optimizer.insertion.extensive.SplitStageExtensiveInsertionSearch;
 import org.matsim.contrib.drt.optimizer.rebalancing.RebalancingModule;
 import org.matsim.contrib.drt.optimizer.rebalancing.demandestimator.ZonalDemandEstimator;
 import org.matsim.contrib.drt.optimizer.rebalancing.mincostflow.MinCostFlowRebalancingStrategyParams;
@@ -23,6 +26,8 @@ import org.matsim.contrib.dvrp.load.DvrpLoadFromFleet;
 import org.matsim.contrib.dvrp.load.DvrpLoadType;
 import org.matsim.contrib.dvrp.run.AbstractDvrpModeModule;
 import org.matsim.contrib.dvrp.run.AbstractDvrpModeQSimModule;
+import org.matsim.contrib.dvrp.run.DvrpMode;
+import org.matsim.core.modal.ModalProviders;
 
 import java.util.Map;
 
@@ -50,8 +55,9 @@ import java.util.Map;
  * </ul>
  *
  * <p>The QSim overrides — the χ-gate on parcel insertion
- * ({@link ChiGateInsertionCostCalculator}) and the parcel-only pending/retry queue
- * ({@link ParcelOnlyRetryQueue}) — are installed via {@code installOverridingQSimModule}
+ * ({@link ChiGateInsertionCostCalculator}), the extensive insertion search rebuilt so that only
+ * its exact stage records into {@link ChiGateStats} (Audit SU-02), and the parcel-only
+ * pending/retry queue ({@link ParcelOnlyRetryQueue}) — are installed via {@code installOverridingQSimModule}
  * at the end of {@link #install()} (QSim-scope keys must not be bound at controller scope).
  */
 public final class SharedUseModule extends AbstractDvrpModeModule {
@@ -141,6 +147,16 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
             }
         });
 
+        // Fail at startup, not at the first QSim: the χ-instrument fix below rebuilds the
+        // EXTENSIVE insertion search; on any other search type it would silently swap the
+        // algorithm. DrtConfigComposer.composeConfig always installs the extensive params.
+        if (!(drtCfg.getDrtInsertionSearchParams() instanceof ExtensiveInsertionSearchParams)) {
+            throw new IllegalStateException("SharedUseModule requires ExtensiveInsertionSearchParams on"
+                    + " mode '" + getMode() + "' (got " + drtCfg.getDrtInsertionSearchParams() + ")."
+                    + " It replaces the extensive search's provider to keep the chi pre-filter out of"
+                    + " ChiGateStats.");
+        }
+
         // ---- QSim half (Task 5) --------------------------------------------------------
         // The χ-acceptance gate and the parcel-only pending/retry queue are QSim-scope keys.
         // They MUST be bound inside a QSim module (binding them at controller scope would
@@ -156,21 +172,23 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
                 // χ<0 = hard-closed (rejects all parcels). The modal DvrpLoadType (controller-scope,
                 // visible from the QSim child injector) lets the gate read the request's parcel
                 // count off its DvrpLoad. Pax and kept parcels keep the delegate's cost.
-                bindModal(InsertionCostCalculator.class).toProvider(modalProvider(getter ->
-                        new ChiGateInsertionCostCalculator(
-                                new DefaultInsertionCostCalculator(
-                                        getter.getModal(CostCalculationStrategy.class),
-                                        drtCfg.addOrGetDrtOptimizationConstraintsParams()
-                                                .addOrGetDefaultDrtOptimizationConstraintsSet()),
-                                chiThreshold,
-                                getter.getModal(DvrpLoadType.class),
-                                // The SAME floor the MinimumStopDurationAdapter above got. Read
-                                // from drtCfg both times on purpose: two literals would let the
-                                // gate subtract a dwell the schedule never contained.
-                                drtCfg.getStopDuration(),
-                                // Controller-scope singleton, visible from the QSim child
-                                // injector (same resolution path as DvrpLoadType above).
-                                getter.get(ChiGateStats.class))));
+                bindModal(ChiGateInsertionCostCalculator.class).toProvider(modalProvider(getter ->
+                        // Controller-scope singleton, visible from the QSim child injector (same
+                        // resolution path as DvrpLoadType).
+                        chiGate(getter, getter.get(ChiGateStats.class))));
+                bindModal(InsertionCostCalculator.class).to(modalKey(ChiGateInsertionCostCalculator.class));
+
+                // Audit SU-02: the extensive search calls the cost calculator twice per candidate —
+                // in the admissible pre-filter (free-flow, optimistic detour estimates) and in the
+                // exact stage (routed detours). The native provider (ExtensiveInsertionSearchQSimModule)
+                // hands both the one modal calculator above, so ChiGateStats mixed lower-bound
+                // estimates into the per-segment minimum and counted surviving candidates twice.
+                // This replacement is the native provider with ONE change: the pre-filter gets its
+                // own gate on ChiGateStats.NO_OP. Same delegate, same χ, same floor -> same verdict
+                // and same cost in both stages, so the simulation is unchanged; only the record is.
+                bindModal(DrtInsertionSearch.class).toProvider(modalProvider(getter ->
+                        SplitStageExtensiveInsertionSearch.create(drtCfg, getter,
+                                () -> chiGate(getter, ChiGateStats.NO_OP)))).asEagerSingleton();
 
                 // Parcel-only pending queue: pax rejections stay native-immediate; parcels retry
                 // until the global maxRequestAge OR their own per-request delivery window (M5).
@@ -197,5 +215,25 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
                 })).asEagerSingleton();
             }
         });
+    }
+
+    /**
+     * The χ-gate around the native {@link DefaultInsertionCostCalculator} (constructed exactly as
+     * {@code DrtModeOptimizerQSimModule} does), recording into {@code stats}.
+     */
+    private ChiGateInsertionCostCalculator chiGate(ModalProviders.InstanceGetter<DvrpMode> getter,
+                                                   ChiGateStats stats) {
+        return new ChiGateInsertionCostCalculator(
+                new DefaultInsertionCostCalculator(
+                        getter.getModal(CostCalculationStrategy.class),
+                        drtCfg.addOrGetDrtOptimizationConstraintsParams()
+                                .addOrGetDefaultDrtOptimizationConstraintsSet()),
+                chiThreshold,
+                getter.getModal(DvrpLoadType.class),
+                // The SAME floor the MinimumStopDurationAdapter above got. Read from drtCfg both
+                // times on purpose: two literals would let the gate subtract a dwell the schedule
+                // never contained.
+                drtCfg.getStopDuration(),
+                stats);
     }
 }

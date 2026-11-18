@@ -9,6 +9,8 @@ import org.matsim.contrib.drt.passenger.DrtRequest;
 import org.matsim.contrib.dvrp.load.DvrpLoad;
 import org.matsim.contrib.dvrp.load.DvrpLoadType;
 
+import java.util.Objects;
+
 /**
  * Step-C static acceptance gate (spec §4.2): a PARCEL insertion whose DETOUR-ONLY
  * marginal time loss exceeds χ is declared infeasible. The rejected parcel then goes
@@ -101,6 +103,10 @@ public final class ChiGateInsertionCostCalculator implements InsertionCostCalcul
     private final ChiGateStats stats;
 
     /**
+     * @param stats where this gate records its evaluations: the shared controller-scope
+     *        {@link ChiGateStats} for the exact insertion stage, {@link ChiGateStats#NO_OP} for the
+     *        extensive search's pre-filter (see {@link SharedUseModule}). Recording never changes
+     *        the verdict or the returned cost.
      * @param minStopDurationSeconds the floor {@code MinimumStopDurationAdapter} applies to every
      *        stop — MUST be the value {@link SharedUseModule} hands that adapter
      *        ({@code drtCfg.getStopDuration()}), or the gate subtracts a dwell the schedule never
@@ -113,7 +119,10 @@ public final class ChiGateInsertionCostCalculator implements InsertionCostCalcul
         this.delegate = delegate;
         this.chiThreshold = chiThreshold;
         this.minStopDurationSeconds = minStopDurationSeconds;
-        this.stats = stats;
+        // ChiGateStats.NO_OP for the extensive search's pre-filter, the shared controller-scope
+        // instance for the exact stage (SharedUseModule, Audit SU-02). Never null: a null here
+        // would only surface as an NPE on the first parcel evaluation, mid-mobsim.
+        this.stats = Objects.requireNonNull(stats, "stats (use ChiGateStats.NO_OP to discard)");
         this.parcelDimensionIndex = loadType.getDimensions().indexOf(PARCEL_DIMENSION);
         if (this.parcelDimensionIndex < 0) {
             throw new IllegalArgumentException("DvrpLoadType has no '" + PARCEL_DIMENSION
