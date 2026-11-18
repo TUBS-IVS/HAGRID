@@ -186,8 +186,8 @@ def test_build_geometry_block_skips_gracefully_without_network(tmp_path, capsys)
 def test_drt_less_run_still_gets_lmd_link_geometry(tmp_path):
     """A run with NO drt_ events (LMD_BASELINE shape) must still load link_geo, so
     the LMD map layers survive. Pins the `drt_cache is not None` gate as the
-    events-present gate it actually is: ensure_caches returns both cache paths
-    unconditionally, so the DRT cache is an EMPTY FILE here, not None, and the
+    events-present gate it actually is: ensure_streams builds every stream
+    whenever the events file exists, so the DRT cache is an EMPTY FILE here, not None, and the
     geometry block runs with used=set() + freight_used. Retracts the BACKLOG
     finding that claimed LMD tours/stops/heat come back empty on such runs."""
     d = _make_mini_events_run(tmp_path)

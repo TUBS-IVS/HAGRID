@@ -11,12 +11,18 @@ therefore 0 on every HAGRID run (the runs price through PtAndDrtFareModule).
 
 Revenue = minus the summed amounts (a fare is a negative amount for the
 person, a refund a positive one), i.e. NET per KPI. Each purpose maps to
-exactly one KPI (PURPOSE_TO_KPI); pure DRT revenue (tariff A, surcharge B,
-both from Teilplan B) is never mixed with the PtAndDrtFareModule purposes.
-Note for v1 runs: PtAndDrtFareModule books every trip with a DRT leg under
-"drt or drt-pt intermodal fare", the pure DRT trips included, so on a v1 run
-`fare_revenue_pt_and_feeder` carries the pure DRT fares too and the two
-tariff KPIs are 0.
+exactly one KPI (PURPOSE_TO_KPI). Pure DRT revenue is never mixed with PT
+revenue (spec KPI-04):
+- `fare_revenue_drt_fare_a` / `fare_revenue_drt_surcharge_b`: the Teilplan-B
+  tariffs. On a run where neither purpose occurs (every v1 run) both are nan
+  with the meta row `revenue_tariff_not_in_run` -- the run charged DRT fares,
+  just not under these purposes, so 0 would be wrong.
+- `fare_revenue_drt_or_intermodal_native`: the native PtAndDrtFareModule
+  purpose "drt or drt-pt intermodal fare", which books every trip with a DRT
+  leg, pure DRT and DRT-PT feeder alike. Not separable; kept apart from PT.
+- `fare_revenue_pt_and_feeder`: "pt fare" net of "pt fare refund". The
+  daily-cap refund spans the PT and the native DRT purpose and cannot be
+  split between them; the row's source text says so.
 
 Parcel "persons" (1c, id prefix `parcel_`) are kept out of every passenger
 KPI; what they paid is reported apart as `fare_revenue_parcel_persons`
@@ -29,67 +35,88 @@ KPIs as nan with the meta row `revenue_missing_old_cache`; a build that did
 not look at events at all gets `revenue_missing_no_events`. A missing stream
 is never reported as 0.
 """
-import re
-
 from common import row
+from events_cache import parse_attrs
 from pax_only import PARCEL_PREFIX
+
+TARIFF_A = "fare_revenue_drt_fare_a"
+SURCHARGE_B = "fare_revenue_drt_surcharge_b"
+NATIVE_DRT = "fare_revenue_drt_or_intermodal_native"
+PT = "fare_revenue_pt_and_feeder"
+PARCEL_KPI = "fare_revenue_parcel_persons"
 
 #: personMoney `purpose` -> revenue KPI. Exactly one KPI per purpose.
 PURPOSE_TO_KPI = {
     # Teilplan B tariffs, pure DRT trips
-    "drt fare A": "fare_revenue_drt_fare_a",
-    "drt surcharge B": "fare_revenue_drt_surcharge_b",
-    # native PtAndDrtFareModule purposes: PT and feeder, net of the daily-cap refund
-    "pt fare": "fare_revenue_pt_and_feeder",
-    "drt or drt-pt intermodal fare": "fare_revenue_pt_and_feeder",
-    "pt fare refund": "fare_revenue_pt_and_feeder",
+    "drt fare A": TARIFF_A,
+    "drt surcharge B": SURCHARGE_B,
+    # native PtAndDrtFareModule: any trip with a DRT leg (pure DRT + feeder)
+    "drt or drt-pt intermodal fare": NATIVE_DRT,
+    # native PtAndDrtFareModule: PT, net of the daily-cap refund
+    "pt fare": PT,
+    "pt fare refund": PT,
 }
-PARCEL_KPI = "fare_revenue_parcel_persons"
-REVENUE_KPIS = ("fare_revenue_drt_fare_a", "fare_revenue_drt_surcharge_b",
-                "fare_revenue_pt_and_feeder", PARCEL_KPI)
+#: The Teilplan-B purposes; none of them in the stream -> tariff KPIs nan.
+TARIFF_PURPOSES = ("drt fare A", "drt surcharge B")
+REVENUE_KPIS = (TARIFF_A, SURCHARGE_B, NATIVE_DRT, PT, PARCEL_KPI)
 
 MISSING_OLD_CACHE = "revenue_missing_old_cache"
 MISSING_NO_EVENTS = "revenue_missing_no_events"
+TARIFF_NOT_IN_RUN = "revenue_tariff_not_in_run"
 UNKNOWN_PURPOSE = "revenue_unknown_purpose"
 
 SRC = ("personMoney net by purpose (-sum amount, refunds netted), passengers "
        "only (person id not '" + PARCEL_PREFIX + "')")
-
-_ATTR = re.compile(r'(\w+)="([^"]*)"')
+_KPI_SRC = {
+    NATIVE_DRT: SRC + "; native PtAndDrtFareModule: pure DRT + DRT-PT feeder, "
+                      "not separable",
+    PT: SRC + "; 'pt fare' net of 'pt fare refund' -- the daily-cap refund spans "
+              "this and the native DRT purpose and cannot be split",
+}
 
 
 def _net(money_cache):
-    """(passenger net revenue per purpose, parcel-person net revenue)."""
+    """(passenger net revenue per purpose, parcel-person net revenue,
+    every purpose seen in the stream incl. parcel persons)."""
     by_purpose = {}
     parcel = 0.0
+    seen = set()
     with open(money_cache, "r", encoding="utf-8") as f:
         for line in f:
             if 'type="personMoney"' not in line:
                 continue
-            a = dict(_ATTR.findall(line))
+            a = parse_attrs(line)
             rev = -float(a["amount"])
+            p = a.get("purpose", "")
+            seen.add(p)
             if a.get("person", "").startswith(PARCEL_PREFIX):
                 parcel += rev
             else:
-                p = a.get("purpose", "")
                 by_purpose[p] = by_purpose.get(p, 0.0) + rev
-    return by_purpose, parcel
+    return by_purpose, parcel, seen
 
 
 def revenue_by_purpose(money_cache):
     """Net revenue (EUR) per revenue KPI, passengers only; parcel persons under
-    PARCEL_KPI. Purposes outside PURPOSE_TO_KPI are not in the result (see
-    revenue_rows)."""
+    PARCEL_KPI. Tariff A / surcharge B are nan when neither Teilplan-B purpose
+    occurs in the stream. Purposes outside PURPOSE_TO_KPI are not in the result
+    (see revenue_rows)."""
     return _to_kpis(*_net(money_cache))
 
 
-def _to_kpis(by_purpose, parcel):
+def _tariff_in_run(seen):
+    return any(p in seen for p in TARIFF_PURPOSES)
+
+
+def _to_kpis(by_purpose, parcel, seen):
     out = {k: 0.0 for k in REVENUE_KPIS}
     for p, v in by_purpose.items():
         k = PURPOSE_TO_KPI.get(p)
         if k is not None:
             out[k] += v
     out[PARCEL_KPI] = parcel
+    if not _tariff_in_run(seen):
+        out[TARIFF_A] = out[SURCHARGE_B] = float("nan")
     return out
 
 
@@ -104,12 +131,18 @@ def revenue_rows(money_cache, missing=None, note=""):
         rows.append(row("meta", missing, 1, "flag",
                         "revenue KPIs nan, not 0: " + (note or "no money stream")))
         return rows
-    by_purpose, parcel = _net(money_cache)
-    rev = _to_kpis(by_purpose, parcel)
-    rows = [row("economic", k, rev[k], "EUR", SRC) for k in REVENUE_KPIS[:-1]]
+    by_purpose, parcel, seen = _net(money_cache)
+    rev = _to_kpis(by_purpose, parcel, seen)
+    rows = [row("economic", k, rev[k], "EUR", _KPI_SRC.get(k, SRC))
+            for k in REVENUE_KPIS if k != PARCEL_KPI]
     rows.append(row("economic", PARCEL_KPI, rev[PARCEL_KPI], "EUR",
                     "personMoney of '" + PARCEL_PREFIX + "' persons, all purposes "
                     "(diagnostic, excluded from the passenger revenue)"))
+    if not _tariff_in_run(seen):
+        rows.append(row("meta", TARIFF_NOT_IN_RUN, 1, "flag",
+                        TARIFF_A + "/" + SURCHARGE_B + " nan, not 0: no '"
+                        + "'/'".join(TARIFF_PURPOSES) + "' personMoney in this run; "
+                        "its DRT fares (if any) are in " + NATIVE_DRT))
     unknown = {p: v for p, v in by_purpose.items() if p not in PURPOSE_TO_KPI}
     if unknown:
         rows.append(row("meta", UNKNOWN_PURPOSE, sum(unknown.values()), "EUR",

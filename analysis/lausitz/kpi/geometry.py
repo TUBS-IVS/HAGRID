@@ -131,7 +131,7 @@ def project_paths(detailed):
 def reconstruct_drt_paths(drt_cache):
     """Port of build_drt_dashboard.py:91-124. `drt_cache` is a plain-text
     (not gzipped) events cache already filtered to "drt_"-containing lines
-    (see events_cache.ensure_caches). Returns (veh_path, used_links):
+    (see events_cache.ensure_streams). Returns (veh_path, used_links):
       veh_path[vehicle_id] = [(link_id, occupancy_at_entry), ...]
       used_links = set of all link ids seen via "entered link"
     Occupancy is captured at the moment a link is entered; the driver

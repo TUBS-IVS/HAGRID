@@ -266,3 +266,17 @@ def test_no_events_and_no_cache_raises(tmp_path):
     run.mkdir()
     with pytest.raises(FileNotFoundError):
         ensure_streams(run, "X")
+
+
+def test_attribute_parser_unescapes_xml_entities(tmp_path):
+    """A13 reads carrier/service ids through this parser: MATSim's writer
+    escapes them, the KPIs must see the real id."""
+    from events_cache import parse_attrs
+    p = tmp_path / "svc.txt"
+    p.write_text('<event time="5.0" type="Freight service starts" carrierId="a&amp;b" '
+                 'serviceId="s&lt;1&gt;" purpose="x &quot;y&quot; &apos;z&apos;" '
+                 'capacityDemand="2"  />\n', encoding="utf-8")
+    [ev] = read_freight_service_starts(p)
+    assert ev["carrierId"] == "a&b" and ev["serviceId"] == "s<1>"
+    assert ev["purpose"] == 'x "y" \'z\''
+    assert parse_attrs('<event person="p&amp;1"/>') == {"person": "p&1"}

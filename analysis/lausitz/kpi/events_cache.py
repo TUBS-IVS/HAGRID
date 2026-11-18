@@ -40,6 +40,7 @@ import gzip
 import json
 import os
 import re
+from xml.sax.saxutils import unescape as xml_unescape
 
 DRT_SUFFIX = ".drt_events_filtered.txt"
 FREIGHT_SUFFIX = ".freight_events_filtered.txt"
@@ -245,20 +246,28 @@ def ensure_caches(run_dir, prefix):
     return cs.paths["drt"], cs.paths["freight"]
 
 
-_ATTR = re.compile(r'(\w+)="([^"]*)"')
+_ATTR = re.compile(r'([\w:.-]+)="([^"]*)"')
+_ENTITIES = {"&quot;": '"', "&apos;": "'"}   # &amp; &lt; &gt; are unescape()'s default
+
+
+def parse_attrs(line):
+    """Attributes of one cached `<event .../>` line as {name: str}, XML
+    entities unescaped (MATSim's writer escapes & < > " ' in ids and purposes,
+    e.g. a carrier id "a&amp;b" is the id "a&b")."""
+    return {k: xml_unescape(v, _ENTITIES) for k, v in _ATTR.findall(line)}
 
 
 def read_freight_service_starts(path):
     """The freight_service stream as a list of dicts, one per `Freight service
     starts` event: every attribute as MATSim wrote it (carrierId, serviceId,
-    capacityDemand, vehicle, link, serviceDuration, as strings) plus `time` as
-    float."""
+    capacityDemand, vehicle, link, serviceDuration, as strings, XML entities
+    unescaped) plus `time` as float."""
     out = []
     with open(path, "r", encoding="utf-8") as f:
         for line in f:
             if not _freight_service_wanted(line):
                 continue
-            d = dict(_ATTR.findall(line))
+            d = parse_attrs(line)
             d["time"] = float(d["time"])
             out.append(d)
     return out

@@ -70,6 +70,14 @@ CONDITIONAL_OUTPUTS = ("kpis_provider.csv", "kpi_vehicles.csv",
                        "kpi_emissions_vehicles.csv", "map_data.json")
 
 
+def _nan_partial_totals(emis_rows):
+    """Set every environment `total_*` row to nan in place."""
+    for r in emis_rows:
+        if r["kpi_group"] == "environment" and r["kpi_name"].startswith("total_"):
+            r["value"] = float("nan")
+            r["source"] = r["source"] + " [nan: drt event stream missing]"
+
+
 def build(run_dir, no_events=False, fleet_file=None, out_dir=None):
     run_dir = Path(run_dir)
     meta = load_run_meta(run_dir)
@@ -86,6 +94,7 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None):
     # it lacks is MISSING (None), never rebuilt from nothing -- the revenue
     # KPIs then say so instead of reading 0 (plan Review Focus 4).
     drt_cache = frt_cache = None
+    stream_missing = {}   # stream -> reason, published as meta rows below
     revenue_source = {"money_cache": None, "missing": revenue.MISSING_NO_EVENTS,
                       "note": "build without event caches (--no-events, or no "
                               "events file and no cache)"}
@@ -93,6 +102,7 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None):
     if not no_events and (events_file.exists() or has_any_cache(run_dir, meta.prefix)):
         streams = ensure_streams(run_dir, meta.prefix)
         drt_cache, frt_cache = streams.paths["drt"], streams.paths["freight"]
+        stream_missing = dict(streams.missing)
         if streams.paths["money"] is not None:
             revenue_source = {"money_cache": streams.paths["money"]}
         else:
@@ -218,11 +228,27 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None):
             network_gz=network if network.exists() else None,
             drt_task_events=drt_cache,
             **_served_quantities(rows, run_dir, meta))
+        if is_drt and "drt" in stream_missing:
+            # Pruned run whose drt stream is missing/refused: the drt and
+            # freight_modular arms cannot be built, so total_* would be the
+            # sum of the remaining arms only -- reading LOW instead of
+            # missing (fix round A14 #2). nan, with the reason.
+            _nan_partial_totals(emis_rows)
+            rows.append(common_row(
+                "meta", "emissions_total_missing", 1, "flag",
+                "total_* nan, not partial: DRT run without its drt event "
+                "stream (" + stream_missing["drt"] + ")"))
         rows += emis_rows
     except Exception as e:
         note = type(e).__name__ + ": " + str(e)
         print("[build] emissions skipped: " + note)  # ASCII only
         rows.append(common_row("meta", "emissions_skipped", 1, "flag", note))
+
+    # A stream the caches lack used to vanish with a print only: its event
+    # KPIs were simply absent from kpis_long.csv (fix round A14 #2).
+    for name in sorted(stream_missing):
+        rows.append(common_row("meta", "event_stream_missing", 1, "flag",
+                               name + ": " + stream_missing[name]))
 
     if meta.meta_source != "run_metadata.json":
         # Degraded metadata changes which KPIs exist at all (no fleet_size ->

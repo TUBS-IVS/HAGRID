@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Structured, single-pass parse of the freight events cache written by
-events_cache.ensure_caches() (the ".freight_events_filtered.txt" file).
+events_cache.ensure_streams() (the ".freight_events_filtered.txt" file).
 
 Activity events (actstart/actend) key on the `person` attribute -- the
 freight driver person id is identical to the event_vehicle_id, format

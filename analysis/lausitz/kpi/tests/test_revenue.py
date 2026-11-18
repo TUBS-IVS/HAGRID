@@ -17,6 +17,7 @@ from build_kpis import build  # noqa: E402
 FIX = Path(__file__).parent / "fixtures" / "drtrun"
 
 REVENUE_KPIS = ("fare_revenue_drt_fare_a", "fare_revenue_drt_surcharge_b",
+                "fare_revenue_drt_or_intermodal_native",
                 "fare_revenue_pt_and_feeder", "fare_revenue_parcel_persons")
 
 
@@ -55,8 +56,10 @@ def test_revenue_by_purpose_nets_each_kpi_passengers_only(tmp_path):
     rev = revenue.revenue_by_purpose(_cache(tmp_path))
     assert rev["fare_revenue_drt_fare_a"] == pytest.approx(3.5)        # parcel's 2.0 excluded
     assert rev["fare_revenue_drt_surcharge_b"] == pytest.approx(1.0)
-    # pt fare + intermodal fare - refund from the daily cap
-    assert rev["fare_revenue_pt_and_feeder"] == pytest.approx(2.6 + 2.6 - 1.2)
+    # native PtAndDrtFareModule DRT purpose: its own KPI, never mixed with PT
+    assert rev["fare_revenue_drt_or_intermodal_native"] == pytest.approx(2.6)
+    # pt fare - refund from the daily cap
+    assert rev["fare_revenue_pt_and_feeder"] == pytest.approx(2.6 - 1.2)
     assert rev["fare_revenue_parcel_persons"] == pytest.approx(2.25)
 
 
@@ -64,7 +67,9 @@ def test_every_known_purpose_maps_to_exactly_one_kpi():
     assert set(revenue.PURPOSE_TO_KPI) == {
         "drt fare A", "drt surcharge B", "pt fare",
         "drt or drt-pt intermodal fare", "pt fare refund"}
-    assert set(revenue.PURPOSE_TO_KPI.values()) == set(REVENUE_KPIS[:3])
+    assert set(revenue.PURPOSE_TO_KPI.values()) == set(REVENUE_KPIS[:4])
+    assert revenue.PURPOSE_TO_KPI["drt or drt-pt intermodal fare"] == \
+        "fare_revenue_drt_or_intermodal_native"
 
 
 def test_revenue_rows_flag_an_unknown_purpose(tmp_path):
@@ -77,6 +82,9 @@ def test_revenue_rows_flag_an_unknown_purpose(tmp_path):
     assert unk["value"] == pytest.approx(5.0)
     assert "mystery levy" in unk["source"]
     assert "revenue_missing_old_cache" not in k
+    assert "revenue_tariff_not_in_run" not in k          # tariff A occurs here
+    assert "not separable" in k["fare_revenue_drt_or_intermodal_native"]["source"]
+    assert "cannot be split" in k["fare_revenue_pt_and_feeder"]["source"]
 
 
 def test_known_purposes_only_emit_no_unknown_row(tmp_path):
@@ -84,8 +92,8 @@ def test_known_purposes_only_emit_no_unknown_row(tmp_path):
     p.write_text(_ev(1.0, "p1", -2.6, "pt fare"), encoding="utf-8")
     k = _by_name(revenue.revenue_rows(p))
     assert "revenue_unknown_purpose" not in k
-    # stream present, purpose absent: a measured 0, not a missing value
-    assert k["fare_revenue_drt_fare_a"]["value"] == 0.0
+    # stream present, native DRT purpose absent: a measured 0
+    assert k["fare_revenue_drt_or_intermodal_native"]["value"] == 0.0
 
 
 def test_missing_stream_gives_nan_and_a_meta_row():
@@ -148,3 +156,61 @@ def test_no_events_build_reports_revenue_missing_not_zero(tmp_path):
         assert k[name][6] == "nan", (name, k[name])
     assert k["revenue_missing_no_events"][4] == "meta"
     assert "revenue_missing_old_cache" not in k
+
+
+def test_v1_run_without_teilplan_b_purposes_has_nan_tariffs(tmp_path):
+    """Fix round A14 #1: a v1 run charged DRT fares under the native purpose.
+    Tariff A / surcharge B must read nan (with a meta row), not a measured 0,
+    and the native DRT revenue sits in its own KPI, apart from PT."""
+    p = tmp_path / "V1.money_events_filtered.txt"
+    p.write_text(_ev(1.0, "p1", -2.6, "drt or drt-pt intermodal fare")
+                 + _ev(2.0, "p2", -2.6, "pt fare")
+                 + _ev(129600.0, "p1", 1.0, "pt fare refund"), encoding="utf-8")
+    rev = revenue.revenue_by_purpose(p)
+    assert math.isnan(rev["fare_revenue_drt_fare_a"])
+    assert math.isnan(rev["fare_revenue_drt_surcharge_b"])
+    k = _by_name(revenue.revenue_rows(p))
+    assert math.isnan(k["fare_revenue_drt_fare_a"]["value"])
+    assert math.isnan(k["fare_revenue_drt_surcharge_b"]["value"])
+    assert k["revenue_tariff_not_in_run"]["kpi_group"] == "meta"
+    assert k["fare_revenue_drt_or_intermodal_native"]["value"] == pytest.approx(2.6)
+    assert k["fare_revenue_pt_and_feeder"]["value"] == pytest.approx(1.6)
+
+
+def test_pruned_run_with_a_refused_drt_stream_reports_it_and_nans_totals(tmp_path):
+    """Fix round A14 #2: the drt stream of a pruned DRT run is refused (built by
+    another filter version). Its event KPIs must not vanish silently (meta row
+    event_stream_missing), and the emission totals must be nan, not the sum of
+    the arms that remain (here: the van fleet only)."""
+    d = tmp_path / "pruned_refused"
+    shutil.copytree(FIX, d)
+    prefix = "DRT_TEST"
+    tsv = (Path(__file__).parent / "fixtures" / "mini_lmd" / "analysis" / "freight"
+           / "TimeDistance_perVehicle.tsv").read_text(encoding="utf-8").splitlines()
+    (d / "analysis" / "freight" / "TimeDistance_perVehicle.tsv").write_text(
+        "\n".join(tsv[:3]) + "\n", encoding="utf-8")       # header + 2 ct_cep_size_s tours
+    (d / (prefix + ".drt_events_filtered.txt")).write_text(
+        '<event time="100.0" type="dvrpTaskStarted" dvrpVehicle="drt_1" taskType="STAY"/>\n',
+        encoding="utf-8")
+    (d / (prefix + ".freight_events_filtered.txt")).write_text("", encoding="utf-8")
+    (d / (prefix + ".money_events_filtered.txt")).write_text(
+        _ev(1.0, "p1", -2.6, "pt fare"), encoding="utf-8")
+    (d / (prefix + ".events_cache_stamp.json")).write_text(json.dumps(
+        {"events_size": 1, "events_mtime_ns": 1,
+         "streams": {"drt": 0, "freight": 1, "money": 1}}), encoding="utf-8")
+
+    out = build(d, no_events=False, out_dir=tmp_path / "out")
+
+    lines = (out / "kpis_long.csv").read_text(encoding="utf-8").splitlines()[1:]
+    fields = [ln.split(";") for ln in lines]
+    missing = [f for f in fields if f[5] == "event_stream_missing"]
+    assert any(f[8].startswith("drt: ") and "stream version" in f[8] for f in missing), missing
+    assert any(f[8].startswith("freight_service: ") for f in missing), missing
+    totals = [f for f in fields if f[4] == "environment" and f[5].startswith("total_")]
+    assert totals, "fixture must produce emission totals (freight arm)"
+    assert all(f[6] == "nan" for f in totals), [f[5:7] for f in totals if f[6] != "nan"]
+    assert any(f[5] == "freight_co2e_wtw" and f[6] != "nan" for f in fields)  # arm itself kept
+    assert any(f[5] == "emissions_total_missing" for f in fields)
+    assert "service_ratio_active" not in {f[5] for f in fields}
+    k = {f[5]: f for f in fields}
+    assert k["fare_revenue_pt_and_feeder"][6] == "2.6"       # money stream still used
