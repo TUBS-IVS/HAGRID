@@ -175,7 +175,10 @@ def test_channel_and_freight_rows_from_stats_csv():
     assert k["parcels_submitted"]["value"] == 5
     assert k["parcels_injected"]["value"] == 5
     assert k["parcels_never_submitted"]["value"] == 0
-    assert k["parcels_delivered"]["value"] == 3
+    # A13: the handler's parcels_delivered is exported as parcels_drt_borne; the name
+    # parcels_delivered belongs to parcel_counts (events), absent in this event-less fixture
+    assert k["parcels_drt_borne"]["value"] == 3
+    assert "parcels_delivered" not in k
     assert k["parcels_delivered_late"]["value"] == 0
     assert k["parcels_undelivered"]["value"] == 2
     for name in ("parcels_injected", "parcels_never_submitted", "parcels_delivered_late"):
@@ -189,7 +192,7 @@ def test_channel_and_freight_rows_from_stats_csv():
     assert "mean_delivery_delay_s" not in k
 
     for name in ("undelivered_rate", "share_channel_door", "share_channel_locker",
-                 "parcels_submitted", "parcels_delivered", "parcels_undelivered"):
+                 "parcels_submitted", "parcels_undelivered"):
         assert k[name]["source"] == "shareduse_channel_stats"
 
 
@@ -222,7 +225,7 @@ def test_legacy_stats_csv_still_extracts_old_rows(tmp_path):
     assert k["share_channel_door"]["value"] == pytest.approx(1.0)
     assert k["share_channel_locker"]["value"] == pytest.approx(0.0)
     assert k["parcels_submitted"]["value"] == 5
-    assert k["parcels_delivered"]["value"] == 3
+    assert k["parcels_drt_borne"]["value"] == 3          # the handler's parcels_delivered (A13)
     assert k["parcels_undelivered"]["value"] == 2
     # ... the delay arrives under the NEW name via the legacy-key fallback, with
     # an HONEST provenance label (pre-I1 value included late deliveries -- it must
@@ -459,15 +462,24 @@ def _write_channel_stats(run_dir, prefix, injected, delivered, never_submitted, 
 
 
 def _write_trips(run_dir, prefix, drt_persons, walk_persons):
-    """output_trips.csv.gz mit genau den Spalten, die ein echter Lauf schreibt."""
-    lines = ["person;main_mode;end_activity_type"]
+    """output_trips.csv.gz mit den Spalten, die die Zaehlung liest (echte Laeufe haben mehr)."""
+    lines = ["person;main_mode;end_activity_type;dep_time;trav_time"]
     for i in range(drt_persons):
-        lines.append("parcel_hoy_sued_%d;drt;parcelDelivery" % i)
+        lines.append("parcel_hoy_sued_%d;drt;parcelDelivery;09:00:00;00:20:00" % i)
     for i in range(walk_persons):
-        lines.append("parcel_hoy_nord_%d;walk;parcelDelivery" % i)
-    lines.append("12345;car;home")          # ein Pax-Trip, der nicht mitzaehlen darf
+        lines.append("parcel_hoy_nord_%d;walk;parcelDelivery;09:00:00;00:40:00" % i)
+    lines.append("12345;car;home;08:00:00;00:10:00")   # ein Pax-Trip, der nicht mitzaehlen darf
     with gzip.open(run_dir / (prefix + ".output_trips.csv.gz"), "wt", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
+
+
+def _drt_streams(run_dir, prefix, parcels=5946):
+    """drt event stream: ONE parcel person carrying `parcels`, dropped off at 10:00 (the
+    count is what matters; the handler's 945 segments are not re-enacted)."""
+    from test_parcel_counts import _streams, _su_events, _write
+    import events_cache
+    return _streams(drt=_write(run_dir / (prefix + events_cache.DRT_SUFFIX),
+                               _su_events("parcel_hoy_sued_0", parcels, 36000)))
 
 
 def _full_fixture(tmp_path, walk_persons=10):
@@ -485,12 +497,13 @@ def test_walked_parcels_count_as_delivered_when_the_trips_confirm_them(tmp_path)
     heraus, ununterscheidbar von der Baseline, obwohl 1c 15 Pakete weniger zustellt."""
     run_dir, prefix = _full_fixture(tmp_path)
 
-    k = _rows_by_name(es.extract(run_dir, prefix))
+    k = _rows_by_name(es.extract(run_dir, prefix, streams=_drt_streams(run_dir, prefix)))
 
     assert k["parcels_walked"]["value"] == 91
     assert k["parcels_drt_borne"]["value"] == 5946
     assert k["parcels_dropped_at_depot_link"]["value"] == 15
     assert k["parcels_in_demand"]["value"] == 6052
+    assert k["parcels_delivered"]["value"] == 6037       # DRT 5946 + walked 91 (A13)
     assert k["delivery_rate"]["value"] == pytest.approx(6037 / 6052)
 
 
@@ -499,7 +512,7 @@ def test_drt_borne_share_keeps_the_number_todays_delivery_rate_actually_holds(tm
     bleibt erhalten, aber unter einem Namen, der sagt was er misst."""
     run_dir, prefix = _full_fixture(tmp_path)
 
-    k = _rows_by_name(es.extract(run_dir, prefix))
+    k = _rows_by_name(es.extract(run_dir, prefix, streams=_drt_streams(run_dir, prefix)))
 
     assert k["drt_borne_share"]["value"] == pytest.approx(5946 / 6037)
     assert k["delivery_rate"]["value"] != pytest.approx(5946 / 6037)
@@ -523,23 +536,28 @@ def test_walk_claim_is_dropped_when_the_trips_do_not_confirm_it(tmp_path):
     Umbenennen von never_submitted, und kein Test koennte das von einer Messung unterscheiden."""
     run_dir, prefix = _full_fixture(tmp_path, walk_persons=4)   # 4 statt 10
 
-    k = _rows_by_name(es.extract(run_dir, prefix))
+    k = _rows_by_name(es.extract(run_dir, prefix, streams=_drt_streams(run_dir, prefix)))
 
     assert "parcels_walked" not in k
-    assert k["delivery_rate"]["value"] == pytest.approx(5946 / 6037)
+    # A13: the walked parcels are neither claimed nor silently dropped -- delivered is
+    # unknown, so there is no rate (before A13: 5946/6037 on the DRT-borne base)
+    assert "delivery_rate" not in k and "parcels_delivered" not in k
     assert k["walk_channel_unconfirmed"]["value"] == 1
+    assert k["parcel_counts_incomplete"]["value"] == 1
 
 
-def test_legacy_run_without_provenance_keeps_its_old_delivery_rate(tmp_path):
-    """Alte Laeufe haben keine Provenance-Datei. Sie duerfen sich nicht veraendern, sonst
-    verschieben sich rueckwirkend Zahlen in bestehenden Dashboards."""
+def test_run_without_provenance_has_no_delivery_rate(tmp_path):
+    """Laeufe vor 2026-08-26 haben keine Provenance-Datei, also kein `angeboten`. Seit A13
+    gibt es dann keine Quote (frueher 5946/6037 auf der injizierten Basis) -- ein Nenner
+    auf anderer Basis als in den anderen Armen waere nicht vergleichbar."""
     prefix = "SU"
     run_dir, _ = _run_dir_with_sibling(tmp_path, prefix)
     _write_channel_stats(run_dir, prefix, 6037, 5946, 91, 0, 10)
     _write_trips(run_dir, prefix, drt_persons=945, walk_persons=10)
 
-    k = _rows_by_name(es.extract(run_dir, prefix))
+    k = _rows_by_name(es.extract(run_dir, prefix, streams=_drt_streams(run_dir, prefix)))
 
-    assert k["delivery_rate"]["value"] == pytest.approx(5946 / 6037)
+    assert "delivery_rate" not in k
+    assert k["parcels_delivered"]["value"] == 6037
     assert "parcels_in_demand" not in k
     assert "parcels_dropped_at_depot_link" not in k

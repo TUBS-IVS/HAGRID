@@ -75,8 +75,11 @@ def _tiles(data):
 
     v = _kpi(k, "delivery_rate")
     if v is not None:
-        t.append(_tile(_fmt_pct(v), "Zustellquote (operativ)",
-                       tip="Zugestellt / Nachfrage, Not-at-home-Overlay NICHT abgezogen "
+        t.append(_tile(_fmt_pct(v), "Zustellquote (fristgerecht)",
+                       tip="Fristgerecht zugestellt / angeboten (parcel_counts, in allen drei "
+                           "Armen gleich definiert): fristgerecht = Beginn des "
+                           "MODULAR_FREIGHT_STOP-Tasks <= 21:00, nicht das Ende der Standzeit. "
+                           "Not-at-home-Overlay NICHT abgezogen "
                            "(armübergreifende Konvention, METHODS-LOG §2.21). Das gewürfelte "
                            "Overlay steht als parcels_missed_overlay in der KPI-Tabelle; eine "
                            "Netto-Quote weist 1d nicht aus."))

@@ -131,6 +131,7 @@ from pathlib import Path
 
 import pandas as pd
 
+import parcel_counts
 from common import row
 
 
@@ -163,7 +164,9 @@ _REQUIRED_FIELDS = (
 )
 
 
-def extract(run_dir, prefix):
+def extract(run_dir, prefix, streams=None):
+    """`streams`: the events_cache.CacheStreams build_kpis holds (None resolves
+    them in parcel_counts)."""
     csv_path = Path(run_dir) / (prefix + ".modular_tour_stats.csv")
     try:
         # Review Important 1: the try/except below must cover ONLY the CSV read and the
@@ -188,7 +191,7 @@ def extract(run_dir, prefix):
         return [row("meta", "modular_stats_unreadable", 1, "flag",
                      "modular_tour_stats.csv unreadable (" + type(exc).__name__ + ": "
                      + reason + ") - no modular KPI rows emitted, review M1")]
-    return _rows_from_stats(stats, core, run_dir, prefix)
+    return _rows_from_stats(stats, core, run_dir, prefix, streams)
 
 
 def _district_rows(run_dir, prefix):
@@ -251,7 +254,7 @@ def _district_rows(run_dir, prefix):
     return rows
 
 
-def _rows_from_stats(stats, core, run_dir, prefix):
+def _rows_from_stats(stats, core, run_dir, prefix, streams=None):
     # All counts, not measurements -- ints throughout (ambiguity resolution: identity checks
     # compare ints exactly, including identity 5's delta_parcels). Pulled from `core` (already
     # int-cast inside extract()'s try/except, review Important 1) rather than re-looked-up
@@ -437,20 +440,17 @@ def _rows_from_stats(stats, core, run_dir, prefix):
                         "modular_tour_stats (run_aborted;1 - MATSim shut down unexpectedly,"
                         " counters cover a partial iteration)"))
 
-    # Zustellquoten-Konvention (2026-08-10, METHODS-LOG 2.21): dieser Arm hatte gar keine
-    # Quote -- nur delta_share_*, das die NICHT-Zustellung nach Ursache aufteilt. Der
-    # Drei-Arm-Vergleich braucht EINEN Namen auf EINER Basis: zugestellt / Nachfrage, das
-    # Not-at-home-Overlay NICHT abgezogen. parcels_served ist hier schon brutto --
-    # parcels_missed_overlay wird ausgewiesen, aber nirgends subtrahiert (nachgerechnet an
-    # m1d010: die Fehlmenge von 126 Paketen liegt UNTER dem Overlay von 393, das Overlay kann
-    # darin also nicht enthalten sein).
-    # Nenner ist parcels_demand, wo vorhanden: jsprit-unzugeordnete Pakete sind ein echter
-    # Zustellausfall und gehören in die Quote. Auf alten CSVs ohne den Task-1-Block bleibt
-    # parcels_planned der Nenner, dann fehlen sie -- dokumentierte Degradation, kein Fehler.
-    rate_denominator = parcels_demand if has_plan_stats else parcels_planned
-    if rate_denominator:
-        rows.append(row("freight", "delivery_rate", parcels_served / rate_denominator,
-                        "share", "modular_tour_stats (operational: overlay NOT deducted)"))
+    # Zustellquote (Task A13, audit EMI-05/KPI-05): aus parcel_counts, EINE Definition in
+    # allen drei Armen -- fristgerecht zugestellt / angeboten, fristgerecht = Stoppbeginn
+    # <= 21:00. Der Stoppbeginn ist der dvrpTaskStarted des MODULAR_FREIGHT_STOP-Tasks, den
+    # STOP_SERVED (Ende der Standzeit) schliesst; angeboten = parcels_demand (jsprit-
+    # unzugeordnete Pakete sind ein echter Ausfall). Das Not-at-home-Overlay wird weiterhin
+    # nirgends abgezogen (parcels_missed_overlay steht nur da). Alte CSVs ohne parcels_demand
+    # haben keinen Nenner mehr: Quote fehlt (meta parcel_counts_incomplete), statt still
+    # auf parcels_planned auszuweichen.
+    rows += parcel_counts.kpi_rows(
+        parcel_counts.parcel_counts(run_dir, prefix, "modular", streams=streams),
+        "modular (modular_tour_stats + MODULAR_FREIGHT_STOP task starts + STOP_SERVED)")
 
     rows.append(_identity_violation_row(
         tours_planned, tours_expired_pending, tours_dispatched, tours_completed,

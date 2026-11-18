@@ -179,10 +179,12 @@ def _tiles(data):
     # 9. Zustellquote
     v = _kpi(kpis, "delivery_rate")
     if v is not None:
-        t.append(_tile(_fmt_pct(v), "Zustellquote (operativ)",
-                        tip="Zugestellt / Nachfrage. OPERATIV: als Ausfall zaehlen nur Pakete, "
-                            "die keinem Fahrzeug zugewiesen werden konnten (unassigned) -- das "
-                            "Not-at-home-Overlay wird NICHT abgezogen. Es ist im POC kosmetisch "
+        t.append(_tile(_fmt_pct(v), "Zustellquote (fristgerecht)",
+                        tip="Fristgerecht zugestellt / angeboten (parcel_counts, in allen drei "
+                            "Armen gleich definiert): zugestellt = Services, die laut "
+                            "CarrierServiceStartEvent begonnen haben, fristgerecht = Beginn "
+                            "<= 21:00. Das Not-at-home-Overlay wird NICHT abgezogen. Es ist im "
+                            "POC kosmetisch "
                             "(weder Ruecktransport noch Packstation-Zustellung werden "
                             "simuliert) und existiert nur in diesem Arm, deshalb waere eine "
                             "Netto-Quote nicht mit 1c/1d vergleichbar (METHODS-LOG 2.21). "

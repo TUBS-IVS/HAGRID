@@ -107,13 +107,15 @@ HEADLINE_KPIS = [
     ("drt_rejection_rate", "Ablehnungsquote", 100.0, "%"),
     ("service_ratio_shift", "Service-Zeit (Schicht)", 100.0, "%"),
     ("drt_vehicle_km", "DRT-Fahrzeug-km", 1.0, "km"),
-    # Operative Basis (Overlay NICHT abgezogen) -- der Zusatz steht im Label, weil
-    # genau dieser Balken die drei Arme nebeneinander stellt (METHODS-LOG 2.21).
-    ("delivery_rate", "Zustellquote (operativ)", 100.0, "%"),
-    # Shared-Use channel outcomes: on a chi sweep the delta lives here -- runs
-    # without these rows (baseline) simply skip the bar/cell (see the
-    # `v is None -> continue` guard and the "-" union-table fallback below).
-    ("undelivered_rate", "Paket-Nichtzustellquote", 100.0, "%"),
+    # Task A13 (audit EMI-05/KPI-05/RND-04): these three come from parcel_counts and
+    # carry ONE definition in all three arms -- delivery_rate = fristgerecht zugestellt
+    # (Stoppbeginn <= 21:00) / angeboten, non_delivery_rate = 1 - delivery_rate,
+    # parcels_delivered = Stopps, die tatsaechlich begonnen haben. Overlay nirgends
+    # abgezogen (METHODS-LOG 2.21). The 1c handler's own `undelivered_rate` (window-
+    # expired share of the injected segments) stays in the table, not on this chart:
+    # it exists in one arm only and measures something else.
+    ("delivery_rate", "Zustellquote (fristgerecht)", 100.0, "%"),
+    ("non_delivery_rate", "Nichtzustellquote", 100.0, "%"),
     ("parcels_delivered", "Pakete zugestellt", 1.0, ""),
     ("freight_vehicle_km", "Freight-km", 1.0, "km"),
     ("freight_cost_per_parcel", "Kosten je Paket", 1.0, "EUR"),

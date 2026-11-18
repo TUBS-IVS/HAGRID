@@ -724,5 +724,5 @@ def test_reads_csv_with_and_without_abort_row(tmp_path):
     assert old[("modular", "budget_active")]["value"] == 0
     # the shared core is unaffected by the two extra rows
     for key in [("freight", "parcels_served"), ("freight", "tours_dispatched"),
-                ("freight", "delivery_rate")]:
+                ("freight", "parcels_offered")]:
         assert new[key]["value"] == old[key]["value"]

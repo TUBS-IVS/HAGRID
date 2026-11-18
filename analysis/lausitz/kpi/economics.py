@@ -253,6 +253,13 @@ def _direct_cost(all_rows, meta, pf, params):
         # one-fleet arm the count is only the separability GATE below, never
         # a denominator, so its net/gross basis does not matter here.
         parcels = _num(all_rows, "parcels_delivered")
+    for gate in ("parcels_offered", "parcels_drt_borne", "parcels_injected"):
+        # Task A13: parcels_delivered is the parcel_counts row now and is absent when the
+        # events are (--no-events, pruned run). These counts still say "this arm carries
+        # parcels" -- the separability gate, never a denominator (the two branches that
+        # divide by `parcels` need a van fleet, i.e. parcels_handled).
+        if parcels is None:
+            parcels = _num(all_rows, gate)
 
     if has_drt and has_vans:
         # Disjoint fleets (baseline): each service has its own numerator.

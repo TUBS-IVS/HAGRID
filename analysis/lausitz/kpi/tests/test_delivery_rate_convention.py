@@ -8,8 +8,12 @@ klingenden Namen las der Drei-Arm-Vergleich damit netto gegen brutto und kehrte 
 Vorzeichen der Kernaussage um (Baseline 93,6 % gegen 1c 93,7 % statt ~100 % gegen 93,7 %).
 
 Diese Datei pinnt die Konvention selbst, nicht die Einzelwerte: EIN Name `delivery_rate`,
-kpi_group "freight", Basis = zugestellt / Nachfrage, Overlay NICHT abgezogen. Der
-Netto-Wert bleibt als `delivery_rate_net_overlay` erhalten, damit nichts verloren geht.
+kpi_group "freight", Overlay NICHT abgezogen. Der Netto-Wert der Baseline bleibt als
+`delivery_rate_net_overlay` erhalten, damit nichts verloren geht.
+
+Seit Task A13 (2026-11-18, audit EMI-05/KPI-05) ist die Basis in allen drei Armen
+`parcel_counts`: fristgerecht zugestellt (Stoppbeginn <= 21:00, aus Events) / angeboten.
+Ohne Events gibt es keine Quote -- nie eine auf dem jsprit-Plan oder einem Handlerzaehler.
 """
 import sys
 from pathlib import Path
@@ -18,10 +22,15 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import shutil
+
+import events_cache
 import extract_freight_provider as efp
 import extract_modular
 import extract_shareduse as es
 from extract_freight import extract as extract_freight
+from test_parcel_counts import (_carriers_xml, _mod_stop, _provenance,  # noqa: E402
+                                _service_start, _streams, _su_events, _write)
 
 FIX_BASELINE = Path(__file__).parent / "fixtures" / "drtrun"        # total 500 / missed 10 / unass. 5
 FIX_LMD = Path(__file__).parent / "fixtures" / "mini_lmd"
@@ -34,14 +43,36 @@ def _by_name(rows):
 
 # --------------------------------------------------------------------------- Baseline
 
-def test_baseline_delivery_rate_is_operational_not_net():
+def test_baseline_has_no_delivery_rate_without_service_events():
+    """A13: die Fixture hat keine Events. Frueher stand hier (total - unassigned) / total,
+    also jsprits PLAN als Zustellquote; jetzt fehlt die Quote und ein meta-Flag sagt warum."""
     k = _by_name(extract_freight(FIX_BASELINE, "DRT_TEST"))
-    total, missed, unassigned = 500, 10, 5
+    assert "delivery_rate" not in k
+    assert k["parcels_offered"]["value"] == 500
+    assert k["parcel_counts_incomplete"]["kpi_group"] == "meta"
 
-    assert k["delivery_rate"]["value"] == pytest.approx((total - unassigned) / total)
+
+def _baseline_run_with_starts(tmp_path, started):
+    """The drtrun fixture with a carrier `c1` of 125 four-parcel services (500 offered,
+    all planned) of which the first `started` start at 10:00."""
+    d = tmp_path / "drtrun"
+    shutil.copytree(FIX_BASELINE, d)
+    services = {"s%d" % i: 4 for i in range(125)}
+    _carriers_xml(d, "DRT_TEST", services, list(services), number_of_parcels=500)
+    svc = _write(d / ("DRT_TEST" + events_cache.FREIGHT_SERVICE_SUFFIX),
+                 [_service_start(36000, "s%d" % i, 4) for i in range(started)])
+    return d, _streams(freight_service=svc)
+
+
+def test_baseline_rate_is_started_services_over_demand_not_the_plan(tmp_path):
+    """Alle 500 Pakete sind eingeplant (jsprit), 100 Services starten: die Quote ist
+    400/500, nicht der Plan (500/500)."""
+    d, streams = _baseline_run_with_starts(tmp_path, 100)
+    k = _by_name(extract_freight(d, "DRT_TEST", streams=streams))
+    assert k["delivery_rate"]["value"] == pytest.approx(400 / 500)
     assert k["delivery_rate"]["kpi_group"] == "freight"
-    # Diskriminierend: waere das Overlay noch abgezogen, stuenden hier 485/500.
-    assert k["delivery_rate"]["value"] != pytest.approx((total - missed - unassigned) / total)
+    assert k["parcels_delivered"]["value"] == 400
+    assert k["parcels_assigned"]["value"] == 500
 
 
 def test_baseline_keeps_the_net_value_under_its_own_name():
@@ -140,9 +171,20 @@ def _modular_stats(tmp_path, prefix, **overrides):
     return path
 
 
+def _modular_events(tmp_path, prefix, served=350):
+    """STOP_SERVED events for `served` parcels, every stop starting at 10:00."""
+    lines, left, i = [], served, 0
+    while left:
+        n = min(50, left)
+        lines += _mod_stop("drt_%d" % i, (36000.0, 36120.0), n, tour="t%d" % i)
+        left -= n
+        i += 1
+    return _streams(drt=_write(tmp_path / (prefix + events_cache.DRT_SUFFIX), lines))
+
+
 def test_modular_emits_a_delivery_rate_at_all(tmp_path):
     _modular_stats(tmp_path, "MOD")
-    k = _by_name(extract_modular.extract(tmp_path, "MOD"))
+    k = _by_name(extract_modular.extract(tmp_path, "MOD", streams=_modular_events(tmp_path, "MOD")))
     assert "delivery_rate" in k, "1d trug vorher gar keine Quote, nur delta_share_*"
     assert k["delivery_rate"]["kpi_group"] == "freight"
 
@@ -151,7 +193,7 @@ def test_modular_rate_denominator_is_demand_not_planned(tmp_path):
     """jsprit-unzugeordnete Pakete sind ein echter Zustellausfall und gehoeren in den
     Nenner. 350/530, nicht 350/500 -- diskriminierend, die beiden liegen 6 pp auseinander."""
     _modular_stats(tmp_path, "MOD")
-    k = _by_name(extract_modular.extract(tmp_path, "MOD"))
+    k = _by_name(extract_modular.extract(tmp_path, "MOD", streams=_modular_events(tmp_path, "MOD")))
     assert k["delivery_rate"]["value"] == pytest.approx(350 / 530)
     assert k["delivery_rate"]["value"] != pytest.approx(350 / 500)
 
@@ -160,37 +202,53 @@ def test_modular_rate_does_not_deduct_the_overlay(tmp_path):
     """parcels_served ist hier schon brutto -- parcels_missed_overlay wird ausgewiesen,
     aber nirgends subtrahiert. Ein Overlay-Abzug wuerde 260/530 ergeben."""
     _modular_stats(tmp_path, "MOD")
-    k = _by_name(extract_modular.extract(tmp_path, "MOD"))
+    k = _by_name(extract_modular.extract(tmp_path, "MOD", streams=_modular_events(tmp_path, "MOD")))
     assert k["delivery_rate"]["value"] != pytest.approx((350 - 90) / 530)
 
 
-def test_modular_rate_falls_back_to_planned_on_legacy_csv(tmp_path):
-    """Alte CSVs ohne den Task-1-Block haben kein parcels_demand. Dann ist
-    parcels_planned der Nenner -- dokumentierte Degradation, kein KeyError."""
+def test_modular_legacy_csv_without_demand_has_no_rate(tmp_path):
+    """Alte CSVs ohne den Task-1-Block haben kein parcels_demand. Seit A13 kein stiller
+    Rueckfall auf parcels_planned (dann stuende die Quote auf einer anderen Basis als in
+    den anderen Armen): die Quote fehlt, meta sagt warum, kein KeyError."""
     _modular_stats(tmp_path, "OLD", parcels_demand=None, parcels_unassigned_jsprit=None,
                    parcels_missed_overlay=None, max_parcels_per_tour=None,
                    peak_concurrent_swaps=None)
-    k = _by_name(extract_modular.extract(tmp_path, "OLD"))
-    assert k["delivery_rate"]["value"] == pytest.approx(350 / 500)
+    k = _by_name(extract_modular.extract(tmp_path, "OLD", streams=_modular_events(tmp_path, "OLD")))
+    assert "delivery_rate" not in k
+    assert k["parcels_delivered"]["value"] == 350
+    assert "parcels_demand" in k["parcel_counts_incomplete"]["source"]
 
 
 # --------------------------------------------------------------------------- 1c Shared-Use
 
-def test_shareduse_emits_the_shared_name_alongside_its_own():
-    k = _by_name(es.extract(FIX_SHAREDUSE, "SHAREDUSE_TEST"))
+def _shareduse_run(tmp_path, prefix="SHAREDUSE_TEST"):
+    d = tmp_path / "su"
+    shutil.copytree(FIX_SHAREDUSE, d)
+    _provenance(d, prefix, 10)
+    drt = _write(d / (prefix + events_cache.DRT_SUFFIX),
+                 _su_events("parcel_a_1", 3, 30000)
+                 + _su_events("parcel_a_2", 4, 30000, req="drt_2"))
+    return d, _streams(drt=drt)
+
+
+def test_shareduse_emits_the_shared_name_alongside_its_own(tmp_path):
+    d, streams = _shareduse_run(tmp_path)
+    k = _by_name(es.extract(d, "SHAREDUSE_TEST", streams=streams))
     assert k["delivery_rate"]["kpi_group"] == "freight"
-    assert k["delivery_rate"]["value"] == pytest.approx(k["delivery_rate_total"]["value"])
+    assert k["delivery_rate"]["value"] == pytest.approx(7 / 10)
     assert k["delivery_rate_total"]["kpi_group"] == "channel", \
-        "die alte Zeile bleibt unveraendert stehen, damit 1c-Dashboards nicht brechen"
+        "die alte Handler-Zeile bleibt stehen, ist aber nicht dieselbe Kennzahl"
 
 
-def test_shareduse_computes_the_rate_when_the_legacy_csv_lacks_it(tmp_path):
+def test_shareduse_without_events_has_no_rate_from_the_handler(tmp_path):
+    """Frueher: delivery_rate = parcels_delivered / parcels_injected aus der Handler-CSV.
+    A13: ohne Events keine Quote -- nie eine Handlerzahl unter dem gemeinsamen Namen."""
     path = tmp_path / "LEG.shareduse_channel_stats.csv"
     path.write_text("metric;value\nparcels_injected;1000\nparcels_delivered;900\n",
                     encoding="utf-8")
     k = _by_name(es.extract(tmp_path, "LEG"))
-    assert k["delivery_rate"]["value"] == pytest.approx(0.9)
-    assert "legacy" in k["delivery_rate"]["source"]
+    assert "delivery_rate" not in k
+    assert k["parcels_drt_borne"]["value"] == 900
 
 
 # --------------------------------------------------------------------------- Invariante
@@ -198,10 +256,13 @@ def test_shareduse_computes_the_rate_when_the_legacy_csv_lacks_it(tmp_path):
 def test_all_three_arms_agree_on_name_group_and_unit(tmp_path):
     """Der eigentliche Punkt der Konvention: ein Vergleich darf EINEN Namen aufloesen."""
     _modular_stats(tmp_path, "MOD")
+    b_dir, b_streams = _baseline_run_with_starts(tmp_path, 10)
+    s_dir, s_streams = _shareduse_run(tmp_path)
     per_arm = {
-        "baseline": _by_name(extract_freight(FIX_BASELINE, "DRT_TEST")),
-        "shareduse": _by_name(es.extract(FIX_SHAREDUSE, "SHAREDUSE_TEST")),
-        "modular": _by_name(extract_modular.extract(tmp_path, "MOD")),
+        "baseline": _by_name(extract_freight(b_dir, "DRT_TEST", streams=b_streams)),
+        "shareduse": _by_name(es.extract(s_dir, "SHAREDUSE_TEST", streams=s_streams)),
+        "modular": _by_name(extract_modular.extract(tmp_path, "MOD",
+                                                    streams=_modular_events(tmp_path, "MOD"))),
     }
     for arm, k in per_arm.items():
         assert "delivery_rate" in k, arm

@@ -19,7 +19,7 @@ def _data(pairs):
                           provider=empty, iterations=empty, distributions=empty, vehicles=empty)
 
 
-_REAL = [("parcels_in_demand", 6052), ("parcels_drt_borne", 5946), ("parcels_delivered", 5946),
+_REAL = [("parcels_in_demand", 6052), ("parcels_drt_borne", 5946), ("parcels_delivered", 6037),
          ("parcels_delivered_late", 0), ("parcels_walked", 91),
          ("parcels_dropped_at_depot_link", 15), ("parcels_undelivered", 0),
          ("delivery_rate", 0.997521)]
@@ -51,7 +51,8 @@ def test_parcel_balance_that_does_not_add_up_is_flagged():
 
 def test_run_without_walk_channel_keeps_the_old_tile():
     """Pre-2026-08-26 CSVs (or an unconfirmed walk channel) have no parcels_walked row."""
-    old = [(n, v) for n, v in _REAL if n != "parcels_walked"]
+    old = [(n, 5946 if n == "parcels_delivered" else v) for n, v in _REAL
+           if n != "parcels_walked"]
     html, _ = render_shareduse.build_tab(_data(old), uid="s")
     assert "5.946" in html
     assert "zu Fuß" not in html.split("Paket-Bilanz")[0]

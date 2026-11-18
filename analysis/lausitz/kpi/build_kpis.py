@@ -19,7 +19,7 @@ import pax_only
 import revenue
 import timeseries
 from common import row as common_row
-from events_cache import ensure_streams, has_any_cache
+from events_cache import STREAMS, CacheStreams, ensure_streams, has_any_cache
 from run_meta import load_run_meta
 import run_paths
 
@@ -27,7 +27,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "drt-headline"))
 import drt_service_time  # noqa: E402
 
 # 1c/1d register their scenario-specific extractors here:
-# each entry: (predicate(run_dir, meta) -> bool, extract(run_dir, prefix) -> rows)
+# each entry: (predicate(run_dir, meta) -> bool,
+#              extract(run_dir, prefix, streams=CacheStreams) -> rows)
 EXTRACTORS = []
 EXTRACTORS.append((extract_shareduse.has_shareduse_stats, extract_shareduse.extract))
 EXTRACTORS.append((extract_modular.has_modular_stats, extract_modular.extract))
@@ -48,6 +49,10 @@ def _served_quantities(rows, run_dir, meta):
     denominators are the CANONICAL rows, i.e. read AFTER
     pax_only.apply_overrides, so `drt_rides` is the pax-only count on a 1c run
     and not the parcel-contaminated aggregate (pax_only module docstring).
+    `parcels_delivered` is the parcel_counts row (Task A13, EMI-05: emissions
+    per parcel divide by DELIVERED parcels, the same number in every arm); a
+    run without it (no events) gets no per-parcel intensity, never one on
+    another basis.
 
     Gated on has_shareduse_stats because mass allocation only applies where
     parcels ride as persons; the extractor repeats that check on the data
@@ -95,12 +100,19 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None):
     # KPIs then say so instead of reading 0 (plan Review Focus 4).
     drt_cache = frt_cache = None
     stream_missing = {}   # stream -> reason, published as meta rows below
+    # What parcel_counts (inside the freight extractors) reads: the streams resolved
+    # here, or -- --no-events / nothing to read -- a stand-in with every stream
+    # missing, so an extractor never builds caches behind the caller's back.
+    no_stream = ("build with --no-events" if no_events
+                 else "no events file and no event cache")
+    parcel_streams = CacheStreams({n: None for n in STREAMS}, {n: no_stream for n in STREAMS})
     revenue_source = {"money_cache": None, "missing": revenue.MISSING_NO_EVENTS,
                       "note": "build without event caches (--no-events, or no "
                               "events file and no cache)"}
     events_file = run_dir / (meta.prefix + ".output_events.xml.gz")
     if not no_events and (events_file.exists() or has_any_cache(run_dir, meta.prefix)):
         streams = ensure_streams(run_dir, meta.prefix)
+        parcel_streams = streams
         drt_cache, frt_cache = streams.paths["drt"], streams.paths["freight"]
         stream_missing = dict(streams.missing)
         if streams.paths["money"] is not None:
@@ -146,10 +158,10 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None):
         rows += extract_drt.extract(run_dir, meta.prefix, fleet_file=fleet, recon=recon,
                                      modular=modular, revenue_source=revenue_source)
     if has_freight:
-        rows += extract_freight.extract(run_dir, meta.prefix, pf=pf)
+        rows += extract_freight.extract(run_dir, meta.prefix, pf=pf, streams=parcel_streams)
     for predicate, extract_fn in EXTRACTORS:
         if predicate(run_dir, meta):
-            rows += extract_fn(run_dir, meta.prefix)
+            rows += extract_fn(run_dir, meta.prefix, streams=parcel_streams)
     # Promote the Shared-Use pax-only corrections to the canonical KPI names
     # BEFORE economics runs -- economics._get("drt_rides") must see the
     # pax-only ride count, not the parcel-contaminated one.

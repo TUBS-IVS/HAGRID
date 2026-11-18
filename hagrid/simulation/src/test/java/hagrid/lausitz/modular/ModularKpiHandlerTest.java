@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.network.Link;
 import org.matsim.contrib.dvrp.fleet.DvrpVehicle;
+import org.matsim.contrib.dvrp.vrpagent.TaskStartedEvent;
 import org.matsim.core.config.groups.ControllerConfigGroup;
 import org.matsim.core.controler.OutputDirectoryHierarchy;
 import org.matsim.core.controler.events.ShutdownEvent;
@@ -261,6 +262,44 @@ class ModularKpiHandlerTest {
                 .as("the stop itself was served on-time; a per-tour 'completed late -> mark "
                         + "everything late' bug would wrongly report this as 5")
                 .isEqualTo(0);
+    }
+
+    /**
+     * Audit EMI-05/KPI-05 (Task A13): a parcel is on time when its STOP STARTS by 21:00, in all
+     * three arms. STOP_SERVED fires at the dwell END, so a stop running 20:59-21:01 used to be
+     * booked late here while the Baseline (service-start event) and 1c (dropoff) counted it on
+     * time. The start comes from the vehicle's MODULAR_FREIGHT_STOP task-start event.
+     */
+    @Test
+    @DisplayName("A13: on time is judged at STOP START (task start), not at the STOP_SERVED dwell end")
+    void onTimeJudgedAtStopStart(@TempDir Path tmp) throws Exception {
+        ModularKpiHandler handler = new ModularKpiHandler(fixtureControlerIO(tmp, "TESTRUN"), zeroPlanStats());
+        Id<Link> link = Id.createLinkId("l1");
+        double end = Modular.DELIVERY_DAY_END_S;
+        // tour 1 on vehId: stop 20:59-21:01 -> ON TIME (3 parcels)
+        handler.handleEvent(ModularTourEvent.planned(100, "t_edge", 3));
+        handler.handleEvent(ModularTourEvent.dispatched(200, "t_edge", vehId, 3, 100.0, 200.0, 0.0, 0.0));
+        handler.handleEvent(new TaskStartedEvent(end - 60, "drt", vehId,
+                Id.createPersonId(vehId.toString()), Modular.FREIGHT_STOP_TASK_TYPE, 4, link));
+        handler.handleEvent(ModularTourEvent.stopServed(end + 60, "t_edge", vehId, 3));
+        // tour 2 on vehId2: stop 21:01-21:03 -> LATE (2 parcels). A non-stop task starting on
+        // the same vehicle before it must not be taken for the stop's start.
+        handler.handleEvent(ModularTourEvent.planned(100, "t_late", 2));
+        handler.handleEvent(ModularTourEvent.dispatched(200, "t_late", vehId2, 2, 100.0, 200.0, 0.0, 0.0));
+        handler.handleEvent(new TaskStartedEvent(end - 600, "drt", vehId2,
+                Id.createPersonId(vehId2.toString()), Modular.FREIGHT_DRIVE_TASK_TYPE, 6, link));
+        handler.handleEvent(new TaskStartedEvent(end + 60, "drt", vehId2,
+                Id.createPersonId(vehId2.toString()), Modular.FREIGHT_STOP_TASK_TYPE, 7, link));
+        handler.handleEvent(ModularTourEvent.stopServed(end + 180, "t_late", vehId2, 2));
+
+        handler.notifyShutdown(fixtureShutdownEvent());
+        Map<String, Double> csv = readMetricCsv(tmp, "TESTRUN.modular_tour_stats.csv");
+
+        assertThat(csv.get("parcels_served")).isEqualTo(5);
+        assertThat(csv.get("parcels_served_late"))
+                .as("stop 20:59-21:01 is on time (started before 21:00), stop 21:01-21:03 is late;"
+                        + " judged at the dwell end both would be late (5)")
+                .isEqualTo(2);
     }
 
     @Test

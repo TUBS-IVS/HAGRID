@@ -4,6 +4,9 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.network.Link;
+import org.matsim.contrib.dvrp.fleet.DvrpVehicle;
+import org.matsim.contrib.dvrp.vrpagent.TaskStartedEvent;
+import org.matsim.contrib.dvrp.vrpagent.TaskStartedEventHandler;
 import org.matsim.core.controler.OutputDirectoryHierarchy;
 import org.matsim.core.controler.events.ShutdownEvent;
 import org.matsim.core.controler.listener.ShutdownListener;
@@ -15,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -85,10 +89,15 @@ import java.util.function.ToIntFunction;
  * silently wiping out every other tour's real contribution, not just the offending one. The
  * deadhead/service sums use the same {@code dispatched} filter for the same reason.</p>
  *
- * <p><b>C8 late convention.</b> "Late" always means: event time (dwell END for {@code
- * STOP_SERVED}, swap-back end for {@code COMPLETED}) strictly after {@code
- * Modular.DELIVERY_DAY_END_S} (21:00) - the same convention for both {@code
- * tours_completed_late} and {@code parcels_served_late} below.</p>
+ * <p><b>C8 late convention.</b> "Late" means strictly after {@code Modular.DELIVERY_DAY_END_S}
+ * (21:00). For {@code parcels_served_late} the time judged is the STOP START (audit EMI-05/KPI-05,
+ * Task A13, 2026-11-18): the start of the vehicle's {@code MODULAR_FREIGHT_STOP} task, taken from
+ * its {@link TaskStartedEvent}, the same instant the Baseline (service-start event) and 1c
+ * (dropoff) judge, so a stop running 20:59-21:01 is on time in all three arms. {@code STOP_SERVED}
+ * itself still fires at the dwell END and its timestamp is unchanged; only which time is judged
+ * moved. A {@code STOP_SERVED} with no recorded stop start (never in a real run; the bare
+ * handler tests) falls back to its own time. {@code tours_completed_late} keeps the swap-back
+ * end of {@code COMPLETED}.</p>
  *
  * <p><b>⚠ The km metrics and {@code freight_vehicle_hours} are over DIFFERENT TOUR SETS</b>
  * (review Minor 6). {@code deadhead_km_planned} / {@code service_km_planned} filter on
@@ -187,7 +196,8 @@ import java.util.function.ToIntFunction;
  * systemic regression cannot flood the log for the rest of the run), drops the event, and lets the
  * shutdown-time conservation check make the resulting imbalance loud instead.</p>
  */
-public final class ModularKpiHandler implements ModularTourEventHandler, ShutdownListener {
+public final class ModularKpiHandler implements ModularTourEventHandler, TaskStartedEventHandler,
+        ShutdownListener {
 
     private static final Logger LOG = LogManager.getLogger(ModularKpiHandler.class);
 
@@ -202,7 +212,7 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
         boolean completed;
         boolean completedLate;      // C8: COMPLETED arrived after Modular.DELIVERY_DAY_END_S
         int parcelsServed;
-        int parcelsServedLate;      // C8: sum of STOP_SERVED parcels arriving after the threshold
+        int parcelsServedLate;      // C8: STOP_SERVED parcels whose stop STARTED after the threshold (A13)
         int swaps;
         double deadheadMeters;
         double serviceMeters;
@@ -240,6 +250,13 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
      * disagree about which tour ids are "unknown". CLEARED on {@link #reset(int)}.
      */
     private final Set<String> unknownSiteTourIdsLogged = new LinkedHashSet<>();
+    /**
+     * Task A13: start time of the {@code MODULAR_FREIGHT_STOP} task each vehicle is currently in,
+     * from its task-start event; consumed by the vehicle's next {@code STOP_SERVED}, which fires at
+     * the dwell end. A vehicle performs one task at a time, so one entry per vehicle suffices.
+     * CLEARED on {@link #reset(int)}.
+     */
+    private final Map<Id<DvrpVehicle>, Double> freightStopStartByVehicle = new HashMap<>();
     private final Path outputCsv;
     /** Task 1: plan-time accounting (demand/unassigned/missed/max-load/depot-by-tour), computed
      *  once by {@link ModularTourConverter#planStats} right after {@code convert} and handed in by
@@ -295,6 +312,15 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
         unknownTourIdsLogged.clear();
         unknownDepotTourIdsLogged.clear();
         unknownSiteTourIdsLogged.clear();
+        freightStopStartByVehicle.clear();
+    }
+
+    /** Task A13: remembers when a vehicle's freight stop STARTS; every other task is ignored. */
+    @Override
+    public void handleEvent(TaskStartedEvent event) {
+        if (Modular.FREIGHT_STOP_TASK_TYPE.equals(event.getTaskType())) {
+            freightStopStartByVehicle.put(event.getDvrpVehicleId(), event.getTime());
+        }
     }
 
     @Override
@@ -351,7 +377,11 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
             }
             case STOP_SERVED -> {
                 s.parcelsServed += event.getParcels();
-                if (event.getTime() > Modular.DELIVERY_DAY_END_S) {
+                // A13: judged at the stop START (see class javadoc); the dwell-end time only when
+                // no start was recorded for this vehicle.
+                Double stopStart = freightStopStartByVehicle.remove(event.getVehicleId());
+                double judged = stopStart != null ? stopStart : event.getTime();
+                if (judged > Modular.DELIVERY_DAY_END_S) {
                     s.parcelsServedLate += event.getParcels();   // C8: strictly AFTER 21:00
                 }
             }

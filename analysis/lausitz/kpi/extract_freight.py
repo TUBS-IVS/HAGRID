@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
+import parcel_counts
 from common import row
 
 
@@ -57,7 +58,9 @@ def _provider_cost_totals(run_dir, prefix, pf):
     return var_costs_dist, total_costs
 
 
-def extract(run_dir, prefix, pf=None):
+def extract(run_dir, prefix, pf=None, streams=None):
+    """`streams`: the events_cache.CacheStreams build_kpis holds (None resolves
+    them in parcel_counts)."""
     run_dir = Path(run_dir)
     rows = []
 
@@ -161,9 +164,6 @@ def extract(run_dir, prefix, pf=None):
         row("freight", "parcels_unassigned", unassigned, "parcels", "carrier attributes"),
         row("freight", "parcels_delivered_operational", delivered_operational, "parcels",
             "carrier attributes (overlay NOT deducted)"),
-        row("freight", "delivery_rate",
-            (delivered_operational / total) if total else 1.0, "share",
-            "computed (operational: overlay NOT deducted)"),
         row("freight", "delivery_rate_net_overlay",
             (delivered_net / total) if total else 1.0, "share",
             "computed (not-at-home overlay deducted -- NOT comparable across arms)"),
@@ -171,4 +171,12 @@ def extract(run_dir, prefix, pf=None):
             (delivered_operational / km) if km else 0.0, "parcels/km",
             "computed (gross: overlay NOT deducted)"),
     ]
+    # Task A13 (audit EMI-05/KPI-05): delivery_rate, parcels_delivered and parcels_late come
+    # from parcel_counts, ONE definition in all three arms -- delivered = services that
+    # actually STARTED (CarrierServiceStartEvent), on time = started by 21:00, rate = on time
+    # / offered. The carrier-attribute counts above stay jsprit's PLAN:
+    # parcels_delivered_operational means "planned onto a tour", not an observed delivery.
+    rows += parcel_counts.kpi_rows(
+        parcel_counts.parcel_counts(run_dir, prefix, "baseline", streams=streams),
+        "baseline (carriers XML + Freight service starts events)")
     return rows

@@ -34,10 +34,12 @@ def test_extract_freight_kpis():
     assert k["parcels_total"]["value"] == 500
     assert k["parcels_missed"]["value"] == 10
     assert k["parcels_unassigned"]["value"] == 5
-    # Zustellquoten-Konvention (2026-08-10): delivery_rate ist OPERATIV, das
-    # Not-at-home-Overlay (parcels_missed) wird NICHT abgezogen -- nur unassigned zaehlt
-    # als Zustellausfall. Der Netto-Wert steht daneben.
-    assert k["delivery_rate"]["value"] == pytest.approx(495 / 500)
+    # Task A13: delivery_rate comes from parcel_counts (service-start EVENTS / demand); this
+    # fixture has no events, so there is no rate -- never the carrier-attribute plan
+    # (495/500) under that name. The plan-based numbers stay under their own names.
+    assert "delivery_rate" not in k
+    assert k["parcels_offered"]["value"] == 500
+    assert k["parcel_counts_incomplete"]["kpi_group"] == "meta"
     assert k["delivery_rate_net_overlay"]["value"] == pytest.approx(485 / 500)
     assert k["parcels_delivered_operational"]["value"] == 495
     # Brutto-Basis (2026-09-10): das Not-at-home-Overlay ist ein Etikett, kein
@@ -174,4 +176,4 @@ def test_extract_freight_omits_vehicles_when_time_distance_per_vehicle_missing(t
 
     assert "freight_vehicles" not in k
     assert "parcels_total" in k
-    assert "delivery_rate" in k
+    assert "parcels_offered" in k
