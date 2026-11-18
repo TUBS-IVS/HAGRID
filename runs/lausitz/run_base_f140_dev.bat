@@ -104,5 +104,6 @@ echo [%DATE% %TIME%] ARM %TAG% prepare ok, simulation start >> "%LOG%"
 set "RC=%ERRORLEVEL%"
 set "OK="
 for /d %%D in ("hagrid-matsim-output\*_%TAG%_iter250_jsprit100") do if exist "%%D\analysis\kpis_long.csv" set "OK=1"
-if defined OK ( echo [%DATE% %TIME%] ARM %TAG% OK - exit %RC%, kpis_long.csv present >> "%LOG%" ) else ( echo [%DATE% %TIME%] ARM %TAG% FAILED - exit %RC%, no kpis_long.csv >> "%LOG%" )
+if not "%RC%"=="0" set "OK="
+if defined OK ( echo [%DATE% %TIME%] ARM %TAG% OK - exit %RC%, kpis_long.csv present >> "%LOG%" ) else ( echo [%DATE% %TIME%] ARM %TAG% FAILED - exit %RC%, kpis_long.csv missing or exit code non-zero >> "%LOG%" )
 exit /b 0

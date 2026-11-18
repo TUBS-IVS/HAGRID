@@ -22,7 +22,8 @@ if errorlevel 1 ( echo [%DATE% %TIME%] STEP %TAG% PREPARE FAILED >> "%LOG%" & ec
 set "RC=%ERRORLEVEL%"
 set "OK="
 for /d %%D in ("hagrid-matsim-output\*_%TAG%_iter150_jsprit100") do if exist "%%D\analysis\kpis_long.csv" set "OK=1"
+if not "%RC%"=="0" set "OK="
 if defined OK ( echo [%DATE% %TIME%] STEP %TAG% OK ^(exit %RC%, KPI file present^) >> "%LOG%" & echo [%DATE% %TIME%] DUR40 COMPLETE >> "%LOG%" & exit /b 0 )
-echo [%DATE% %TIME%] STEP %TAG% FAILED ^(exit %RC%, no kpis_long.csv^) >> "%LOG%"
+echo [%DATE% %TIME%] STEP %TAG% FAILED ^(exit %RC%, kpis_long.csv missing or exit code non-zero^) >> "%LOG%"
 echo [%DATE% %TIME%] DUR40 ABORTED >> "%LOG%"
 exit /b 1

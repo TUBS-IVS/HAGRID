@@ -140,6 +140,26 @@ foreach ($f in $files) {
     }
     if (-not $isRunScript) { continue }
 
+    # Audit RUN-02: ein :RUNARM-/:STEP-Block, der "OK" loggt, muss vorher den Exitcode
+    # (if [not] "%RC%"=="0") UND das Vorhandensein der Ausgabe (exist "%%D\...") geprueft haben.
+    # Sonst meldet ein abgestuerzter Lauf mit liegengebliebener Teilausgabe OK.
+    # Ein .bat ohne :RUNARM/:STEP-Label (Einzelschritt) wird als ein Block gelesen.
+    $blocks = @([regex]::Matches($s, '(?ims)^:(RUNARM|STEP)\b.*?(?=^:[A-Za-z]|\z)'))
+    if ($blocks.Count -eq 0 -and $f.Extension -eq '.bat') { $blocks = @([regex]::Match($s, '(?s).*')) }
+    foreach ($bm in $blocks) {
+        $blk = $bm.Value
+        $lbl = if ($bm.Groups.Count -gt 1 -and $bm.Groups[1].Success) { ':' + $bm.Groups[1].Value } else { '(ohne Label)' }
+        $okm = [regex]::Match($blk, '(?im)\b(?:ARM|STEP)\s+%TAG%\s+OK\b')
+        if (-not $okm.Success) { continue }
+        $pre = $blk.Substring(0, $okm.Index)
+        $rcOk = $pre -match '(?i)\bif\s+(not\s+)?"%RC%"\s*==\s*"0"'
+        $outOk = $pre -match '(?i)\bexist\s+"?%%D'
+        if (-not $rcOk -or -not $outOk) {
+            $miss = @(); if (-not $rcOk) { $miss += 'Exitcode %RC%' }; if (-not $outOk) { $miss += 'Ausgabe' }
+            $findings.Add("$rel : Block $lbl loggt OK ohne vorherige Pruefung von " + ($miss -join ' und '))
+        }
+    }
+
     # -pl gegen das cd-Ziel (ohne cd: gegen die Repo-Wurzel)
     $plBase = if ($hasCd) { $cwd } else { $RepoRoot }
     $pls = @()
