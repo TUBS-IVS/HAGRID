@@ -956,3 +956,52 @@ def test_grid_sweep_absent_without_any_arm(tmp_path):
     empty.mkdir()
     rows, _ = ee.extract(empty, "test")
     assert not [r for r in rows if "_co2e_wtw_bev_grid_" in r["kpi_name"]]
+
+
+# --- Task A12: RELOCATE (REBALANCE/HOMING) gilt als Fahren (Audit EMI-01) -----
+
+def test_relocate_buckets_are_drt_driving_in_the_regime_map():
+    import extract_emissions as ee
+    for b in ("REBALANCE", "HOMING"):
+        assert ee._DRIVE_REGIME[b] == "drt"
+
+
+def test_relocate_does_not_trigger_a_cold_start():
+    from extract_emissions import cold_starts_by_regime
+    seq = [(0, 600, "DRIVE"), (600, 1200, "REBALANCE"), (1200, 1800, "DRIVE"),
+           (1800, 2400, "HOMING")]
+    assert cold_starts_by_regime(seq, SOAK_S) == {"drt": 1, "freight_modular": 0}
+
+
+def test_relocate_does_not_split_a_drive_block():
+    from extract_emissions import _blocks_from_seq
+    seq = [(0, 600, "DRIVE"), (600, 1200, "REBALANCE"), (1200, 1800, "DRIVE")]
+    assert _blocks_from_seq(seq, SOAK_S) == [(0, 1800)]
+    seq = [(0, 600, "DRIVE"), (600, 1200, "STOP"), (1200, 2000, "HOMING")]
+    assert _blocks_from_seq(seq, SOAK_S) == [(0, 2000)]
+
+
+def test_drt_speed_uses_relocate_time_end_to_end(tmp_path):
+    """Fahrt-RELOCATE-Fahrt: km / drive_s nutzt die RELOCATE-Zeit (reconstruct -> drt_arm)."""
+    import emissions_emep as em
+    import extract_emissions as ee
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "drt-headline"))
+    import drt_service_time as dst
+    ev = tmp_path / "drt_events.xml"
+    rows = []
+    for t0, t1, tt in [(0.0, 100.0, "DRIVE"), (100.0, 200.0, "RELOCATE"),
+                       (200.0, 320.0, "DRIVE")]:
+        rows.append('<event time="%.1f" type="dvrpTaskStarted" dvrpVehicle="drt_v1" '
+                    'taskType="%s" />' % (t0, tt))
+        rows.append('<event time="%.1f" type="dvrpTaskEnded" dvrpVehicle="drt_v1" '
+                    'taskType="%s" />' % (t1, tt))
+    ev.write_text("\n".join(["<events>"] + rows + ["</events>"]), encoding="utf-8")
+    recon = dst.reconstruct(str(ev), homing_start_s=1e9)
+    assert recon["per_veh"]["drt_v1"]["drive_s"] == pytest.approx(320.0)
+    fac = em.load_factors()
+    veh_path = {"drt_v1": [("l1", 0, 0, 10.0), ("l2", 1, 0, 20.0), ("l1", 0, 0, 30.0)]}
+    ll = ee.load_link_lengths(_network(tmp_path), {"l1", "l2"})
+    totals, detail = ee.drt_arm(veh_path, recon, ll, fac)
+    d = [x for x in detail if x["powertrain"] == "diesel"][0]
+    assert d["v_kmh"] == pytest.approx(36.0)              # 3.2 km / 320 s
+    assert d["n_cold"] == 1

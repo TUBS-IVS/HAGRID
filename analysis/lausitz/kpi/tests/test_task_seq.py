@@ -206,3 +206,42 @@ def test_shift_windows_read_both_attribute_spellings(tmp_path):
     r = dst.reconstruct(_events_file(tmp_path, _task("drt_1", 0.0, 10.0, "STOP")),
                         fleet_file=str(f))
     assert r["fleet"]["windows"] == w
+
+
+# ---- Task A12 (A11 review carry-over) ----
+
+def test_sim_horizon_covers_tasks_closed_at_sim_end(tmp_path):
+    """sim_horizon darf nicht vor dem Schliesszeitpunkt offener Tasks enden."""
+    import drt_service_time as dst
+    lines = _task("drt_1", 8 * H, None, "DRIVE")
+    r = dst.reconstruct(_events_file(tmp_path, lines, {"sim_end_s": 30 * H}))
+    assert r["sim_horizon"] == pytest.approx(30 * H)
+    assert r["fleet"]["sim_horizon_s"] == pytest.approx(30 * H)
+    # ohne Flottendatei: Schicht-Ersatz = (0, horizon) -> konsistent mit dem geschlossenen Task
+    assert r["per_veh"]["drt_1"]["shift_s"] == pytest.approx(30 * H)
+
+
+def test_sim_horizon_is_last_drt_event_when_no_task_is_open(tmp_path):
+    import drt_service_time as dst
+    lines = _task("drt_1", 8 * H, 9 * H, "DRIVE")
+    r = dst.reconstruct(_events_file(tmp_path, lines, {"sim_end_s": 30 * H}))
+    assert r["sim_horizon"] == pytest.approx(30 * H)      # bekanntes sim_end gilt immer
+    (tmp_path / "b").mkdir()
+    r = dst.reconstruct(_events_file(tmp_path / "b", lines))
+    assert r["sim_horizon"] == pytest.approx(9 * H)
+
+
+def test_no_sibling_events_scan_when_no_task_is_open(tmp_path, monkeypatch):
+    import drt_service_time as dst
+    calls = []
+    monkeypatch.setattr(dst, "_sibling_events_last_time",
+                        lambda p: calls.append(p) or 99.0)
+    dst.reconstruct(_events_file(tmp_path, _task("drt_1", 8 * H, 9 * H, "DRIVE")))
+    assert calls == []
+    dst.reconstruct(_events_file(tmp_path, _task("drt_1", 8 * H, None, "DRIVE")))
+    assert len(calls) == 1
+
+
+def test_drive_keys_are_productive():
+    import drt_service_time as dst
+    assert set(dst.DRIVE_KEYS) <= set(dst.PRODUCTIVE_KEYS)

@@ -43,7 +43,10 @@ EMIS_KEYS = ("CO", "NOx", "VOC", "PM_EXHAUST", "CH4", "SPN23", "N2O", "CO2",
 #: Fahr-Tasknamen aus drt_service_time._classify -> KPI-Flottenname. Ein
 #: Kaltstart wird dem Regime des FOLGENDEN Fahrblocks zugerechnet (Spec E6):
 #: nur so bleibt drt_* + freight_modular_* == total_* exakt.
-_DRIVE_REGIME = {"DRIVE": "drt", "FREIGHT_DRIVE": "freight_modular"}
+#: RELOCATE (Buckets REBALANCE/HOMING) ist Fahren (Spec KPI-01/EMI-01): es zaehlt
+#: zur Fahrzeit, loest nie einen eigenen Kaltstart aus und trennt keinen Fahrblock.
+_DRIVE_REGIME = {"DRIVE": "drt", "REBALANCE": "drt", "HOMING": "drt",
+                 "FREIGHT_DRIVE": "freight_modular"}
 _SOAK_TASK = "STAY"
 
 

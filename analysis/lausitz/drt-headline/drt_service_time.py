@@ -83,6 +83,7 @@ PRODUCTIVE_KEYS = ("DRIVE", "STOP", "FREIGHT_DRIVE", "FREIGHT_STOP", "RETOOLING"
                    "REBALANCE", "HOMING")
 #: Both are driving; summed with the passenger DRIVE bucket into `drive_s`.
 DRIVE_KEYS = ("DRIVE", "REBALANCE", "HOMING")
+assert set(DRIVE_KEYS) <= set(PRODUCTIVE_KEYS)
 RUN_METADATA = "run_metadata.json"
 
 
@@ -399,7 +400,8 @@ def reconstruct(events_path, fleet_file=None, homing_start_s=None, sim_end_s=Non
             sim_end_s = max(max_all, max_t)
             sim_end_source = "events_file"
         else:
-            sib = _sibling_events_last_time(events_path)
+            # The sibling scan reads a whole events file: only worth it if a task must be closed.
+            sib = _sibling_events_last_time(events_path) if cur_task else None
             if sib is not None:
                 sim_end_s = max(sib, max_t)
                 sim_end_source = "events_file"
@@ -502,7 +504,9 @@ def reconstruct(events_path, fleet_file=None, homing_start_s=None, sim_end_s=Non
         set(list(task_time.keys()) + list(occ_change.keys()) + list(shift.keys())),
         key=_veh_sort_key)
 
-    sim_horizon = max_t
+    # Tasks may have been closed at sim_end_s beyond the last DRT event: the horizon must
+    # cover them, or ratio_sim and the missing-fleet-file shift substitute disagree with them.
+    sim_horizon = max(max_t, sim_end_s) if sim_end_s is not None else max_t
     per_veh = {}
     for v in vehicles:
         occt = occupied_time.get(v, 0.0)
@@ -517,12 +521,12 @@ def reconstruct(events_path, fleet_file=None, homing_start_s=None, sim_end_s=Non
         per_veh[v] = {
             "occupied_s": occt,
             "stay_s": tt.get("STAY", 0.0),
-            # PASSENGER driving / stopping. On a 1d run the freight components below are NOT
-            # folded in here: keeping these two pax-only is what makes them mean the same
-            # thing on a Modular run as on the baseline it is compared against. All five
-            # productive components are subtracted when deriving waiting_s, so the
+            # Paid driving of the passenger fleet: DRIVE + REBALANCE + HOMING (RELOCATE counts
+            # as driving, decision 2026-11-18). On a 1d run the freight components below are
+            # NOT folded in here: that keeps drive_s/stop_s meaning the same thing on a Modular
+            # run as on the baseline it is compared against. All productive components are
+            # subtracted when deriving waiting_s, so the
             # tour = drive + stop + freight + retooling + waiting identity still closes.
-            # Paid driving: passenger DRIVE + rebalancing + homing (decision 2026-11-18).
             "drive_s": sum(tt.get(k, 0.0) for k in DRIVE_KEYS),
             "rebalance_s": tt.get("REBALANCE", 0.0),
             "homing_s": tt.get("HOMING", 0.0),
