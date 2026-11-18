@@ -128,7 +128,6 @@ def test_prefix_pattern_covers_added_and_changed_rows(tmp_path, capsys):
 
 
 def test_allow_field_by_column_name_masks_only_that_column(tmp_path, capsys):
-    base = {"arm": "shareduse"}
     b_iters = ITERS.replace("0;10;3", "0;10;7")
     a = make_run(tmp_path / "a", "RUNA", "shareduse")
     b = make_run(tmp_path / "b", "RUNB", "shareduse")
@@ -175,3 +174,57 @@ def test_legacy_invocation_unchanged(tmp_path, capsys):
     (b / "RUNB.output_legs.csv.gz").unlink()   # not in the legacy list
     assert cro.main(["--a", str(a), "--run-a", "RUNA", "--b", str(b), "--run-b", "RUNB"]) == 0
     capsys.readouterr()
+
+
+def _pair(tmp_path, arm="modular", b_modular=None):
+    a = make_run(tmp_path / "a", "RUNA", arm)
+    b = make_run(tmp_path / "b", "RUNB", arm, **({"modular": b_modular} if b_modular else {}))
+    return a, b, ["--arm", arm, "--a", str(a), "--run-a", "RUNA", "--b", str(b), "--run-b", "RUNB"]
+
+
+def test_run_metadata_on_one_side_only_is_missing(tmp_path, capsys):
+    a, b, args = _pair(tmp_path)
+    (b / "run_metadata.json").write_text("{}")
+    assert cro.main(args) == 1
+    assert "MISSING  run_metadata.json" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("spec", ["modular_tour_stats.csv:*", "modular_tour_stats.csv:", ":x"])
+def test_bare_star_and_empty_key_are_rejected(tmp_path, spec):
+    a, b, args = _pair(tmp_path)
+    with pytest.raises(SystemExit):
+        cro.main(args + ["--allow-field", spec])
+
+
+def test_allow_field_on_non_csv_or_uncompared_file_is_an_error(tmp_path):
+    a, b, args = _pair(tmp_path)
+    for spec in ("output_plans.xml.gz:score", "shareduse_channel_stats.csv:x"):
+        with pytest.raises(SystemExit):
+            cro.main(args + ["--allow-field", spec])
+
+
+def test_pattern_kind_is_reported_and_unused_pattern_is_flagged(tmp_path, capsys):
+    a, b, args = _pair(tmp_path, b_modular=MODULAR.replace("admits;5", "admits;9"))
+    assert cro.main(args + ["--allow-field", "modular_tour_stats.csv:budget_urgency_admits",
+                            "--allow-field", "modular_tour_stats.csv:nothing_here"]) == 0
+    out = capsys.readouterr().out
+    assert "row:budget_urgency_admits" in out
+    assert "unused allow-field: modular_tour_stats.csv:nothing_here" in out
+
+
+def test_key_hitting_column_and_row_is_ambiguous(tmp_path, capsys):
+    ambiguous = "metric;value\nvalue;1\nx;2\n"
+    a, b, args = _pair(tmp_path, b_modular=ambiguous.replace("x;2", "x;3"))
+    (a / "RUNA.modular_tour_stats.csv").write_text(ambiguous)
+    assert cro.main(args + ["--allow-field", "modular_tour_stats.csv:value"]) == 1
+    assert "AMBIGUOUS" in capsys.readouterr().out
+
+
+def test_run_id_is_masked_only_at_token_boundaries(tmp_path, capsys):
+    # id 'ra' occurs inside 'iteration'; boundary masking must leave that word alone
+    a = make_run(tmp_path / "a", "ra")
+    b = make_run(tmp_path / "b", "rb")
+    (b / "rb.modestats.csv").write_text("iteration;car\n0;0.9\n")   # real change
+    rc = cro.main(["--arm", "modular", "--a", str(a), "--run-a", "ra", "--b", str(b), "--run-b", "rb"])
+    assert rc == 1 and "DIFF     modestats.csv" in capsys.readouterr().out
+    assert cro.main(["--arm", "modular", "--a", str(a), "--run-a", "ra", "--b", str(a), "--run-b", "ra"]) == 0

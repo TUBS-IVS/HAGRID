@@ -43,7 +43,13 @@ Exceptions (everything else in the same file is still compared):
                             in '*' is a prefix pattern (chain_ratio_*); no other wildcard. Repeat
                             the option for several keys.
   --allow-file NAME         whole file exempt (verdict ALLOWED), existence not required.
-An allowed difference is reported as `EQUAL (allowed: ...)`.
+                            Intended for chi instrument files whose ROW SET may change, e.g.
+                            shareduse_detour_min.csv (exact-stage only after A9), and for
+                            run_metadata.json.
+An allowed difference is reported as `EQUAL (allowed: column:KEY, row:KEY)`. Refused with an
+error: a bare '*', --allow-field on a non-CSV file or on a file not compared in the chosen arm.
+Verdict AMBIGUOUS (exit 1): a KEY hits both a header column and a row key of the same file.
+`unused allow-field: FILE:KEY` is printed for a pattern that never matched.
 """
 import argparse
 import gzip
@@ -74,15 +80,20 @@ def _read(path: Path) -> bytes:
     return gzip.open(path, "rb").read() if path.suffix == ".gz" else path.read_bytes()
 
 
+def _mask_id(data: bytes, run_id: str) -> bytes:
+    """Replace the run id by <RUN> at token boundaries only (an id like 'ra' must not eat
+    the 'ra' inside 'iteration')."""
+    return re.sub(rb"(?<![A-Za-z0-9])" + re.escape(run_id.encode()) + rb"(?![A-Za-z0-9])", RUN, data)
+
+
 def _event_steps(path: Path, run_id: str):
     """Per time step: (count, order-independent multiset hash, order-dependent digest)."""
     steps = {}
-    rid = run_id.encode()
     with gzip.open(path, "rb") as f:
         for line in f:
             if b"<event " not in line:
                 continue
-            ev = line.strip().replace(rid, RUN)
+            ev = _mask_id(line.strip(), run_id)
             t = TIME.search(ev).group(1)
             h = int.from_bytes(hashlib.sha1(ev).digest(), "big")
             count, total, order = steps.get(t, (0, 0, hashlib.sha1()))
@@ -108,29 +119,35 @@ def _hit(key: str, pat: str) -> bool:
 
 def _mask_csv(data: bytes, pats):
     """Apply allow-field patterns to CSV bytes: drop rows by first-column key, blank columns by
-    header name. Returns (masked lines, set of patterns that matched anything)."""
+    header name. Returns (masked lines, set of 'column:KEY'/'row:KEY' that matched). Raises
+    ValueError when one KEY matches both a header column and a row key."""
     lines = data.decode("latin-1").splitlines()
     if not lines:
         return lines, set()
     sep = ";" if ";" in lines[0] or "," not in lines[0] else ","
     header = lines[0].split(sep)
     cols = {i for i, h in enumerate(header) if any(_hit(h, p) for p in pats)}
-    used = {p for p in pats if any(_hit(h, p) for h in header)}
+    col_used = {p for p in pats if any(_hit(h, p) for h in header)}
+    row_used = set()
     out = [lines[0]]
     for ln in lines[1:]:
         cells = ln.split(sep)
         hit = [p for p in pats if _hit(cells[0], p)]
         if hit:
-            used.update(hit)
+            row_used.update(hit)
             continue
         for i in cols:
             if i < len(cells):
                 cells[i] = ""
         out.append(sep.join(cells))
-    return out, used
+    both = col_used & row_used
+    if both:
+        raise ValueError("allow-field key hits a column and a row: %s" % ",".join(sorted(both)))
+    return out, {"column:" + k for k in col_used} | {"row:" + k for k in row_used}
 
 
-def verdict(name: str, a: Path, run_a: str, b: Path, run_b: str, pats=(), allowed_file=False) -> str:
+def verdict(name: str, a: Path, run_a: str, b: Path, run_b: str, pats=(), allowed_file=False,
+            used_out=None) -> str:
     if allowed_file:
         return "ALLOWED"
     if not a.is_file() or not b.is_file():
@@ -139,14 +156,20 @@ def verdict(name: str, a: Path, run_a: str, b: Path, run_b: str, pats=(), allowe
         return events_verdict(a, run_a, b, run_b)
     da, db = _read(a), _read(b)
     if run_a is not None:
-        da, db = da.replace(run_a.encode(), RUN), db.replace(run_b.encode(), RUN)
-    if da == db:
-        return "EQUAL"
+        da, db = _mask_id(da, run_a), _mask_id(db, run_b)
     if pats and ".csv" in name:
-        (la, ua), (lb, ub) = _mask_csv(da, pats), _mask_csv(db, pats)
+        try:
+            (la, ua), (lb, ub) = _mask_csv(da, pats), _mask_csv(db, pats)
+        except ValueError:
+            return "AMBIGUOUS"
+        if used_out is not None:
+            used_out.update((name, u.split(":", 1)[1]) for u in ua | ub)
+        if da == db:
+            return "EQUAL"
         if la == lb:
-            return "EQUAL (allowed: %s)" % ",".join(sorted(ua | ub))
-    return "DIFF"
+            return "EQUAL (allowed: %s)" % ", ".join(sorted(ua | ub))
+        return "DIFF"
+    return "EQUAL" if da == db else "DIFF"
 
 
 def main(argv=None) -> int:
@@ -164,17 +187,23 @@ def main(argv=None) -> int:
     p.add_argument("--allow-missing", action="append", default=[], metavar="NAME")
     args = p.parse_args(argv)
 
+    if args.arm:
+        names = ARMS[args.arm] + OPTIONAL
+    else:
+        names = COMMON + (MODULAR_ONLY if args.modular else BASELINE_ONLY)
+
     allow = {}
     for spec in args.allow_field:
         f, _, k = spec.partition(":")
         if not f or not k:
             p.error("--allow-field needs FILE:KEY, got %r" % spec)
+        if k.rstrip("*") == "":
+            p.error("--allow-field %r: a bare '*' (empty prefix) would allow everything" % spec)
+        if ".csv" not in f:
+            p.error("--allow-field %r: only CSV files support field exceptions (use --allow-file)" % spec)
+        if f not in names:
+            p.error("--allow-field %r: %s is not compared in this mode" % (spec, f))
         allow.setdefault(f, []).append(k)
-
-    if args.arm:
-        names = ARMS[args.arm] + OPTIONAL
-    else:
-        names = COMMON + (MODULAR_ONLY if args.modular else BASELINE_ONLY)
 
     pairs = []
     for n in names:
@@ -191,17 +220,18 @@ def main(argv=None) -> int:
         pairs.append(("lmd_carriers_routed.xml", Path(args.routed_a), None, Path(args.routed_b), None))
 
     bad = 0
+    used = set()
     for name, fa, ra, fb, rb in pairs:
-        v = verdict(name, fa, ra, fb, rb, allow.get(name, ()), name in args.allow_file)
+        v = verdict(name, fa, ra, fb, rb, allow.get(name, ()), name in args.allow_file, used)
         if v == "MISSING" and name in args.allow_missing:
             v = "SKIPPED"
         print(f"{v:8s} {name}")
         bad += not (v.startswith("EQUAL") or v in ("ALLOWED", "SKIPPED")
                     or (name == EVENTS and v.startswith("REORDERED")))
-    compared = {n for n, *_ in pairs}
-    for f in sorted(allow):
-        if f not in compared:
-            print(f"NOTE     --allow-field names {f}, which is not compared in this mode")
+    for f, keys in sorted(allow.items()):
+        for k in keys:
+            if (f, k) not in used:
+                print(f"unused allow-field: {f}:{k}")
     print("ALL EQUAL" if bad == 0 else f"{bad} file(s) not equal")
     return 0 if bad == 0 else 1
 
