@@ -48,6 +48,10 @@ public final class DrtInputsFingerprint {
     /** File name suffix, resolved under the run directory alongside the prepared inputs. */
     public static final String FILE_SUFFIX = "drt_inputs.properties";
 
+    /** Version of the prepared-artifact format/logic; bump on any preprocessing change. */
+    static final String ARTIFACT_VERSION = "v2-1";
+
+    private static final String K_ARTIFACT_VERSION = "artifactVersion";
     private static final String K_RUN_ID = "runId";
     private static final String K_CONCEPT = "concept";
     private static final String K_FLEET_SIZE = "fleetSize";
@@ -124,6 +128,9 @@ public final class DrtInputsFingerprint {
     /** The fingerprint {@code cfg} implies right now — parameters plus raw-input identities. */
     private static Map<String, String> expected(HAGRIDSimulationConfig cfg) {
         Map<String, String> m = new LinkedHashMap<>();
+        // Bumped by every change to the preprocessing itself; a pre-v2 fingerprint lacks the key
+        // and is rejected through the normal drift path ("Re-run PrepareLausitzDrtInputs").
+        m.put(K_ARTIFACT_VERSION, ARTIFACT_VERSION);
         m.put(K_RUN_ID, cfg.getRunId());
         m.put(K_CONCEPT, cfg.getConcept().toUpperCase());
         m.put(K_FLEET_SIZE, Integer.toString(cfg.getFleetSize()));
@@ -141,9 +148,9 @@ public final class DrtInputsFingerprint {
         putSource(m, "depotCsv", cfg.getLmdDepotCsv());
         putSource(m, "transitScheduleRaw", cfg.getLausitzTransitScheduleRaw());
         putSource(m, "transitVehiclesRaw", cfg.getLausitzTransitVehiclesRaw());
-        // Parcel demand only feeds the artifacts on a parcel-injecting Shared-Use run.
-        if (HagridConfig.Scenario.valueOf(cfg.getConcept().toUpperCase())
-                == HagridConfig.Scenario.DRT_SHAREDUSE && !cfg.isNoParcels()) {
+        HagridConfig.Scenario scenario = HagridConfig.Scenario.valueOf(cfg.getConcept().toUpperCase());
+        // Parcel demand feeds the artifacts on a parcel-injecting Shared-Use run only.
+        if (scenario == HagridConfig.Scenario.DRT_SHAREDUSE && !cfg.isNoParcels()) {
             // The parcel agents are built from the districts of the OPEN depots, so the depot
             // choice is baked into the prepared plans as much as the demand is; it was missing
             // here (review 2026-10-02 #3). Sorted, because DeliveryDistrictBuilder.selectOpenDepots
@@ -151,6 +158,16 @@ public final class DrtInputsFingerprint {
             TreeSet<String> depots = new TreeSet<>();
             cfg.getOpenDepots().forEach(d -> depots.add(d.trim().toLowerCase(Locale.ROOT)));
             m.put(K_OPEN_DEPOTS, depots.isEmpty() ? "all" : String.join(",", depots));
+        }
+        // The LMD demand is hashed wherever the preprocessing actually consumes it (audit RUN-03):
+        // 1c when parcels are injected, 1d always (its offline jsprit preprocessing runs
+        // regardless of noParcels), the baseline only with freight.
+        boolean consumesDemand = switch (scenario) {
+            case DRT_SHAREDUSE -> !cfg.isNoParcels();
+            case DRT_MODULAR -> true;
+            default -> cfg.isDrtWithFreight();
+        };
+        if (consumesDemand) {
             putShapefile(m, "lmdDemandShp", cfg.getLmdDemandShapefile());
         }
         return m;
