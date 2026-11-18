@@ -517,3 +517,17 @@ def test_map_simplification_keeps_boards_within_the_size_budget():
     run = _metric_run(nodes)
     assert len(run) < 50
     assert len(json.dumps(run)) < 3000
+
+
+def test_simplify_latlon_m_rejects_swapped_lat_lon():
+    import pytest
+    pts = [(14.2, 51.4), (14.3, 51.5), (14.4, 51.4)]       # (lon, lat) by mistake
+    with pytest.raises(ValueError):
+        geometry.simplify_latlon_m(pts)
+
+
+def test_simplify_latlon_m_rejects_metric_coordinates():
+    import pytest
+    pts = [(5700000.0, 460000.0), (5700050.0, 460050.0), (5700100.0, 460000.0)]
+    with pytest.raises(ValueError):
+        geometry.simplify_latlon_m(pts)

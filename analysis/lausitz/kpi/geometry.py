@@ -15,7 +15,8 @@ tested functions for the v2 KPI dashboard maps (Plan D Tasks 5-7):
   namespace) MATSim network XML, restricted to a caller-supplied set of used
   links, batch-transformed EPSG:25832 -> EPSG:4326 via pyproj.
 - simplify_latlon_m(): metric Douglas-Peucker (what the maps use);
-  drop_collinear() / douglas_peucker(): the older degree-space helpers.
+  drop_collinear() / douglas_peucker(): older degree-space helpers, NOT used by the
+  maps any more (kept only for their own tests).
 - polyline_runs(): chains a per-vehicle link path into Leaflet-ready
   (lat, lon) point runs, breaking a new run wherever the link geometry is
   not spatially contiguous (this replaces the legacy Plotly `None`-
@@ -202,7 +203,8 @@ def load_link_geometry(network_gz, used_links):
 
 
 def drop_collinear(pts, eps=1e-6):
-    """Drop points that are (near-)exactly collinear with their neighbors.
+    """Not used by the maps any more (see simplify_latlon_m: it collapses a
+    turnaround). Drop points that are (near-)exactly collinear with their neighbors.
     `pts` = [(lon, lat), ...]. Keeps the first and last point always."""
     if len(pts) < 3:
         return list(pts)
@@ -233,7 +235,9 @@ def _perp_dist(pt, a, b):
 
 
 def douglas_peucker(pts, tol):
-    """Standard Douglas-Peucker polyline simplification. `pts` = [(lon, lat), ...]."""
+    """Standard Douglas-Peucker in the units of `pts` (degrees for lon/lat input), so
+    the tolerance is not a distance. Not used by the maps any more; they call
+    simplify_latlon_m. `pts` = [(lon, lat), ...]."""
     if len(pts) < 3:
         return list(pts)
 
@@ -254,7 +258,10 @@ def douglas_peucker(pts, tol):
 
 
 TF_INV = Transformer.from_crs("EPSG:4326", "EPSG:25832", always_xy=True)
-TF_BACK = Transformer.from_crs("EPSG:25832", "EPSG:4326", always_xy=True)
+
+
+PLAUSIBLE_LAT = (46.0, 56.0)
+PLAUSIBLE_LON = (5.0, 16.0)
 
 
 def simplify_latlon_m(pts, tol_m=5.0):
@@ -270,10 +277,14 @@ def simplify_latlon_m(pts, tol_m=5.0):
     if len(pts) < 3:
         return list(pts)
     for lat, lon in pts:
-        # (lat, lon) vs (lon, lat) swapped input would silently give nonsense metres
-        if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
-            raise ValueError("simplify_latlon_m expects (lat, lon) in EPSG:4326, got %r"
-                             % ((lat, lon),))
+        # A swapped (lon, lat) pair or metric coordinates would project to nonsense
+        # metres without any error (pyproj does not know what you meant), so the
+        # input must lie in this project's region (Lausitz and Hannover).
+        if not (PLAUSIBLE_LAT[0] <= lat <= PLAUSIBLE_LAT[1]
+                and PLAUSIBLE_LON[0] <= lon <= PLAUSIBLE_LON[1]):
+            raise ValueError("simplify_latlon_m expects (lat, lon) in EPSG:4326 within "
+                             "lat %s, lon %s, got %r"
+                             % (PLAUSIBLE_LAT, PLAUSIBLE_LON, (lat, lon)))
     xs, ys = TF_INV.transform([p[1] for p in pts], [p[0] for p in pts])
     kept = _dp_indices(list(zip(xs, ys)), tol_m)
     return [pts[i] for i in kept]
