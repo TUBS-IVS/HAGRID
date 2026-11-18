@@ -184,11 +184,13 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
                 // hands both the one modal calculator above, so ChiGateStats mixed lower-bound
                 // estimates into the per-segment minimum and counted surviving candidates twice.
                 // This replacement is the native provider with ONE change: the pre-filter gets its
-                // own gate on ChiGateStats.NO_OP. Same delegate, same χ, same floor -> same verdict
-                // and same cost in both stages, so the simulation is unchanged; only the record is.
+                // own gate on ChiGateStats#prefilterRecorder(), which keeps only the "segment was
+                // χ-blocked" fact (a pre-filter χ drop is a real χ block) and records no evaluations,
+                // attempts or detour values. Same delegate, same χ, same floor -> same verdict and
+                // same cost in both stages, so the simulation is unchanged; only the record is.
                 bindModal(DrtInsertionSearch.class).toProvider(modalProvider(getter ->
                         SplitStageExtensiveInsertionSearch.create(drtCfg, getter,
-                                () -> chiGate(getter, ChiGateStats.NO_OP)))).asEagerSingleton();
+                                () -> chiGate(getter, getter.get(ChiGateStats.class).prefilterRecorder())))).asEagerSingleton();
 
                 // Parcel-only pending queue: pax rejections stay native-immediate; parcels retry
                 // until the global maxRequestAge OR their own per-request delivery window (M5).

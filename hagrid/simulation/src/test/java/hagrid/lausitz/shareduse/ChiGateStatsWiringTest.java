@@ -81,13 +81,76 @@ class ChiGateStatsWiringTest {
     @Test
     @DisplayName("recordedEvaluations() equals the number of exact-stage parcel evaluations")
     void recordsExactStageOnly() throws Exception {
+        SharedUseRun run = runSharedUse(600.0);
+
+        assertThat(run.exactParcelEvaluations)
+                .as("positive control: the parcel must reach the exact stage at all")
+                .isPositive();
+        assertThat(run.stats.recordedEvaluations())
+                .as("the stats must record the exact-stage evaluations and nothing else"
+                        + " (more = pre-filter estimates leak in)")
+                .isEqualTo(run.exactParcelEvaluations);
+        assertThat(run.searchClasses)
+                .as("the replacement provider still builds MATSim's extensive search")
+                .containsExactly(NATIVE_SEARCH_CLASS);
+    }
+
+    @Test
+    @DisplayName("a segment whose candidates all die in the pre-filter still counts as chi-blocked")
+    void prefilterChiBlockCountsAsBlockedSegment() throws Exception {
+        // chi=0: every candidate of the one segment has a positive estimated drive detour (the
+        // delivery link is not the depot link), so the pre-filter's gate drops them all and the
+        // exact stage never sees the parcel. The simulation drops them BECAUSE of chi, so the
+        // segment must still read as chi-blocked (wasBlocked feeds
+        // segments_window_expired_chi_blocked in SharedUseKpiHandler).
+        SharedUseRun run = runSharedUse(0.0);
+        Id<Person> parcel = Id.createPersonId(SharedUse.PARCEL_PERSON_PREFIX + "test_1_B2C");
+
+        assertThat(run.exactParcelEvaluations)
+                .as("precondition: all candidates died in the pre-filter")
+                .isZero();
+        assertThat(run.stats.wasBlocked(parcel)).as("pre-filter chi drop is a chi block").isTrue();
+        assertThat(run.stats.blockedSegmentCount()).isEqualTo(1);
+        assertThat(run.stats.recordedEvaluations())
+                .as("but its estimates are not recorded as evaluations")
+                .isEqualTo(run.exactParcelEvaluations);
+        assertThat(run.stats.blockedAttempts())
+                .as("attempts are exact-stage only")
+                .isZero();
+        assertThat(run.stats.detourBySegment()).as("no detour row without an exact evaluation").isEmpty();
+    }
+
+    @Test
+    @DisplayName("the bridge class is pinned to drt 2025.0")
+    void drtVersionIsTheOneTheBridgeWasCheckedAgainst() throws Exception {
+        // SplitStageExtensiveInsertionSearch re-implements a package-private MATSim provider lambda
+        // (checked by javap against drt 2025.0). A MATSim bump must fail here so the bridge is
+        // re-checked instead of silently diverging from the native provider.
+        var props = new java.util.Properties();
+        try (var in = SelectiveInsertionSearchParams.class.getClassLoader().getResourceAsStream(
+                "META-INF/maven/org.matsim.contrib/drt/pom.properties")) {
+            assertThat(in).as("drt pom.properties on the classpath").isNotNull();
+            props.load(in);
+        }
+        assertThat(props.getProperty("version")).isEqualTo("2025.0");
+    }
+
+    private record SharedUseRun(ChiGateStats stats, long exactParcelEvaluations, List<String> searchClasses) {
+    }
+
+    private SharedUseRun runSharedUse(double chi) throws Exception {
         AtomicLong exactParcelEvaluations = new AtomicLong();
         List<String> searchClasses = new CopyOnWriteArrayList<>();
 
         Fixture fx = fixture(true);
+        // A parcel that never gets in is dropped from the retry queue past its window WITHOUT a
+        // rejection event and waits forever; without a hard end time the QSim would never stop.
+        fx.scenario.getConfig().qsim().setEndTime(30 * 3600.0);
+        fx.scenario.getConfig().qsim().setSimEndtimeInterpretation(
+                org.matsim.core.config.groups.QSimConfigGroup.EndtimeInterpretation.onlyUseEndtime);
         Controler controler = new Controler(fx.scenario);
         DrtConfigComposer.installModules(controler);
-        controler.addOverridingModule(new SharedUseModule(fx.drtCfg, 600.0));
+        controler.addOverridingModule(new SharedUseModule(fx.drtCfg, chi));
         // Controler-level QSim overrides are applied AFTER the ones installed from modules
         // (QSimProvider), so this spy wraps the production gate whatever it is wired into.
         controler.addOverridingQSimModule(
@@ -95,17 +158,8 @@ class ChiGateStatsWiringTest {
 
         controler.run();
 
-        ChiGateStats stats = controler.getInjector().getInstance(ChiGateStats.class);
-        assertThat(exactParcelEvaluations.get())
-                .as("positive control: the parcel must reach the exact stage at all")
-                .isPositive();
-        assertThat(stats.recordedEvaluations())
-                .as("the stats must record the exact-stage evaluations and nothing else"
-                        + " (more = pre-filter estimates leak in)")
-                .isEqualTo(exactParcelEvaluations.get());
-        assertThat(searchClasses)
-                .as("the replacement provider still builds MATSim's extensive search")
-                .containsExactly(NATIVE_SEARCH_CLASS);
+        return new SharedUseRun(controler.getInjector().getInstance(ChiGateStats.class),
+                exactParcelEvaluations.get(), searchClasses);
     }
 
     @Test
@@ -122,6 +176,9 @@ class ChiGateStatsWiringTest {
 
         controler.run();
 
+        // Not a check of our code (SharedUseModule is not installed here): it pins
+        // NATIVE_SEARCH_CLASS to what MATSim itself builds, so the shared-use test above compares
+        // against the real native class and not against a typo.
         assertThat(searchClasses).containsExactly(NATIVE_SEARCH_CLASS);
         assertThat(costCalculatorClasses).singleElement().asString()
                 .doesNotContain(ChiGateInsertionCostCalculator.class.getSimpleName());
@@ -172,6 +229,32 @@ class ChiGateStatsWiringTest {
         assertThat(ChiGateStats.NO_OP.recordedEvaluations()).isZero();
         assertThat(ChiGateStats.NO_OP.blockedAttempts()).isZero();
         assertThat(ChiGateStats.NO_OP.blockedSegmentCount()).isZero();
+    }
+
+    @Test
+    @DisplayName("prefilterRecorder: same verdict, marks blocked segments, records nothing else")
+    void prefilterRecorderKeepsOnlyTheBlockedSegmentFact() {
+        DvrpLoadType loadType = new IntegersLoadType("passengers", "parcels");
+        InsertionCostCalculator delegate = (req, ins, d) -> 17.0 + d.getTotalTimeLoss();
+        Id<Person> parcelId = Id.createPersonId("parcel_x_1_B2C");
+        DrtRequest parcel = DrtRequest.newBuilder().id(Id.create("r1", Request.class))
+                .passengerIds(List.of(parcelId)).mode("drt")
+                .load(DvrpLoadType.fromArray(loadType, 0, 3)).build();
+        ChiGateStats shared = new ChiGateStats();
+        var exact = new ChiGateInsertionCostCalculator(delegate, 600.0, loadType, 60.0, new ChiGateStats());
+        var prefilter = new ChiGateInsertionCostCalculator(delegate, 600.0, loadType, 60.0,
+                shared.prefilterRecorder());
+
+        for (DetourTimeInfo d : new DetourTimeInfo[]{detour(90, 360), detour(90, 2000)}) {
+            assertThat(prefilter.calculate(parcel, null, d)).isEqualTo(exact.calculate(parcel, null, d));
+        }
+        assertThat(shared.wasBlocked(parcelId)).as("the 2000 s candidate was blocked").isTrue();
+        assertThat(shared.blockedSegmentCount()).isEqualTo(1);
+        assertThat(shared.blockedAttempts()).isZero();
+        assertThat(shared.recordedEvaluations()).isZero();
+        assertThat(shared.detourBySegment()).isEmpty();
+        shared.reset();
+        assertThat(shared.wasBlocked(parcelId)).as("reset clears pre-filter blocks too").isFalse();
     }
 
     // --- spy / probes ---

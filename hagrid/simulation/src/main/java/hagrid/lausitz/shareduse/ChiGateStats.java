@@ -49,6 +49,32 @@ import java.util.concurrent.atomic.AtomicLong;
  * by person (it resolves each request's person to read its delivery window), so keying here by
  * person lets the attribution join happen without a second lookup table.
  *
+ * <p><b>Which stage feeds which counter (Audit SU-02, rev. 2026-11-18).</b> MATSim's extensive
+ * insertion search calls the cost calculator twice per candidate: once in the pre-filter with
+ * admissible (free-flow, optimistic) detour estimates and once in the exact stage with routed
+ * detours. {@link SharedUseModule} gives each stage its own gate — identical verdict and cost —
+ * but different recorders:
+ * <ul>
+ *   <li><b>exact stage</b> → this instance: everything.</li>
+ *   <li><b>pre-filter</b> → {@link #prefilterRecorder()}: ONLY the segment-level "was blocked"
+ *       fact. A candidate the pre-filter drops because its estimate exceeds χ is really dropped
+ *       by the simulation because of χ, so it is a χ block; but its estimate is not a
+ *       measurement and the candidate, if it survives, is evaluated again in the exact stage.</li>
+ * </ul>
+ * Hence:
+ * <ul>
+ *   <li>{@code chi_blocked_segments}, {@link #wasBlocked} and with it
+ *       {@code segments_window_expired_chi_blocked} — exact stage AND pre-filter blocks
+ *       (a segment whose candidates all die in the pre-filter still counts as χ-blocked);</li>
+ *   <li>{@code chi_blocked_insertion_attempts}, {@link #recordedEvaluations()} and the
+ *       per-segment minimum detour / evaluation count ({@link #detourBySegment()}, the detour
+ *       CSV) — exact stage ONLY. A segment that never reached the exact stage has no detour
+ *       row.</li>
+ * </ul>
+ * Before this revision both stages fed every counter: attempts and evaluations were counted
+ * up to twice and the minimum mixed optimistic estimates with routed detours, so those three
+ * are not comparable with older runs; {@code chi_blocked_segments} is.
+ *
  * <p><b>Thread-safety.</b> The DRT insertion search may evaluate candidates on a pool
  * (parallel insertion providers / detour path calculators), so both counters are concurrent.
  * The read side ({@link SharedUseKpiHandler}) only reads at iteration end / shutdown, when no
@@ -61,37 +87,52 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class ChiGateStats {
 
     /**
-     * A recorder that discards everything (Audit SU-02, METHODS-LOG 2.35 follow-up). MATSim's
-     * extensive insertion search calls the cost calculator TWICE per candidate: once in the
-     * pre-filter with admissible (free-flow, optimistic) detour estimates and once in the exact
-     * stage with routed detours. Only the exact stage is the measurement; the pre-filter's values
-     * are lower-bound estimates of a different quantity. {@link SharedUseModule} therefore hands
-     * the pre-filter a gate on this instance — same decision, same cost, no record.
-     *
-     * <p>Consequence for the counters: a candidate the pre-filter already rejects (its optimistic
-     * detour exceeds χ, or the delegate's constraints fail on the estimate) never reaches the exact
-     * stage and is not recorded at all. {@code chi_blocked_*} and the per-segment minimum describe
-     * the exact stage only.
+     * A recorder that discards everything. For tests and for a gate whose record nobody reads;
+     * production wiring uses {@link #prefilterRecorder()} for the pre-filter, not this.
      */
-    static final ChiGateStats NO_OP = new ChiGateStats(false);
+    static final ChiGateStats NO_OP = new ChiGateStats(Role.NO_OP, null);
 
-    private final boolean recording;
+    /** Which stage this instance records for; see the class doc, "Which stage feeds which counter". */
+    private enum Role { RECORDING, PREFILTER, NO_OP }
+
+    private final Role role;
+    /** For PREFILTER: the recording instance whose blocked-segment set it feeds. */
+    private final ChiGateStats target;
+    /** For RECORDING: its pre-filter view, created once so every QSim reuses it. */
+    private final ChiGateStats prefilter;
     private final AtomicLong blockedAttempts = new AtomicLong();
     private final Set<Id<Person>> blockedSegments = ConcurrentHashMap.newKeySet();
     private final Map<Id<Person>, SegmentDetour> detourBySegment = new ConcurrentHashMap<>();
 
     /** The recording instance; Guice builds the controller-scope singleton through this. */
     public ChiGateStats() {
-        this(true);
+        this(Role.RECORDING, null);
     }
 
-    private ChiGateStats(boolean recording) {
-        this.recording = recording;
+    private ChiGateStats(Role role, ChiGateStats target) {
+        this.role = role;
+        this.target = target;
+        this.prefilter = role == Role.RECORDING ? new ChiGateStats(Role.PREFILTER, this) : null;
+    }
+
+    /**
+     * The recorder for the extensive search's pre-filter gate: marks blocked SEGMENTS in this
+     * instance, records nothing else (see the class doc, "Which stage feeds which counter").
+     */
+    ChiGateStats prefilterRecorder() {
+        if (prefilter == null) {
+            throw new IllegalStateException("prefilterRecorder() exists only on a recording instance");
+        }
+        return prefilter;
     }
 
     /** Called by the gate on every insertion evaluation it declares infeasible. */
     void recordBlocked(Id<Person> parcelPersonId) {
-        if (!recording) {
+        if (role == Role.PREFILTER) {
+            target.blockedSegments.add(parcelPersonId); // segment fact only, no attempt count
+            return;
+        }
+        if (role == Role.NO_OP) {
             return;
         }
         blockedAttempts.incrementAndGet();
@@ -139,8 +180,8 @@ public final class ChiGateStats {
      * has seen its best candidate.
      */
     void recordEvaluation(Id<Person> parcelPersonId, int parcels, double detourOnly) {
-        if (!recording) {
-            return;
+        if (role != Role.RECORDING) {
+            return; // pre-filter estimates are not measurements (SU-02)
         }
         detourBySegment.computeIfAbsent(parcelPersonId, id -> new SegmentDetour(parcels))
                 .record(detourOnly);

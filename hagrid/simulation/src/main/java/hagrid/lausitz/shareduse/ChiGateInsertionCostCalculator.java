@@ -104,8 +104,9 @@ public final class ChiGateInsertionCostCalculator implements InsertionCostCalcul
 
     /**
      * @param stats where this gate records its evaluations: the shared controller-scope
-     *        {@link ChiGateStats} for the exact insertion stage, {@link ChiGateStats#NO_OP} for the
-     *        extensive search's pre-filter (see {@link SharedUseModule}). Recording never changes
+     *        {@link ChiGateStats} for the exact insertion stage, its
+     *        {@code prefilterRecorder()} for the extensive search's pre-filter (see
+     *        {@link SharedUseModule}). Recording never changes
      *        the verdict or the returned cost.
      * @param minStopDurationSeconds the floor {@code MinimumStopDurationAdapter} applies to every
      *        stop — MUST be the value {@link SharedUseModule} hands that adapter
@@ -119,8 +120,8 @@ public final class ChiGateInsertionCostCalculator implements InsertionCostCalcul
         this.delegate = delegate;
         this.chiThreshold = chiThreshold;
         this.minStopDurationSeconds = minStopDurationSeconds;
-        // ChiGateStats.NO_OP for the extensive search's pre-filter, the shared controller-scope
-        // instance for the exact stage (SharedUseModule, Audit SU-02). Never null: a null here
+        // The shared controller-scope instance for the exact stage, its prefilterRecorder() for the
+        // extensive search's pre-filter (SharedUseModule, Audit SU-02). Never null: a null here
         // would only surface as an NPE on the first parcel evaluation, mid-mobsim.
         this.stats = Objects.requireNonNull(stats, "stats (use ChiGateStats.NO_OP to discard)");
         this.parcelDimensionIndex = loadType.getDimensions().indexOf(PARCEL_DIMENSION);
