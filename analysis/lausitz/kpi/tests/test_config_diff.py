@@ -72,3 +72,29 @@ def test_a_different_scenario_is_still_a_difference(tmp_path):
                  .replace("/carriers/", "/carriers_alt/"), encoding="utf-8")
     assert [k for k, _, _ in config_diff.diff(a, b)["real"]] == [
         "freightCarriers/carriersFile"]
+
+
+@pytest.mark.parametrize("tag_a,tag_b,expect", [
+    ("170v2", "300v2", [("run name/sweep_capacity", ["170"], ["300"])]),
+    ("50v2_l", "300v2", [("run name/sweep_capacity", ["50"], ["300"])]),
+    ("170v2", "170v3", []),            # replicate series, same capacity
+])
+def test_hannover_sweep_capacity_shows_although_the_run_tag_is_normalised(
+        tmp_path, tag_a, tag_b, expect):
+    """The Hannover sweep parameter (legacy vehicle capacity) is not in the MATSim
+    config; it only lives in the run tag, which TAG_RE normalises away. Two runs 170
+    parcels apart used to compare IDENTICAL."""
+    a = tmp_path / "a.xml"
+    b = tmp_path / "b.xml"
+    a.write_text(_RUN_CFG.format(run="BASECASE_13052025_%s_iter150_jsprit1000" % tag_a,
+                                 suffix="_x"), encoding="utf-8")
+    b.write_text(_RUN_CFG.format(run="BASECASE_13052025_%s_iter150_jsprit1000" % tag_b,
+                                 suffix="_x"), encoding="utf-8")
+    assert config_diff.diff(a, b)["real"] == expect
+
+
+def test_a_tag_without_a_capacity_adds_no_sweep_row(tmp_path):
+    a = tmp_path / "a.xml"
+    a.write_text(_RUN_CFG.format(run="BASECASE_13052025_poc", suffix="_x"),
+                 encoding="utf-8")
+    assert "run name/sweep_capacity" not in config_diff.params(a)

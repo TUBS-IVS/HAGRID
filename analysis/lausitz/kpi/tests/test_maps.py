@@ -453,3 +453,67 @@ def test_lmd_stays_empty_dict_when_fev_not_supplied(tmp_path):
                                 carriers=carriers, excluded=set())
 
     assert data["lmd"] == {}
+
+
+# --- A17 (audit RND-02): metric Douglas-Peucker, turnarounds stay visible ---
+
+def _geo_from_metric(nodes):
+    """{link_id: LinkGeo} for a chain of EPSG:25832 node coordinates, built the
+    way load_link_geometry does it (WGS84, 5 decimals), plus the link-id path."""
+    link_geo, path = {}, []
+    for i in range(len(nodes) - 1):
+        (fx, fy), (tx, ty) = nodes[i], nodes[i + 1]
+        flon, flat = geometry.TF.transform(fx, fy)
+        tlon, tlat = geometry.TF.transform(tx, ty)
+        link_geo["k%d" % i] = geometry.LinkGeo(
+            round(flon, 5), round(flat, 5), round(tlon, 5), round(tlat, 5),
+            ((tx - fx) ** 2 + (ty - fy) ** 2) ** 0.5)
+        path.append(("k%d" % i, 0))
+    return link_geo, path
+
+
+def _metric_run(nodes):
+    link_geo, path = _geo_from_metric(nodes)
+    runs = maps._polyline_runs(path, link_geo)
+    assert len(runs) == 1
+    return runs[0]
+
+
+def test_map_line_out_and_back_keeps_the_turnaround():
+    """A dead-end spur driven there and back on the same street: both ends of
+    the polyline are the same point, so a naive collinearity drop collapses the
+    whole spur to a dot. The far point (the turnaround) must stay."""
+    x0, y0 = 460000.0, 5700000.0
+    nodes = [(x0, y0), (x0 + 400, y0), (x0 + 800, y0),
+             (x0 + 400, y0), (x0, y0)]
+    run = _metric_run(nodes)
+    far_lat, far_lon = (round(v, 5) for v in
+                        reversed(geometry.TF.transform(x0 + 800, y0)))
+    assert [far_lat, far_lon] in run
+    assert len(run) == 3                     # start, turnaround, back at start
+
+
+def test_map_line_keeps_a_right_angle_between_50_m_links():
+    x0, y0 = 460000.0, 5700000.0
+    run = _metric_run([(x0, y0), (x0 + 50, y0), (x0 + 50, y0 + 50)])
+    assert len(run) == 3
+
+
+def test_map_line_drops_a_sub_tolerance_wiggle_and_collinear_points():
+    x0, y0 = 460000.0, 5700000.0
+    nodes = [(x0 + 100 * i, y0 + (2.0 if i % 2 else 0.0)) for i in range(11)]
+    run = _metric_run(nodes)                 # 2 m wiggle < 5 m tolerance
+    assert len(run) == 2
+
+
+def test_map_simplification_keeps_boards_within_the_size_budget():
+    """A dense street polyline (a point every 20 m, 1 m lateral noise, 20 km)
+    must collapse to a small fraction; a regression to the old 1e-5-degree
+    (~1 m) tolerance keeps nearly every point."""
+    import random
+    rnd = random.Random(7)
+    x0, y0 = 460000.0, 5700000.0
+    nodes = [(x0 + 20.0 * i, y0 + rnd.uniform(-1.0, 1.0)) for i in range(1000)]
+    run = _metric_run(nodes)
+    assert len(run) < 50
+    assert len(json.dumps(run)) < 3000

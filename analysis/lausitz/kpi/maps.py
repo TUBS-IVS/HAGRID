@@ -5,7 +5,7 @@ is data-layer only -- no rendering, no JS.
 
 build_map_data() assembles:
   - drt.vehicles: per-vehicle tour polylines, bucketed by occupancy level
-    (reuses geometry.py's polyline_runs/drop_collinear/douglas_peucker --
+    (reuses geometry.py's polyline_runs/simplify_latlon_m --
     Task 4/5), plus per-vehicle numbered pickup/dropoff stops.
   - drt.pu / drt.do: fleet-wide pickup/dropoff points of the PASSENGER legs,
     the source of the "Heatmap Einstiege/Ausstiege" layers (optionally
@@ -35,7 +35,7 @@ build_map_data() assembles:
         carrier's tours -- a vehicle with no carrier match (e.g. a shared
         drt_freight_* vehicle) is not a real LMD tour and is omitted
         entirely; `excluded` vehicles are omitted too. runs reuse the same
-        polyline_runs/drop_collinear/douglas_peucker chain as drt.vehicles.
+        polyline_runs/simplify_latlon_m chain as drt.vehicles.
         A matched vehicle whose links all lack geometry keeps runs: [].
       - stops: order-based zip of a tour's service-start times to its
         service capacityDemands (same demand-lookup default of 1 as
@@ -67,6 +67,10 @@ TF = Transformer.from_crs("EPSG:25832", "EPSG:4326", always_xy=True)
 
 DEFAULT_CAP = 8
 HOYERSWERDA_CENTER = [51.44, 14.24]
+# Douglas-Peucker tolerance of the map polylines, in metres (audit RND-02). Keeps
+# the boards under the size budget, and a dead-end spur driven there and back
+# stays visible (the old collinearity drop collapsed it to a dot).
+MAP_TOLERANCE_M = 5.0
 
 
 # --------------------------------------------------------------- vehicles
@@ -76,7 +80,7 @@ def _polyline_runs(subpath, link_geo):
     occupancy and usage bucketings below cannot drift apart."""
     runs = []
     for run in geometry.polyline_runs(subpath, link_geo or {}):
-        simplified = geometry.douglas_peucker(geometry.drop_collinear(run), 1e-5)
+        simplified = geometry.simplify_latlon_m(run, MAP_TOLERANCE_M)
         if simplified:
             runs.append([[round(lat, 5), round(lon, 5)] for lat, lon in simplified])
     return runs
@@ -356,8 +360,8 @@ def _lmd_tours(fev, carriers, excluded, link_geo):
     """One entry per freight vehicle that resolves to a (provider, carrier)
     via `_evid_lookup` -- an unmatched vehicle (e.g. a shared drt_freight_*
     id) is not a real LMD tour and is omitted. `excluded` vehicles are
-    omitted too. runs reuse the same polyline_runs/drop_collinear/
-    douglas_peucker chain as the DRT vehicles layer; a matched vehicle whose
+    omitted too. runs reuse the same polyline_runs/
+    simplify_latlon_m chain as the DRT vehicles layer; a matched vehicle whose
     links are all absent from link_geo keeps runs: []."""
     lookup = _evid_lookup(carriers)
     link_geo = link_geo or {}
@@ -371,7 +375,7 @@ def _lmd_tours(fev, carriers, excluded, link_geo):
         prov, carrier_id = resolved
         runs = []
         for run in geometry.polyline_runs(path, link_geo):
-            simplified = geometry.douglas_peucker(geometry.drop_collinear(run), 1e-5)
+            simplified = geometry.simplify_latlon_m(run, MAP_TOLERANCE_M)
             if simplified:
                 runs.append([[round(lat, 5), round(lon, 5)] for lat, lon in simplified])
         tours.append({"veh": veh, "provider": prov, "carrier": carrier_id, "runs": runs})

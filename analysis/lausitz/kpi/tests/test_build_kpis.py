@@ -457,3 +457,29 @@ def test_rebuild_drops_conditional_outputs_this_build_did_not_write(tmp_path):
     # ... but does have freight, so THIS build's provider file stays
     assert (out / "kpis_provider.csv").exists()
     assert "OLD_BUILD" not in (out / "kpi_dashboard.html").read_text(encoding="utf-8")
+
+
+def test_build_with_caches_but_without_the_events_file_still_has_event_kpis(tmp_path):
+    """A pruned run (output_events deleted, caches kept) must still deliver the
+    event-derived KPIs from the caches; the same build must not fall back to the
+    no-events shape (audit sec. 7.3)."""
+    d = _make_mini_events_run(tmp_path)
+    full = build(d, no_events=False, out_dir=tmp_path / "out_full")
+    assert (d / "MINI.drt_events_filtered.txt").exists()
+    (d / "MINI.output_events.xml.gz").unlink()
+
+    pruned = build(d, no_events=False, out_dir=tmp_path / "out_pruned")
+
+    def event_rows(out):
+        rows = [ln.split(";") for ln in
+                (out / "kpis_long.csv").read_text(encoding="utf-8").splitlines()[1:]]
+        return {(r[4], r[5]): r[6] for r in rows}
+    full_rows, pruned_rows = event_rows(full), event_rows(pruned)
+    assert ("drt", "drt_tour_distance") in full_rows or any(
+        k[1].startswith(("drt_", "parcels_")) for k in full_rows), full_rows
+    assert pruned_rows == full_rows
+    # the distribution series built from the event caches survive too
+    dist = lambda out: (out / "kpi_distributions.csv").read_text(encoding="utf-8")
+    assert dist(pruned) == dist(full)
+    assert ";meta;event_stream_missing;" not in (
+        (pruned / "kpis_long.csv").read_text(encoding="utf-8"))

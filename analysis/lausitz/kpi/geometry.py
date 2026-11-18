@@ -14,7 +14,8 @@ tested functions for the v2 KPI dashboard maps (Plan D Tasks 5-7):
 - load_link_geometry(): streaming ET.iterparse over the (gzipped, no-
   namespace) MATSim network XML, restricted to a caller-supplied set of used
   links, batch-transformed EPSG:25832 -> EPSG:4326 via pyproj.
-- drop_collinear() / douglas_peucker(): polyline simplification helpers.
+- simplify_latlon_m(): metric Douglas-Peucker (what the maps use);
+  drop_collinear() / douglas_peucker(): the older degree-space helpers.
 - polyline_runs(): chains a per-vehicle link path into Leaflet-ready
   (lat, lon) point runs, breaking a new run wherever the link geometry is
   not spatially contiguous (this replaces the legacy Plotly `None`-
@@ -250,6 +251,51 @@ def douglas_peucker(pts, tol):
         right = douglas_peucker(pts[index:], tol)
         return left[:-1] + right
     return [a, b]
+
+
+TF_INV = Transformer.from_crs("EPSG:4326", "EPSG:25832", always_xy=True)
+TF_BACK = Transformer.from_crs("EPSG:25832", "EPSG:4326", always_xy=True)
+
+
+def simplify_latlon_m(pts, tol_m=5.0):
+    """Douglas-Peucker with a tolerance in METRES. `pts` = [(lat, lon), ...] in
+    EPSG:4326 (the polyline_runs output). The points are projected to EPSG:25832
+    first, so `tol_m` is a real distance (a degree tolerance is ~1 m north-south
+    but ~0.6 m east-west at this latitude). Returns [(lat, lon), ...].
+
+    Unlike drop_collinear this keeps a turnaround: a spur driven there and back
+    starts and ends in the same point, and every point is "collinear" with the
+    chord of zero length -- DP instead keeps the far point as soon as it is more
+    than `tol_m` from the chord."""
+    if len(pts) < 3:
+        return list(pts)
+    for lat, lon in pts:
+        # (lat, lon) vs (lon, lat) swapped input would silently give nonsense metres
+        if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+            raise ValueError("simplify_latlon_m expects (lat, lon) in EPSG:4326, got %r"
+                             % ((lat, lon),))
+    xs, ys = TF_INV.transform([p[1] for p in pts], [p[0] for p in pts])
+    kept = _dp_indices(list(zip(xs, ys)), tol_m)
+    return [pts[i] for i in kept]
+
+
+def _dp_indices(xy, tol):
+    """Indices kept by Douglas-Peucker over metric points (iterative: a long
+    tour must not hit the recursion limit)."""
+    keep = {0, len(xy) - 1}
+    stack = [(0, len(xy) - 1)]
+    while stack:
+        lo, hi = stack.pop()
+        dmax, index = 0.0, None
+        for i in range(lo + 1, hi):
+            d = _perp_dist(xy[i], xy[lo], xy[hi])
+            if d > dmax:
+                dmax, index = d, i
+        if index is not None and dmax > tol:
+            keep.add(index)
+            stack.append((lo, index))
+            stack.append((index, hi))
+    return sorted(keep)
 
 
 def polyline_runs(path, link_geo):
