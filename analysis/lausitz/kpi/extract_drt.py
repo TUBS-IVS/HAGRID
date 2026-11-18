@@ -62,7 +62,9 @@ See METHODS-LOG 2.14.
 `meta/fleet_file_missing` was moved out of that same branch for the same reason
 (backlog parking P1) -- see `_fleet_file_rows`.
 """
+import gzip
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pandas as pd
@@ -71,6 +73,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "drt-headline"))
 import drt_service_time  # noqa: E402
 
 from common import row  # noqa: E402
+import pax_only  # noqa: E402
 import revenue  # noqa: E402
 
 #: Name of the meta provenance row emitted on a 1d Modular run. Mirrors
@@ -155,6 +158,86 @@ _MARKER_SOURCE = (
 )
 
 
+def _modal_share_rows(trips, modestats_file):
+    """`modal_share_*` for EVERY arm from one source: output_trips without parcel
+    persons (audit KPI-02). Baseline has none, 1c/1d carry parcel_ persons whose single
+    trip is always `drt`; the shares are recomputed together so they sum to 1. Where
+    parcel persons exist the old all-persons set stays visible as `*_incl_parcels`.
+
+    modestats is the fallback only for a trips file without person/main_mode columns
+    (reduced fixtures). Why modestats and output_trips differ even without parcels
+    (b120rgs drt 0.061139 vs 0.060789): modestats counts the PLANNED trips of the
+    selected plans (144458), output_trips only the trips that were completed in the
+    mobsim (144351); the 107 missing are the unfinished trips of the 38
+    `stuckAndAbort` agents (30 of them on drt, 0 on car/bike -- car/bike counts match
+    exactly). See METHODS-LOG."""
+    if "main_mode" in trips.columns and len(trips):
+        pax, parcels = pax_only.split_parcels(trips, "person")
+        if len(pax):
+            out = [row("system", "modal_share_" + str(m), float(v), "share",
+                       "output_trips (no parcel persons)")
+                   for m, v in pax["main_mode"].value_counts(normalize=True).items()]
+            if len(parcels):
+                out += [row("system", "modal_share_" + str(m) + pax_only.INCL_SUFFIX,
+                            float(v), "share", "output_trips (incl. parcel persons)")
+                        for m, v in trips["main_mode"].value_counts(normalize=True).items()]
+            return out
+    ms = pd.read_csv(modestats_file, sep=";").iloc[-1]
+    return [row("system", "modal_share_" + m, float(ms[m]), "share", "modestats")
+            for m in ms.index if m != "iteration"]
+
+
+def _route_modes(schedule_file):
+    """{(transit_line, transit_route): transportMode} from output_transitSchedule.xml.gz."""
+    out = {}
+    with gzip.open(schedule_file, "rb") as f:
+        line = route = None
+        for ev, el in ET.iterparse(f, events=("start", "end")):
+            tag = el.tag.rsplit("}", 1)[-1]
+            if ev == "start" and tag == "transitLine":
+                line = el.get("id")
+            elif ev == "start" and tag == "transitRoute":
+                route = el.get("id")
+            elif ev == "end" and tag == "transportMode":
+                out[(line, route)] = (el.text or "").strip()
+            elif ev == "end" and tag == "transitRoute":
+                el.clear()
+    return out
+
+
+def _rail_feed_rows(trips, legs_file, schedule_file):
+    """`rail_trips_drt_fed_share` (audit KPI-07/RND-13): numerator and denominator count
+    only trips with at least one RAIL leg, not every pt-main trip (a bus trip is no
+    "Bahnweg"). A leg is rail when its (transit_line, transit_route) resolves to
+    transportMode rail in the run's own schedule. Without output_legs (all v1 runs)
+    the schedule decides: rail-only (or missing, reduced fixtures) -> `modes` contains
+    pt is exact; a schedule with other modes -> no row, a wrong share is worse than none."""
+    if legs_file.exists() and schedule_file.exists():
+        route_mode = _route_modes(schedule_file)
+        legs = pd.read_csv(legs_file, sep=";")
+        pt = legs[legs["mode"] == "pt"]
+        is_rail = [route_mode.get((l, r)) == "rail"
+                   for l, r in zip(pt["transit_line"], pt["transit_route"])]
+        rail_ids = set(pt.loc[is_rail, "trip_id"])
+        drt_ids = set(legs.loc[legs["mode"] == "drt", "trip_id"])
+        total = len(rail_ids)
+        fed = len(rail_ids & drt_ids)
+        src = "output_legs + transitSchedule"
+    else:
+        if schedule_file.exists() and set(_route_modes(schedule_file).values()) != {"rail"}:
+            return []
+        rail = trips[trips["modes"].str.contains("pt", na=False)]
+        total = len(rail)
+        fed = int(rail["modes"].str.contains("drt", na=False).sum())
+        src = "output_trips (pt proxy, rail-only schedule)"
+    return [
+        row("channel", "rail_trips_total", total, "trips", src),
+        row("channel", "rail_trips_drt_fed", fed, "trips", src),
+        row("channel", "rail_trips_drt_fed_share", (fed / total) if total else 0.0,
+            "share", src),
+    ]
+
+
 def extract(run_dir, prefix, fleet_file=None, recon=None, modular=False,
             revenue_source=None):
     """`revenue_source`: None -> no fare-revenue rows (direct callers that
@@ -213,21 +296,17 @@ def extract(run_dir, prefix, fleet_file=None, recon=None, modular=False,
         row("passenger", "sharing_factor", float(sh["sharingFactor"]), "ratio", "drt_sharing_metrics"),
     ]
 
-    ms = pd.read_csv(p(".modestats.csv"), sep=";").iloc[-1]
-    for mode in [c for c in ms.index if c != "iteration"]:
-        rows.append(row("system", "modal_share_" + mode, float(ms[mode]), "share", "modestats"))
-
     trips = pd.read_csv(p(".output_trips.csv.gz"), sep=";")
+    rows += _modal_share_rows(trips, p(".modestats.csv"))
+
     drt_trips = trips[trips["modes"].str.contains("drt", na=False)]
     feeder = drt_trips["modes"].str.contains("pt", na=False)
-    pt_trips = trips[trips["main_mode"] == "pt"]
     rows += [
         row("channel", "drt_feeder_trips", int(feeder.sum()), "trips", "output_trips"),
         row("channel", "drt_feeder_share",
             float(feeder.mean()) if len(drt_trips) else 0.0, "share", "computed"),
-        row("channel", "rail_trips_drt_fed_share",
-            (int(feeder.sum()) / len(pt_trips)) if len(pt_trips) else 0.0, "share", "computed"),
     ]
+    rows += _rail_feed_rows(trips, p(".output_legs.csv.gz"), p(".output_transitSchedule.xml.gz"))
 
     # Review C1: independent of whether the event path ran at all -- the
     # contamination is a fact about which CSVs this RUN wrote (a

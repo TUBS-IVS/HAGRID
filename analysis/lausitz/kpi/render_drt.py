@@ -292,15 +292,16 @@ def _tiles(data):
                         tip="Summe der STOP-Task-Zeiten (Ein-/Ausstieg an Pickup/"
                             "Dropoff) ueber die Flotte, aus Event-Rekonstruktion."))
 
-    # 20. Feeder-Fahrten [sub: drt_feeder_share]
-    v = _kpi(kpis, "drt_feeder_trips")
+    # 20. Bahnwege mit DRT-Zubringer [sub: rail_trips_drt_fed_share] (audit KPI-07/RND-13:
+    # Nenner nur Wege mit Bahn-Etappe, nicht alle pt-Wege)
+    v = _kpi(kpis, "rail_trips_drt_fed")
     if v is not None:
-        share = _kpi(kpis, "drt_feeder_share")
-        sub = (_fmt_pct(share) + " Feeder-Anteil") if share is not None else ""
-        t.append(_tile(_fmt_de(v), "Feeder-Fahrten", sub,
-                        tip="DRT-Fahrt in einem Weg mit Bahn-Anschluss (modes enthaelt "
-                            "pt; Fahrplan ist rail-only). Kein Kettennachweis am "
-                            "Bahnsteig - Naehe-Proxy."))
+        share = _kpi(kpis, "rail_trips_drt_fed_share")
+        sub = (_fmt_pct(share) + " der Bahnwege") if share is not None else ""
+        t.append(_tile(_fmt_de(v), "Bahnwege mit DRT-Zubringer", sub,
+                        tip="Wege mit mindestens einer Bahn-Etappe (Linie ueber den "
+                            "Fahrplan des Laufs aufgeloest), die auch eine DRT-Etappe "
+                            "enthalten. Kein Kettennachweis am Bahnsteig - Naehe-Proxy."))
 
     # 21. Kosten -- unified model (Lausitz) or the legacy placeholder (Hannover).
     # Only ever ONE cost tile: showing both would put two different euro

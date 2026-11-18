@@ -297,3 +297,12 @@ def test_feeder_toggle_spans_0_23():
     cfg_a = parts[2]
     assert cfg_a["data"]["labels"] == list(range(24))
     assert len(cfg_a["data"]["datasets"][0]["data"]) == 24
+
+
+def test_feeder_tile_is_labelled_rail_trips_with_drt_feeder():
+    """Audit KPI-07/RND-13: the tile counts rail trips only, and says so."""
+    rows = [{"kpi_group": "channel", "kpi_name": n, "value": v, "unit": "", "source": ""}
+            for n, v in [("rail_trips_drt_fed", 12), ("rail_trips_drt_fed_share", 0.25)]]
+    html, js = render_drt.build_tab(_data(rows), uid="drt")
+    assert "Bahnwege mit DRT-Zubringer" in html
+    assert "der Bahnwege" in html

@@ -162,24 +162,15 @@ def extract(run_dir, prefix, streams=None):
                     float(pax["waitTime"].mean()), "s", "output_drt_legs pax-filter"),
                 row("passenger", "wait_median_pax_only",
                     float(pax["waitTime"].median()), "s", "output_drt_legs pax-filter"),
-                # NB estimator caveat: MATSim's own wait_p95 / percentage_WT_below_*
-                # come from its internal accumulators; these are pandas
-                # re-derivations over the same served-leg population. Measured
-                # on parcel-free runs (b120rgs, d1d_f130_d30 s2337/s3337):
-                # wait_p95 is identical. The two shares are NOT the same
-                # estimator: this module counts `<=` the threshold, MATSim's
-                # percentage_WT_below_* counts `<`, so the rows here sit
-                # 3.3e-4 .. 8.8e-4 above MATSim's (b120rgs: +8.8e-4 at 10 min,
-                # +6.6e-4 at 15 min -- the rides waiting exactly 600 / 900 s).
-                # That is far below the parcel contamination they replace
-                # (1.6e-2 / 2.7e-2 on d1c_f140_c900 s1337), and the `source` column
-                # keeps the basis switch visible in kpis_long.csv.
+                # NB estimator: pandas re-derivation over the same served-leg population as
+                # MATSim's percentage_WT_below_*; both count STRICTLY below the threshold
+                # (`<`, audit KPI-03), so a ride waiting exactly 600 / 900 s is in neither.
                 row("passenger", "wait_p95_pax_only",
                     float(pax["waitTime"].quantile(0.95)), "s", "output_drt_legs pax-filter"),
                 row("passenger", "wait_below_10min_pax_only",
-                    float((pax["waitTime"] <= 600).mean()), "share", "output_drt_legs pax-filter"),
+                    float((pax["waitTime"] < 600).mean()), "share", "output_drt_legs pax-filter"),
                 row("passenger", "wait_below_15min_pax_only",
-                    float((pax["waitTime"] <= 900).mean()), "share", "output_drt_legs pax-filter"),
+                    float((pax["waitTime"] < 900).mean()), "share", "output_drt_legs pax-filter"),
             ]
             if "inVehicleTravelTime" in legs.columns:
                 rows.append(row("passenger", "in_vehicle_time_mean_pax_only",
@@ -199,7 +190,6 @@ def extract(run_dir, prefix, streams=None):
                                          "ratio", "output_drt_legs pax-filter"))
 
     rows += _rejection_rows(run_dir, prefix, pax_rides)
-    rows += _modal_share_rows(run_dir, prefix)
     rows += _district_rows(run_dir, prefix)
     return rows
 
@@ -290,32 +280,6 @@ def _rejection_rows(run_dir, prefix, pax_rides):
                         pax_rejections / max(1, pax_rides + pax_rejections),
                         "share", "computed(output_drt_rejections pax-filter)"))
     return out
-
-
-def _modal_share_rows(run_dir, prefix):
-    """Pax-only modal shares from output_trips.
-
-    Parcel-persons are a full subpopulation whose single trip is always `drt`,
-    so they inflate `modal_share_drt` (modestats) and deflate every other mode.
-    The shares therefore have to be recomputed TOGETHER -- correcting drt alone
-    would leave the set not summing to 1. Measured against modestats on
-    parcel-free runs (b120rgs, d1d_f130_d30 s2337/s3337): the per-mode shares
-    differ by up to 3.7e-4 (car higher, drt 2.2e-4 .. 3.6e-4 lower in
-    output_trips; cause not established), against a contamination of 6.4e-3 on
-    the drt share that the filter removes."""
-    f = run_dir / (prefix + ".output_trips.csv.gz")
-    if not f.exists():
-        return []
-    trips = pd.read_csv(f, sep=";")
-    if "person" not in trips.columns or "main_mode" not in trips.columns:
-        return []
-    pax, _ = pax_only.split_parcels(trips, "person")
-    if not len(pax):
-        return []
-    shares = pax["main_mode"].value_counts(normalize=True)
-    return [row("system", "modal_share_" + str(mode) + "_pax_only", float(share),
-                "share", "output_trips pax-filter")
-            for mode, share in shares.items()]
 
 
 # --------------------------------------------------------------------------- Zustellquote (2026-08-26)

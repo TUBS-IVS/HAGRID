@@ -561,3 +561,22 @@ def test_run_without_provenance_has_no_delivery_rate(tmp_path):
     assert k["parcels_delivered"]["value"] == 6037
     assert "parcels_in_demand" not in k
     assert "parcels_dropped_at_depot_link" not in k
+
+
+def test_wait_below_thresholds_are_strict_like_matsim(tmp_path):
+    """Audit KPI-03: MATSim's percentage_WT_below_* counts `<`; the 1c twin counted
+    `<=`, so a ride waiting exactly 600 s / 900 s sat in the share. Both thresholds
+    are probed on the boundary: 600 and 900 must NOT count."""
+    _seed_stats(tmp_path, "STRICT")
+    (tmp_path / "STRICT.output_drt_legs_drt.csv").write_text(
+        "submissionTime;departureTime;personId;requestId;vehicleId;waitTime\n"
+        "1;2;p1;r1;v1;599\n"
+        "1;2;p2;r2;v1;600\n"
+        "1;2;p3;r3;v1;899\n"
+        "1;2;p4;r4;v1;900\n",
+        encoding="utf-8")
+
+    k = _rows_by_name(es.extract(tmp_path, "STRICT"))
+
+    assert k["wait_below_10min_pax_only"]["value"] == pytest.approx(1 / 4)
+    assert k["wait_below_15min_pax_only"]["value"] == pytest.approx(3 / 4)
