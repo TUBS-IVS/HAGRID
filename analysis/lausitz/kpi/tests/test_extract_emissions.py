@@ -1005,3 +1005,12 @@ def test_drt_speed_uses_relocate_time_end_to_end(tmp_path):
     d = [x for x in detail if x["powertrain"] == "diesel"][0]
     assert d["v_kmh"] == pytest.approx(36.0)              # 3.2 km / 320 s
     assert d["n_cold"] == 1
+
+
+def test_stay_then_relocate_only_start_is_exactly_one_drt_cold_start():
+    from extract_emissions import cold_starts_by_regime
+    seq = [(0, 3 * SOAK_S, "STAY"), (3 * SOAK_S, 3 * SOAK_S + 600, "REBALANCE")]
+    assert cold_starts_by_regime(seq, SOAK_S) == {"drt": 1, "freight_modular": 0}
+    seq = [(0, 600, "DRIVE"), (600, 600 + SOAK_S, "STAY"),
+           (600 + SOAK_S, 5000, "HOMING")]
+    assert cold_starts_by_regime(seq, SOAK_S) == {"drt": 2, "freight_modular": 0}

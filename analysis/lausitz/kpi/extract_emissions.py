@@ -306,9 +306,10 @@ def drt_arm(veh_path, recon, link_len, fac, exclude_windows=None):
     them again -- total_* would be too high by the freight distance.
 
     The time side already separates cleanly: reconstruct() books taskType
-    DRIVE into `drive_s` and MODULAR_FREIGHT_DRIVE into `freight_drive_s`
-    (drt_service_time.py:411/414), so `drive_s` is pax driving time only.
-    Only the distance side needed this.
+    DRIVE, REBALANCE and HOMING into `drive_s` (RELOCATE counts as driving)
+    and MODULAR_FREIGHT_DRIVE into `freight_drive_s`, so `drive_s` is the
+    passenger-fleet driving time and freight is separate. Only the distance
+    side needed this.
 
     Segment is DRT_SEGMENT ("N1-III"): the vehicle has capacity 10, i.e.
     M2 by the guidebook's own definition, and is substituted by N1-III --
