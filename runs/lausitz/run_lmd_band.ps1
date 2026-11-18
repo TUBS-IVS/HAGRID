@@ -43,16 +43,20 @@
 # CANONICAL level_central family (not against the state before the loop: a previous aborted run
 # may have left a non-central level active). The script then exits 1 if anything went wrong.
 #
-# -Root        repo root (default: the main clone). Probes point it at a temp tree.
+# -Root        repo root (default: derived from the script location, runs\lausitz\ -> two
+#              levels up, so a worktree stages its own inputs -- Audit RUN-04). Probes point
+#              it at a temp tree.
 # -RunCommand  per-level run command, called as & $RunCommand $lvl; its $LASTEXITCODE is the
 #              level's exit code. Default = the real mvn call. Probes replace it.
 param(
-    [string] $Root = 'c:\Users\Hendrik Bimmermann\Documents\GitHub\HAGRID',
+    [string] $Root = '',
     [scriptblock] $RunCommand = $null
 )
 
 $ErrorActionPreference = 'Continue'
+if (-not $Root) { $Root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent }
 $root = $Root
+Write-Output "repo root: $root"
 Set-Location $root
 
 $env:MAVEN_OPTS = '-Xmx16g -Xms4g -Dhagrid.log.dir=hagrid-output/logs --add-opens java.base/java.lang=ALL-UNNAMED'
