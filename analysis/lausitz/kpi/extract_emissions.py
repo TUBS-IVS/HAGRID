@@ -466,7 +466,7 @@ _RULE_SRC = {
 }
 
 
-def intensity_rows(alloc, n_pax, n_parcels, sup=None, by_rule=None):
+def intensity_rows(alloc, n_pax, n_parcels, sup=None, by_rule=None, n_parcels_aboard=None):
     """Specific intensities plus the allocation shares they came from.
 
     `alloc` values are kg CO2e (the caller converts from the gram-based
@@ -480,6 +480,11 @@ def intensity_rows(alloc, n_pax, n_parcels, sup=None, by_rule=None):
     (co2e_wtw_per_{pax,parcel}_<rule>, alloc_share_parcels_<rule>_km), with
     the rule in the NAME. `mass` is repeated there as an explicit alias so a
     reader never has to know that the unsuffixed row is the mass one.
+
+    `n_parcels` (per-parcel division) is the DELIVERED count (parcel_counts,
+    EMI-05); the slot share counts the parcels that occupied a slot, i.e.
+    `n_parcels_aboard` (1c: parcels_drt_borne, walked parcels excluded). It
+    falls back to n_parcels when the caller has no separate count.
     """
     rows = []
     tot = alloc["pax"] + alloc["parcels"]
@@ -494,8 +499,9 @@ def intensity_rows(alloc, n_pax, n_parcels, sup=None, by_rule=None):
         rows.append(row("environment", "alloc_share_parcels_mass",
                         alloc["parcels"] / tot, "share", ALLOC_SRC))
     if sup is not None:
+        aboard = n_parcels if n_parcels_aboard is None else n_parcels_aboard
         rows.append(row("environment", "alloc_share_parcels_slots",
-                        slot_split(n_pax, n_parcels, sup)[1], "share",
+                        slot_split(n_pax, aboard, sup)[1], "share",
                         ALLOC_SRC + " [count-based capacity share, not km-weighted]"))
     for rule, a in (by_rule or {}).items():
         src = _RULE_SRC[rule]
@@ -774,7 +780,7 @@ def coldstart_share_rows(detail):
 
 
 def _intensity_rows_for_drt(veh_path, link_len, drt_detail, n_pax, n_parcels,
-                            sup):
+                            sup, n_parcels_aboard=None):
     """Mass/slot allocation rows for the shared-use (1c) arm.
 
     Only emitted when the caller supplies the served quantities: the
@@ -815,11 +821,12 @@ def _intensity_rows_for_drt(veh_path, link_len, drt_detail, n_pax, n_parcels,
     alloc = by_rule["mass"]
     if alloc["pax"] + alloc["parcels"] <= 0:
         return []
-    return intensity_rows(alloc, n_pax, n_parcels, sup, by_rule=by_rule)
+    return intensity_rows(alloc, n_pax, n_parcels, sup, by_rule=by_rule,
+                          n_parcels_aboard=n_parcels_aboard)
 
 
 def extract(run_dir, prefix, recon=None, veh_path=None, network_gz=None,
-            drt_task_events=None, n_pax=None, n_parcels=None):
+            drt_task_events=None, n_pax=None, n_parcels=None, n_parcels_aboard=None):
     """Emission KPI rows + per-entity detail for one run.
 
     Three arms, each optional depending on what the run produced:
@@ -928,7 +935,8 @@ def extract(run_dir, prefix, recon=None, veh_path=None, network_gz=None,
     rows += coldstart_share_rows(detail)
     if "drt" in arms and link_len is not None:
         rows += _intensity_rows_for_drt(veh_path, link_len, arms["drt"][1],
-                                        n_pax, n_parcels, fac["sup"])
+                                        n_pax, n_parcels, fac["sup"],
+                                        n_parcels_aboard=n_parcels_aboard)
     return rows, detail
 
 

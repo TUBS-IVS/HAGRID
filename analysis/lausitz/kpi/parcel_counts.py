@@ -170,10 +170,17 @@ def _baseline(run_dir, prefix, streams):
             key = (ev.get("carrierId"), ev.get("serviceId"))
             if key not in first or ev["time"] < first[key][0]:
                 parcels = ev.get("capacityDemand")
-                parcels = int(float(parcels)) if parcels is not None else demand.get(key, 1)
+                # No capacityDemand on the event: the carriers XML's service demand, else
+                # unknown (None) -- never a guessed 1.
+                parcels = int(float(parcels)) if parcels is not None else demand.get(key)
                 first[key] = (ev["time"], parcels)
-        delivered = sum(p for _, p in first.values())
-        on_time = sum(p for t, p in first.values() if _is_on_time(t))
+        unknown = sum(1 for _, p in first.values() if p is None)
+        if unknown:
+            missing.append(str(unknown) + " service start(s) without capacityDemand and "
+                           "without a matching carrier service")
+        else:
+            delivered = sum(p for _, p in first.values())
+            on_time = sum(p for t, p in first.values() if _is_on_time(t))
     return ParcelCounts(offered, assigned, delivered, on_time, not missing,
                         missing=tuple(missing))
 
@@ -365,6 +372,8 @@ def _modular(run_dir, prefix, streams):
             missing.append("modular_tour_stats.csv has no parcels_demand (pre-2026-08 CSV)")
         if "parcels_planned" in stats:
             assigned = int(stats["parcels_planned"])
+        else:
+            missing.append("modular_tour_stats.csv has no parcels_planned")
 
     delivered = on_time = None
     path, reason = _stream(streams, "drt")
@@ -372,14 +381,18 @@ def _modular(run_dir, prefix, streams):
         missing.append(reason)
     else:
         stop_start = {}      # vehicle -> start of the freight stop it is in
-        delivered = on_time = unmatched = 0
+        delivered = on_time = unmatched = no_parcels = 0
         for line in _lines(path, (FREIGHT_STOP_TASK_TYPE, "STOP_SERVED")):
             a = events_cache.parse_attrs(line)
             typ = a.get("type")
             if typ == "dvrpTaskStarted" and a.get("taskType") == FREIGHT_STOP_TASK_TYPE:
                 stop_start[a.get("dvrpVehicle")] = float(a["time"])
             elif typ == "modularTour" and a.get("phase") == "STOP_SERVED":
-                n = int(a.get("parcels", 0))
+                if a.get("parcels") is None:
+                    no_parcels += 1
+                    stop_start.pop(a.get("vehicle"), None)
+                    continue
+                n = int(a["parcels"])
                 delivered += n
                 start = stop_start.pop(a.get("vehicle"), None)
                 if start is None:
@@ -390,6 +403,10 @@ def _modular(run_dir, prefix, streams):
             missing.append(str(unmatched) + " STOP_SERVED event(s) without a "
                            "MODULAR_FREIGHT_STOP task start on their vehicle")
             on_time = None
+        if no_parcels:
+            missing.append(str(no_parcels) + " STOP_SERVED event(s) without a parcels "
+                           "attribute")
+            delivered = on_time = None
     return ParcelCounts(offered, assigned, delivered, on_time, not missing,
                         missing=tuple(missing))
 

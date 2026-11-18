@@ -63,7 +63,10 @@ def _served_quantities(rows, run_dir, meta):
         return {}
     by_name = {r["kpi_name"]: r["value"] for r in rows}
     return {"n_pax": by_name.get("drt_rides"),
-            "n_parcels": by_name.get("parcels_delivered")}
+            "n_parcels": by_name.get("parcels_delivered"),
+            # the capacity-slot share counts parcels that took a SLOT in a vehicle:
+            # the DRT-borne ones, not the walked ones (Task A13 fix round 1)
+            "n_parcels_aboard": by_name.get("parcels_drt_borne")}
 
 
 #: Outputs a build writes only when their input exists. Removed up front, so

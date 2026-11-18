@@ -257,6 +257,8 @@ public final class ModularKpiHandler implements ModularTourEventHandler, TaskSta
      * CLEARED on {@link #reset(int)}.
      */
     private final Map<Id<DvrpVehicle>, Double> freightStopStartByVehicle = new HashMap<>();
+    /** Task A13: the dwell-end fallback is WARNed once per iteration, not per stop. */
+    private boolean stopStartFallbackLogged;
     private final Path outputCsv;
     /** Task 1: plan-time accounting (demand/unassigned/missed/max-load/depot-by-tour), computed
      *  once by {@link ModularTourConverter#planStats} right after {@code convert} and handed in by
@@ -313,6 +315,7 @@ public final class ModularKpiHandler implements ModularTourEventHandler, TaskSta
         unknownDepotTourIdsLogged.clear();
         unknownSiteTourIdsLogged.clear();
         freightStopStartByVehicle.clear();
+        stopStartFallbackLogged = false;
     }
 
     /** Task A13: remembers when a vehicle's freight stop STARTS; every other task is ignored. */
@@ -381,6 +384,13 @@ public final class ModularKpiHandler implements ModularTourEventHandler, TaskSta
                 // no start was recorded for this vehicle.
                 Double stopStart = freightStopStartByVehicle.remove(event.getVehicleId());
                 double judged = stopStart != null ? stopStart : event.getTime();
+                if (stopStart == null && !stopStartFallbackLogged) {
+                    stopStartFallbackLogged = true;
+                    LOG.warn("STOP_SERVED for tour '{}' on vehicle {} has no recorded"
+                            + " MODULAR_FREIGHT_STOP task start - judging lateness at the dwell"
+                            + " end ({}) instead of the stop start (logged once per iteration).",
+                            event.getTourId(), event.getVehicleId(), event.getTime());
+                }
                 if (judged > Modular.DELIVERY_DAY_END_S) {
                     s.parcelsServedLate += event.getParcels();   // C8: strictly AFTER 21:00
                 }

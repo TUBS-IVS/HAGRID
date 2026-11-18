@@ -260,8 +260,11 @@ def extract(run_dir, prefix, pf=None):
         # das Overlay entfernt keinen jsprit-Job, die Fahrzeuge fahren jedes Paket
         # (Begründung am Code in extract_freight.py). delivered_net bleibt nur noch
         # Zwischenwert für delivery_rate_net_overlay.
-        delivery_rate = ((parcels_total - parcels_unassigned) / parcels_total
-                          if parcels_total else 1.0)
+        # Task A13 (EMI-05): this is jsprit's PLAN, not a delivery rate -- `delivery_rate`
+        # is reserved for the parcel_counts definition (on time at stop start / offered),
+        # so the per-provider share of planned parcels carries its own name.
+        assignment_rate_plan = ((parcels_total - parcels_unassigned) / parcels_total
+                                if parcels_total else 1.0)
         delivery_rate_net = ((parcels_total - parcels_missed - parcels_unassigned) / parcels_total
                               if parcels_total else 1.0)
         stops_per_h = (stops_n / tour_hours) if tour_hours else 0.0
@@ -275,8 +278,9 @@ def extract(run_dir, prefix, pf=None):
             prow(prov, "parcels_missed", parcels_missed, "parcels",
                  "carrier attributes (re-allocated)"),
             prow(prov, "parcels_unassigned", parcels_unassigned, "parcels", "carrier attributes"),
-            prow(prov, "delivery_rate", delivery_rate, "share",
-                 "computed (operational: overlay NOT deducted)"),
+            prow(prov, "assignment_rate_plan", assignment_rate_plan, "share",
+                 "jsprit plan, not a delivery rate ((total - unassigned) / total, "
+                 "overlay NOT deducted)"),
             prow(prov, "delivery_rate_net_overlay", delivery_rate_net, "share",
                  "computed (overlay deducted -- NOT comparable across arms)"),
             prow(prov, "vehicles", vehicles_n, "vehicles", "computed"),

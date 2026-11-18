@@ -176,15 +176,28 @@ def test_shareduse_arm_emits_no_per_unit_cost():
 def test_disjoint_fleets_price_each_service_on_its_own_fleet():
     out = {r["kpi_name"]: r["value"] for r in
            econ(_rows(freight_vehicles=3, freight_tour_hours=20.0,
-                      freight_vehicle_km=200.0, parcels_handled=400,
+                      freight_vehicle_km=200.0, parcels_handled=400, parcels_delivered=380,
                       drt_energy_final=3565.0, freight_energy_final=0.0),
                 meta=_Meta())}
     assert out["cost_drt_total"] + out["cost_lmd_total"] == pytest.approx(
         out["cost_total"])
     # EUR/parcel must come from the VAN fleet, not from the system total --
-    # the system total is ~20x larger here, so this discriminates hard
-    assert out["cost_per_parcel"] == pytest.approx(out["cost_lmd_total"] / 400)
+    # the system total is ~20x larger here, so this discriminates hard. Denominator:
+    # DELIVERED parcels (A13, EMI-05), not the jsprit plan (parcels_handled 400).
+    assert out["cost_per_parcel"] == pytest.approx(out["cost_lmd_total"] / 380)
     assert out["cost_per_ride"] == pytest.approx(out["cost_drt_total"] / 500)
+
+
+def test_cost_per_parcel_is_omitted_without_delivered_parcels():
+    """A13 fix round 1: no parcels_delivered (no events) -> no EUR/parcel and a meta
+    reason; never a fallback to the plan count parcels_handled."""
+    rows = econ(_rows(freight_vehicles=3, freight_tour_hours=20.0,
+                      freight_vehicle_km=200.0, parcels_handled=400,
+                      drt_energy_final=3565.0, freight_energy_final=0.0), meta=_Meta())
+    out = {r["kpi_name"]: r for r in rows}
+    assert "cost_per_parcel" not in out
+    assert out["cost_per_parcel_missing"]["kpi_group"] == "meta"
+    assert "cost_lmd_total" in out
 
 
 def test_van_capital_is_omitted_loudly_when_the_type_mix_is_unknown():

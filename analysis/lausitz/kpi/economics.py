@@ -84,10 +84,17 @@ def _legacy(all_rows, fleet_size):
         rows.append(row("economic", "drt_labour_share_placeholder",
                         labour / total, "share", "placeholder Rudolph 80/20"))
     fc = _get(all_rows, "freight_total_costs")
-    parcels = _get(all_rows, "parcels_handled")
-    if fc is not None and parcels:
-        rows.append(row("economic", "freight_cost_per_parcel",
-                        fc / parcels, "EUR/parcel", "computed"))
+    if fc is not None:
+        # Task A13 (EMI-05): per DELIVERED parcel (parcel_counts), never the jsprit plan.
+        delivered = _num(all_rows, "parcels_delivered")
+        if delivered:
+            rows.append(row("economic", "freight_cost_per_parcel", fc / delivered,
+                            "EUR/parcel", "computed: freight_total_costs / parcels_delivered "
+                            "(parcel_counts: started services)"))
+        else:
+            rows.append(row("meta", "freight_cost_per_parcel_missing", 1, "flag",
+                            "no parcels_delivered (parcel_counts needs the service-start "
+                            "events) -- not divided by the jsprit plan instead"))
     return rows
 
 
@@ -235,12 +242,12 @@ def _direct_cost(all_rows, meta, pf, params):
     # the daily SYSTEM total at matched service, which the calibration
     # established; that needs no allocation at all.
     rides = _num(all_rows, "drt_rides")
-    # Parcel denominator: the GROSS count the fleet drove (not-at-home overlay
-    # NOT deducted, METHODS-LOG 2.66), so both arms are divided by the same
-    # thing (see tests/test_delivery_rate_convention.py). parcels_handled is
-    # the only one of the three counts that ever is a denominator: it comes
-    # from extract_freight together with freight_vehicles, i.e. exactly on the
-    # runs that have a van fleet.
+    # `parcels` below is the SEPARABILITY GATE only ("this arm carries parcels").
+    # The EUR/parcel DENOMINATOR is `delivered` = parcels_delivered from
+    # parcel_counts (Task A13, EMI-05: per delivered parcel, the same count in
+    # every arm; not-at-home overlay NOT deducted, METHODS-LOG 2.66). Without it
+    # the row is omitted with a meta reason, never divided by the plan.
+    delivered = _num(all_rows, "parcels_delivered")
     parcels = _num(all_rows, "parcels_handled")
     if parcels is None:
         # 1d: gross as well (extract_modular), and on a one-fleet arm only the
@@ -249,17 +256,22 @@ def _direct_cost(all_rows, meta, pf, params):
     if parcels is None:
         # 1c (Shared-Use) writes neither of the two above, only
         # parcels_delivered. Without this a 1c run looked passenger-only and
-        # got cost_total / drt_rides as EUR/ride, freight included. On a
-        # one-fleet arm the count is only the separability GATE below, never
-        # a denominator, so its net/gross basis does not matter here.
-        parcels = _num(all_rows, "parcels_delivered")
+        # got cost_total / drt_rides as EUR/ride, freight included.
+        parcels = delivered
     for gate in ("parcels_offered", "parcels_drt_borne", "parcels_injected"):
-        # Task A13: parcels_delivered is the parcel_counts row now and is absent when the
-        # events are (--no-events, pruned run). These counts still say "this arm carries
-        # parcels" -- the separability gate, never a denominator (the two branches that
-        # divide by `parcels` need a van fleet, i.e. parcels_handled).
+        # Task A13: parcels_delivered is absent without events (--no-events, pruned
+        # run). These counts still say "this arm carries parcels".
         if parcels is None:
             parcels = _num(all_rows, gate)
+
+    def add_cost_per_parcel(cost, note):
+        if delivered:
+            add("cost_per_parcel", cost / delivered, "EUR/parcel",
+                SRC + " [per DELIVERED parcel (parcel_counts parcels_delivered); " + note + "]")
+        else:
+            rows.append(row("meta", "cost_per_parcel_missing", 1, "flag",
+                            "no parcels_delivered (parcel_counts needs the event streams) -- "
+                            "EUR/parcel omitted, not divided by the jsprit plan instead"))
 
     if has_drt and has_vans:
         # Disjoint fleets (baseline): each service has its own numerator.
@@ -275,16 +287,14 @@ def _direct_cost(all_rows, meta, pf, params):
             add("cost_per_ride", cost_drt / rides, "EUR/trip",
                 SRC + " [passenger fleet only -- the van fleet is disjoint]")
         if parcels:
-            add("cost_per_parcel", cost_lmd / parcels, "EUR/parcel",
-                SRC + " [van fleet only -- the passenger fleet is disjoint]")
+            add_cost_per_parcel(cost_lmd, "van fleet only -- the passenger fleet is disjoint")
         if drt_energy is None or frt_energy is None:
             problems.append("per-fleet energy rows missing -- cost_drt_total / "
                             "cost_lmd_total exclude their energy term")
     elif has_vans:
         # Van fleet only: every euro is a freight euro.
         if parcels:
-            add("cost_per_parcel", total / parcels, "EUR/parcel",
-                SRC + " [van fleet only run -- C is entirely freight]")
+            add_cost_per_parcel(total, "van fleet only run -- C is entirely freight")
     elif parcels:
         # One fleet carrying both services (1c/1d): not separable.
         add("cost_per_unit_separable", 0, "flag",

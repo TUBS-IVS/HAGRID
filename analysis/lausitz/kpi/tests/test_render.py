@@ -269,6 +269,23 @@ def test_comparison_page_shows_delivered_and_non_delivery_rate_for_all_arms():
         assert cfg["data"]["datasets"][0]["data"] == pytest.approx(expected), name
 
 
+def test_modular_delivered_tile_reads_parcel_counts():
+    """A13 fix round 1: the 1d "Pakete zugestellt" tile shows parcels_delivered
+    (parcel_counts), not the handler's parcels_served."""
+    import render_modular
+    kpis = pd.DataFrame([{"kpi_group": "freight", "kpi_name": n, "value": v, "unit": "",
+                          "source": ""} for n, v in (("parcels_delivered", 4321),
+                                                    ("parcels_served", 9999),
+                                                    ("parcels_late", 21))])
+    empty = pd.DataFrame()
+    data = render.RunData(kpis=kpis, ts=pd.DataFrame(columns=["series", "hour", "value"]),
+                          provider=empty, iterations=empty, distributions=empty,
+                          vehicles=empty)
+    html = render_modular._tiles(data)
+    assert "4.321" in html and "9.999" not in html
+    assert "parcels_late" in html
+
+
 def test_table_groups_cover_every_canonical_kpi_group():
     """Whole-branch review Finding 2: the table loop enumerated a hardcoded literal, so
     Task 13's whole `modular` group reached kpis_long.csv and appeared nowhere on the page.

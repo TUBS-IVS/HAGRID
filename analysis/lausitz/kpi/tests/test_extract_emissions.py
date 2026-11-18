@@ -406,6 +406,19 @@ def test_specific_intensity_rows():
     assert "alloc_share_parcels_slots" in by
 
 
+def test_slot_share_counts_parcels_aboard_per_parcel_divides_by_delivered():
+    """A13 fix round 1: in 1c the walked parcels are delivered (per-parcel denominator)
+    but never took a vehicle slot, so the slot share uses the DRT-borne count."""
+    import extract_emissions as ee
+    rows = ee.intensity_rows(alloc={"pax": 300.0, "parcels": 700.0}, n_pax=100,
+                             n_parcels=1400, sup=_sup(), n_parcels_aboard=1000)
+    by = {r["kpi_name"]: r["value"] for r in rows}
+    assert by["co2e_wtw_per_parcel"] == pytest.approx(0.5)              # 700 / 1400
+    assert by["alloc_share_parcels_slots"] == pytest.approx(
+        ee.slot_split(100, 1000, _sup())[1])
+    assert by["alloc_share_parcels_slots"] != pytest.approx(ee.slot_split(100, 1400, _sup())[1])
+
+
 def test_intensity_rows_skip_division_by_zero():
     """Ohne bediente Menge gibt es keine Intensitaet -- die Zeile faellt
     weg, statt inf oder 0 zu behaupten."""

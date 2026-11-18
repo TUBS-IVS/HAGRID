@@ -105,17 +105,34 @@ def test_provider_rates_follow_the_same_convention_as_the_headline():
 
     checked = 0
     for prov, k in per_provider.items():
-        if "delivery_rate" not in k:
+        if "assignment_rate_plan" not in k:
             continue
         total = k["parcels_total"]
-        assert k["delivery_rate"] == pytest.approx(
+        assert k["assignment_rate_plan"] == pytest.approx(
             ((total - k["parcels_unassigned"]) / total) if total else 1.0), prov
         assert k["delivery_rate_net_overlay"] == pytest.approx(
             ((total - k["parcels_missed"] - k["parcels_unassigned"]) / total)
             if total else 1.0), prov
-        assert k["delivery_rate"] >= k["delivery_rate_net_overlay"], prov
+        assert k["assignment_rate_plan"] >= k["delivery_rate_net_overlay"], prov
         checked += 1
     assert checked, "die Fixture muss mindestens einen Provider mit Quoten liefern"
+
+
+def test_kpis_provider_csv_carries_no_delivery_rate(tmp_path):
+    """A13 fix round 1 (EMI-05): `delivery_rate` means on time at stop start / offered
+    (parcel_counts). The per-provider share of jsprit-PLANNED parcels is a different
+    quantity and must not appear under that name in kpis_provider.csv."""
+    import csv
+    from run_meta import parse_legacy_dir_name
+    rows = efp.extract(FIX_LMD, "MINI")
+    out = tmp_path / "kpis_provider.csv"
+    efp.write(rows, parse_legacy_dir_name("LMD_BASELINE_13052025_x_iter0_jsprit1"), out)
+    with open(out, encoding="utf-8") as f:
+        names = {r["kpi_name"] for r in csv.DictReader(f, delimiter=";")}
+    assert "delivery_rate" not in names
+    assert "assignment_rate_plan" in names
+    src = next(r["source"] for r in rows if r["kpi_name"] == "assignment_rate_plan")
+    assert "not a delivery rate" in src
 
 
 def test_provider_physical_and_cost_bases_are_gross():

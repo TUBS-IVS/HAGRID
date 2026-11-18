@@ -112,6 +112,18 @@ def test_baseline_deduplicates_per_carrier_and_service(tmp_path):
     assert pc.delivered == 4
 
 
+def test_baseline_service_start_without_capacity_demand(tmp_path):
+    """Fix round 1: no capacityDemand on the event -> the carrier service's demand; a
+    service the carriers XML does not know -> delivered unknown (None), never a guessed 1."""
+    known = _service_start(30000, "s1", 4).replace(' capacityDemand="4"', "")
+    pc = _baseline(tmp_path, {"s1": 4}, ["s1"], [known])
+    assert pc.delivered == 4 and pc.source_complete
+    unknown = _service_start(30000, "zz", 4).replace(' capacityDemand="4"', "")
+    pc = _baseline(tmp_path, {"s1": 4}, ["s1"], [known, unknown])
+    assert pc.delivered is None and pc.delivered_on_time is None
+    assert not pc.source_complete and "capacityDemand" in pc.missing[0]
+
+
 def test_baseline_edge_timeline(tmp_path):
     pc = _baseline(tmp_path, {"s1": 3, "s2": 2}, ["s1", "s2"],
                    [_service_start(STOP_EDGE[0], "s1", 3), _service_start(STOP_LATE[0], "s2", 2)])
@@ -286,6 +298,22 @@ def test_modular_links_stop_start_per_vehicle(tmp_path):
     lines = [a[0], b[0], b[1], b[2], a[1], a[2]]
     pc = _modular(tmp_path, lines, demand=5, planned=5)
     assert pc.delivered_on_time == 3
+
+
+def test_modular_stop_served_without_parcels_is_unknown_not_zero(tmp_path):
+    lines = _mod_stop("drt_1", STOP_EDGE, 3)
+    lines[2] = lines[2].replace(' parcels="3"', "")
+    pc = _modular(tmp_path, lines, demand=3, planned=3)
+    assert pc.delivered is None and pc.delivered_on_time is None and not pc.source_complete
+
+
+def test_modular_csv_without_parcels_planned_is_incomplete(tmp_path):
+    (tmp_path / "M.modular_tour_stats.csv").write_text(
+        "metric;value\nparcels_served;3\nparcels_demand;3\n", encoding="utf-8")
+    drt = _write(tmp_path / ("M" + events_cache.DRT_SUFFIX), _mod_stop("drt_1", STOP_EDGE, 3))
+    pc = parcel_counts(tmp_path, "M", "modular", streams=_streams(drt=drt))
+    assert pc.assigned is None and pc.source_complete is False
+    assert any("parcels_planned" in m for m in pc.missing)
 
 
 def test_modular_stop_served_without_a_stop_start_is_not_guessed(tmp_path):
