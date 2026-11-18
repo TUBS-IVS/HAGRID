@@ -209,31 +209,47 @@ def _rail_feed_rows(trips, legs_file, schedule_file):
     """`rail_trips_drt_fed_share` (audit KPI-07/RND-13): numerator and denominator count
     only trips with at least one RAIL leg, not every pt-main trip (a bus trip is no
     "Bahnweg"). A leg is rail when its (transit_line, transit_route) resolves to
-    transportMode rail in the run's own schedule. Without output_legs (all v1 runs)
-    the schedule decides: rail-only (or missing, reduced fixtures) -> `modes` contains
-    pt is exact; a schedule with other modes -> no row, a wrong share is worse than none."""
-    if legs_file.exists() and schedule_file.exists():
-        route_mode = _route_modes(schedule_file)
+    transportMode rail in the run's own schedule. Without output_legs (all v1 runs) the
+    proxy "modes contains pt" is used ONLY when the schedule exists and is rail-only
+    (then every pt leg is rail). A missing schedule or one with other modes -> no rail
+    rows but a `meta/rail_feed_not_derivable` row naming the reason (never silent, never
+    a bus-contaminated share)."""
+    def not_derivable(reason):
+        return [row("meta", "rail_feed_not_derivable", 1, "flag",
+                    reason + " - rail_trips_* omitted rather than counting bus trips as rail")]
+
+    if not schedule_file.exists():
+        return not_derivable("output_transitSchedule.xml.gz schedule missing, pt legs "
+                             "cannot be resolved to a transport mode")
+    route_mode = _route_modes(schedule_file)
+    unresolved = 0
+    if legs_file.exists():
         legs = pd.read_csv(legs_file, sep=";")
+        need = {"mode", "trip_id", "transit_line", "transit_route"}
+        if not need <= set(legs.columns):
+            return not_derivable("output_legs lacks column(s) "
+                                 + ",".join(sorted(need - set(legs.columns))))
         pt = legs[legs["mode"] == "pt"]
-        is_rail = [route_mode.get((l, r)) == "rail"
-                   for l, r in zip(pt["transit_line"], pt["transit_route"])]
-        rail_ids = set(pt.loc[is_rail, "trip_id"])
+        modes = [route_mode.get((l, r)) for l, r in zip(pt["transit_line"], pt["transit_route"])]
+        unresolved = sum(m is None for m in modes)
+        rail_ids = set(pt.loc[[m == "rail" for m in modes], "trip_id"])
         drt_ids = set(legs.loc[legs["mode"] == "drt", "trip_id"])
         total = len(rail_ids)
         fed = len(rail_ids & drt_ids)
         src = "output_legs + transitSchedule"
     else:
-        if schedule_file.exists() and set(_route_modes(schedule_file).values()) != {"rail"}:
-            return []
+        if set(route_mode.values()) != {"rail"}:
+            return not_derivable("no output_legs and the schedule carries non-rail routes")
         rail = trips[trips["modes"].str.contains("pt", na=False)]
         total = len(rail)
         fed = int(rail["modes"].str.contains("drt", na=False).sum())
         src = "output_trips (pt proxy, rail-only schedule)"
+    if unresolved:
+        src += "; %d pt legs not in schedule (not counted as rail)" % unresolved
     return [
         row("channel", "rail_trips_total", total, "trips", src),
         row("channel", "rail_trips_drt_fed", fed, "trips", src),
-        row("channel", "rail_trips_drt_fed_share", (fed / total) if total else 0.0,
+        row("channel", "rail_trips_drt_fed_share", (fed / total) if total else float("nan"),
             "share", src),
     ]
 

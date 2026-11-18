@@ -17,8 +17,10 @@ def _by_name(rows):
     return {r["kpi_name"]: r for r in rows}
 
 
-def test_extract_headline_kpis():
-    rows = extract(FIX, "DRT_TEST")
+def test_extract_headline_kpis(tmp_path):
+    # rail-only schedule next to the trips: the pt proxy is then exact
+    rows = extract(_run_copy(tmp_path, None, schedule_modes=[("IC1", "IC1_0", "rail")]),
+                   "DRT_TEST")
     k = _by_name(rows)
     assert k["drt_rides"]["value"] == 9171
     assert k["drt_rejections"]["value"] == 24
@@ -441,9 +443,15 @@ import textwrap
 import pandas as pd
 
 
+def _fix_trips():
+    t = pd.read_csv(FIX / "DRT_TEST.output_trips.csv.gz", sep=";")
+    return [("p%d" % i, r.trip_id, r.main_mode, r.modes) for i, r in enumerate(t.itertuples())]
+
+
 def _run_copy(tmp_path, trips_rows, schedule_modes=None, legs_rows=None):
     """Copy of the drtrun fixture with a custom output_trips (and optionally
     output_transitSchedule / output_legs). trips_rows: (person, trip_id, main_mode, modes)."""
+    trips_rows = trips_rows if trips_rows is not None else _fix_trips()
     d = tmp_path / "run"
     shutil.copytree(FIX, d)
     pd.DataFrame(trips_rows, columns=["person", "trip_id", "main_mode", "modes"]).to_csv(
@@ -485,7 +493,9 @@ def test_modal_share_comes_from_output_trips_without_parcel_persons(
     total = sum(r["value"] for n, r in k.items()
                 if n.startswith("modal_share_") and not n.endswith("_incl_parcels"))
     assert total == pytest.approx(1.0)
-    if with_parcels:   # the contaminated set stays visible under its own name
+    if with_parcels:
+        incl = sum(r["value"] for n, r in k.items() if n.endswith("_incl_parcels"))
+        assert incl == pytest.approx(1.0)   # the contaminated set stays visible under its own name
         assert k["modal_share_drt_incl_parcels"]["value"] == pytest.approx(0.7)
     else:
         assert "modal_share_drt_incl_parcels" not in k
@@ -499,8 +509,6 @@ def test_rail_fed_share_counts_only_trips_with_a_rail_leg(tmp_path):
     transit_line/transit_route against the run's schedule), not every pt-main trip.
     Cases: pure bus (neither), pure rail without DRT (denominator), bus+rail with DRT
     feeder (numerator and denominator)."""
-    trips = [("a", 1, "pt", "walk-pt-walk"), ("b", 1, "pt", "walk-pt-walk"),
-             ("c", 1, "pt", "walk-drt-walk-pt-walk-pt-walk")]
     legs = [("a", "a_1", "pt", "RB1", "RB1_0"),
             ("b", "b_1", "pt", "IC1", "IC1_0"),
             ("c", "c_1", "drt", None, None), ("c", "c_1", "pt", "RB1", "RB1_0"),
@@ -519,7 +527,37 @@ def test_rail_fed_share_counts_only_trips_with_a_rail_leg(tmp_path):
 
 def test_rail_fed_share_is_not_emitted_when_buses_cannot_be_told_apart(tmp_path):
     """A schedule with bus routes but no output_legs: the pt proxy would count bus trips
-    as rail, so no row at all (a wrong share is worse than an absent one)."""
+    as rail, so no rail rows -- but a meta row says why."""
     d = _run_copy(tmp_path, [("a", "a_1", "pt", "walk-pt-walk")], schedule_modes=_SCHED)
     k = _by_name(extract(d, "DRT_TEST"))
     assert "rail_trips_drt_fed_share" not in k
+    assert k["rail_feed_not_derivable"]["kpi_group"] == "meta"
+    assert "non-rail" in k["rail_feed_not_derivable"]["source"]
+
+
+def test_rail_fed_share_without_schedule_never_uses_the_proxy(tmp_path):
+    """Fail closed: legs but no schedule, and neither present -> no rail rows + meta."""
+    trips = [("a", "a_1", "pt", "walk-pt-walk")]
+    legs = [("a", "a_1", "pt", "RB1", "RB1_0")]
+    for name, legs_rows in (("legs", legs), ("neither", None)):
+        d = _run_copy(tmp_path / name, trips, legs_rows=legs_rows)
+        k = _by_name(extract(d, "DRT_TEST"))
+        assert not any(n.startswith("rail_trips_") for n in k)
+        assert "schedule missing" in k["rail_feed_not_derivable"]["source"]
+
+
+def test_rail_fed_share_missing_column_and_unresolved_legs(tmp_path):
+    d = _run_copy(tmp_path / "c", [("a", "a_1", "pt", "walk-pt-walk")], schedule_modes=_SCHED,
+                  legs_rows=[("a", "a_1", "pt", "IC1", "IC1_0")])
+    legs_f = d / "DRT_TEST.output_legs.csv.gz"
+    pd.read_csv(legs_f, sep=";").drop(columns=["transit_route"]).to_csv(
+        legs_f, sep=";", index=False, compression="gzip")
+    k = _by_name(extract(d, "DRT_TEST"))
+    assert "transit_route" in k["rail_feed_not_derivable"]["source"]
+    d = _run_copy(tmp_path / "u", [("a", "a_1", "pt", "walk-pt-walk")], schedule_modes=_SCHED,
+                  legs_rows=[("a", "a_1", "pt", "GHOST", "GHOST_0")])
+    k = _by_name(extract(d, "DRT_TEST"))
+    assert "1 pt legs not in schedule" in k["rail_trips_total"]["source"]
+    assert k["rail_trips_total"]["value"] == 0
+    share = k["rail_trips_drt_fed_share"]["value"]
+    assert share != share   # nan, not 0.0
