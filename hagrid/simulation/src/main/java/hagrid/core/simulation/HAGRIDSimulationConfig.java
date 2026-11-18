@@ -1261,19 +1261,13 @@ public class HAGRIDSimulationConfig {
                     + String.join("\n", missing));
         }
 
-        // Review 2026-10-02 #2: MATSim deletes an existing output directory at startup
-        // (deleteDirectoryIfExists) and the runId is only CONCEPT_date[_tag], so a spec differing
-        // from a finished run only in seed/fleetSize/theta used to destroy it, warned about below
-        // and nothing more. run_metadata.json is written after controler.run() returns, so it
-        // marks exactly the COMPLETED runs: a crashed run has none and restarts without a flag.
-        Path completedMarker = getOutputDirectory().resolve(
-                hagrid.lausitz.simulation.RunMetadataWriter.FILE_NAME);
-        if (completedMarker.toFile().exists() && !overwriteCompletedRun) {
-            throw new IllegalStateException("Output directory holds a COMPLETED run ("
-                    + completedMarker.toAbsolutePath() + " exists), and MATSim would delete it at"
-                    + " startup. Use a new tag, or add overwrite=true to the spec to replace it"
-                    + " deliberately.");
-        }
+        // Review 2026-10-02 #2 / audit RUN-01: MATSim deletes an existing output directory at
+        // startup (deleteDirectoryIfExists) and the runId is only CONCEPT_date[_tag], so a spec
+        // differing from a finished run only in seed/fleetSize/theta used to destroy it.
+        // run_metadata.json is written after controler.run() returns, but runs finished before it
+        // existed have none, so FinishedRunDetector also recognises output_plans, the last
+        // iteration folder and the legacy marker. A crashed run (lower iteration only) restarts.
+        FinishedRunDetector.requireFree(getOutputDirectory(), getMaxIterations(), overwriteCompletedRun);
 
         if (getOutputDirectory().toFile().exists()) {
             LOGGER.warn("Output directory already exists: {}", getOutputDirectory().toAbsolutePath());

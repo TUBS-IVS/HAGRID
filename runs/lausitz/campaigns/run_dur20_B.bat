@@ -43,7 +43,7 @@ rem windows alone cannot lower morning concurrency - only the cap can, and the o
 rem concurrency problem. Attributing B-A to placement rests on the measured near-null of the
 rem cap at 3.5h (f130_c25 8996 vs f130 8973, +23 = inside the 48-trip seed band). If B shows a
 rem real gain, a third run must separate the two.
-set "SC=concept=drt_modular,date=2025-05-13,idleThreshold=0.15,jspritIter=100,writeDashboard=true,openDepots=all,maxIter=250,fleetSize=130,maxTourDuration=7200,maxConcurrentFreight=25,freightWindows=07:00-13:00,16:45-18:30,tag=d1d_dep7_f130_dur20_win_it250"
+set "SC=concept=drt_modular,date=2025-05-13,idleThreshold=0.15,jspritIter=100,writeDashboard=true,openDepots=all,maxIter=250,fleetSize=130,maxTourDuration=7200,maxConcurrentFreight=25,freightWindows=07:00-13:00,16:45-18:30,tag=d1d_dep7_f130_dur20_win_it250_v2"
 set /a WAITED=0
 echo [%DATE% %TIME%] DUR20 ARM B QUEUED - waiting for arm A to finish >> "%LOG%"
 :WAIT
@@ -60,7 +60,7 @@ if errorlevel 1 ( echo [%DATE% %TIME%] ARM B ABORTED - maven package failed, see
 if not exist "%JAR%" ( echo [%DATE% %TIME%] ARM B ABORTED - jar missing after build >> "%LOG%" & exit /b 1 )
 echo [%DATE% %TIME%] ARM B - build ok >> "%LOG%"
 echo [%DATE% %TIME%] DUR20 ARM B START - dev, f130, 2.0h cap + concurrency 25 + windows >> "%LOG%"
-call :RUNARM "d1d_dep7_f130_dur20_win_it250" "%SC%"
+call :RUNARM "d1d_dep7_f130_dur20_win_it250_v2" "%SC%"
 echo [%DATE% %TIME%] DUR20 ARM B COMPLETE >> "%LOG%"
 endlocal
 exit /b 0

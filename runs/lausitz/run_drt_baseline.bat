@@ -11,7 +11,7 @@ rem Both invocations use IDENTICAL scenario args so the runId (and therefore the
 rem clipped-input + output paths) matches between the two steps.
 
 rem Scenario args shared by both steps (runId must match).
-set "ARGS=concept=drt_baseline,date=2025-05-13,studyArea=LAUSITZ_HOYERSWERDA,fleetSize=80,maxIter=150,jspritIter=100,tag=fleet80_depot_railpt"
+set "ARGS=concept=drt_baseline,date=2025-05-13,studyArea=LAUSITZ_HOYERSWERDA,fleetSize=80,maxIter=150,jspritIter=100,tag=fleet80_depot_railpt_v2"
 
 rem 1) Preprocess: clipped DRT network, person-only plans, DVRP fleet + rail schedule.
 rem NOTE: call is REQUIRED -- mvn is mvn.cmd; without call, control transfers to it and

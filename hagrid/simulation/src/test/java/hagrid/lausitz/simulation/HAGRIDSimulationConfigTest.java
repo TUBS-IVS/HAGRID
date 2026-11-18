@@ -254,7 +254,7 @@ class HAGRIDSimulationConfigTest {
 
             assertThatThrownBy(cfg::validateInputFiles)
                     .isInstanceOf(IllegalStateException.class)
-                    .hasMessageContaining("COMPLETED run")
+                    .hasMessageContaining("Run output exists (run_metadata.json)")
                     .hasMessageContaining("overwrite=true");
         } finally {
             System.clearProperty("hagrid.pipeline.root");
@@ -541,6 +541,26 @@ class HAGRIDSimulationConfigTest {
 
     private static Path dbfOf(String shp) {
         return Path.of(shp.substring(0, shp.length() - ".shp".length()) + ".dbf");
+    }
+
+    @Test
+    @DisplayName("finishedRunWithoutMetadata - ITERS/it.<maxIter> aborts validation unless overwrite is set")
+    void finishedRunWithoutMetadataAborts(@TempDir Path tempDir) throws Exception {
+        System.setProperty("hagrid.pipeline.root", tempDir.toAbsolutePath().toString());
+        try {
+            HAGRIDSimulationConfig cfg = preparedDrtConfig(tempDir);
+            Files.createDirectories(cfg.getOutputDirectory().resolve("ITERS")
+                    .resolve("it." + cfg.getMaxIterations()));
+
+            assertThatThrownBy(cfg::validateInputFiles)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Run output exists (ITERS/it.1): ");
+
+            cfg.setOverwriteCompletedRun(true);
+            assertThatCode(cfg::validateInputFiles).doesNotThrowAnyException();
+        } finally {
+            System.clearProperty("hagrid.pipeline.root");
+        }
     }
 
     /** Passenger-only DRT config with every input stubbed and fingerprinted, i.e. valid. */

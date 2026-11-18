@@ -1,5 +1,6 @@
 package hagrid.lausitz.drt;
 
+import hagrid.core.simulation.FinishedRunDetector;
 import hagrid.core.simulation.HAGRIDSimulationConfig;
 import hagrid.core.simulation.SimulationRunnerUtils;
 import org.apache.logging.log4j.LogManager;
@@ -57,6 +58,9 @@ public final class PrepareLausitzDrtInputs {
                 throw new IllegalArgumentException(
                         "PrepareLausitzDrtInputs only handles DRT scenarios: " + cfg.getRunId());
             }
+            // Audit RUN-02: prepare must not run against an output folder MATSim would delete.
+            FinishedRunDetector.requireFree(cfg.getOutputDirectory(), cfg.getMaxIterations(),
+                    cfg.isOverwriteCompletedRun());
             LausitzDrtPreprocessor.run(cfg);
             LOG.info("[{}] DRT network   -> {}", cfg.getRunId(), cfg.getDrtNetworkClipped());
             LOG.info("[{}] Pax plans     -> {}", cfg.getRunId(), cfg.getPassengerPlansClipped());
