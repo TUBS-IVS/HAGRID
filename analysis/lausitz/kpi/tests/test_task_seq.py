@@ -97,3 +97,112 @@ def test_task_seq_is_empty_list_for_a_vehicle_with_no_finished_tasks(tmp_path):
         '</vehicles>\n', encoding="utf-8")
     recon = dst.reconstruct(_write_events(tmp_path), fleet_file=str(fleet))
     assert recon["per_veh"]["drt_v2"]["task_seq"] == []
+
+
+# ---- Task A11: RELOCATE = Fahren, Heimfahrt getrennt, offene Tasks geschlossen ----
+import json
+
+
+def _task(v, t0, t1, ttype):
+    """Zwei Event-Zeilen eines abgeschlossenen Tasks; t1=None laesst ihn offen."""
+    out = ['<event time="%.1f" type="dvrpTaskStarted" dvrpVehicle="%s" taskType="%s" />'
+           % (t0, v, ttype)]
+    if t1 is not None:
+        out.append('<event time="%.1f" type="dvrpTaskEnded" dvrpVehicle="%s" taskType="%s" />'
+                   % (t1, v, ttype))
+    return out
+
+
+def _events_file(tmp_path, lines, meta=None):
+    p = tmp_path / "drt_events.xml"
+    p.write_text("\n".join(['<events>'] + lines + ['</events>']), encoding="utf-8")
+    if meta is not None:
+        (tmp_path / "run_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+    return str(p)
+
+
+H = 3600.0
+
+
+def test_relocate_counts_as_driving_not_waiting(tmp_path):
+    import drt_service_time as dst
+    lines = (_task("drt_1", 9 * H, 10 * H, "DRIVE")
+             + _task("drt_1", 10 * H, 10 * H + 1200, "RELOCATE")
+             + _task("drt_1", 10 * H + 1200, 11 * H, "STOP"))
+    fl = dst.reconstruct(_events_file(tmp_path, lines))["fleet"]
+    assert fl["drive_s"] / H == pytest.approx(1.0 + 1 / 3)
+    assert fl["waiting_s"] == pytest.approx(0.0)
+    assert fl["tour_s"] == pytest.approx(2 * H)
+
+
+def test_relocate_after_homing_start_is_homing_bucket(tmp_path):
+    import drt_service_time as dst
+    # 22:40 = 81600 s, 22:55 = 82500 s
+    lines = (_task("drt_1", 9 * H, 10 * H, "DRIVE")
+             + _task("drt_1", 81600.0, 82500.0, "RELOCATE"))
+    r = dst.reconstruct(_events_file(tmp_path, lines), homing_start_s=81000.0)
+    assert [b for (_, _, b) in r["per_veh"]["drt_1"]["task_seq"]] == ["DRIVE", "HOMING"]
+    assert r["per_veh"]["drt_1"]["homing_s"] == pytest.approx(900.0)
+    assert r["fleet"]["drive_s"] == pytest.approx(H + 900.0)
+
+
+def test_homing_start_read_from_run_metadata(tmp_path):
+    import drt_service_time as dst
+    lines = _task("drt_1", 81600.0, 82500.0, "RELOCATE")
+    r = dst.reconstruct(_events_file(tmp_path, lines, {"homing_start_s": 81000.0,
+                                                       "sim_end_s": 90000.0}))
+    assert r["per_veh"]["drt_1"]["task_seq"][0][2] == "HOMING"
+
+
+def test_relocate_without_homing_start_is_rebalance_with_warning(tmp_path, capsys):
+    import drt_service_time as dst
+    lines = _task("drt_1", 81600.0, 82500.0, "RELOCATE")
+    r = dst.reconstruct(_events_file(tmp_path, lines))
+    assert r["per_veh"]["drt_1"]["task_seq"][0][2] == "REBALANCE"
+    assert "WARNING" in capsys.readouterr().out
+
+
+def test_relocate_at_day_edge_extends_tour(tmp_path):
+    import drt_service_time as dst
+    lines = (_task("drt_1", 8 * H, 9 * H, "STOP")
+             + _task("drt_1", 9 * H, 9 * H + 900, "RELOCATE"))
+    fl = dst.reconstruct(_events_file(tmp_path, lines))["fleet"]
+    assert fl["tour_s"] == pytest.approx(H + 900.0)
+    assert fl["sum_active_s"] == pytest.approx(H + 900.0)
+
+
+def test_open_task_closed_at_sim_end_from_run_metadata(tmp_path):
+    import drt_service_time as dst
+    lines = (_task("drt_1", 8 * H, 9 * H, "STOP")
+             + _task("drt_1", 24 * H + 600, None, "DRIVE"))   # last DRT event 24:10:00
+    r = dst.reconstruct(_events_file(tmp_path, lines, {"sim_end_s": 30 * H}))
+    fl = r["fleet"]
+    assert fl["open_tasks_closed"] == 1
+    assert fl["sim_end_source"] == "run_metadata"
+    seq = r["per_veh"]["drt_1"]["task_seq"]
+    assert seq[-1] == (24 * H + 600, 30 * H, "DRIVE")
+    assert fl["drive_s"] == pytest.approx(30 * H - (24 * H + 600))
+
+
+def test_open_task_sim_end_fallback_to_last_event_with_warning(tmp_path, capsys):
+    import drt_service_time as dst
+    lines = _task("drt_1", 8 * H, None, "DRIVE")
+    fl = dst.reconstruct(_events_file(tmp_path, lines))["fleet"]
+    assert fl["open_tasks_closed"] == 1
+    assert fl["sim_end_source"] == "last_drt_event"
+    assert "WARNING" in capsys.readouterr().out
+
+
+def test_shift_windows_read_both_attribute_spellings(tmp_path):
+    import drt_service_time as dst
+    f = tmp_path / "fleet.xml"
+    f.write_text('<vehicles>\n'
+                 '  <vehicle id="drt_1" start_link="1" t_0="0.0" t_1="86400.0" capacity="8"/>\n'
+                 '  <vehicle id="drt_2" start_link="1" serviceBeginTime="3600.0" '
+                 'serviceEndTime="7200.0" capacity="8"/>\n'
+                 '</vehicles>\n', encoding="utf-8")
+    w = dst.read_shift_windows(str(f))
+    assert w == {"drt_1": (0.0, 86400.0), "drt_2": (3600.0, 7200.0)}
+    r = dst.reconstruct(_events_file(tmp_path, _task("drt_1", 0.0, 10.0, "STOP")),
+                        fleet_file=str(f))
+    assert r["fleet"]["windows"] == w

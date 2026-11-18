@@ -48,7 +48,7 @@ other number is bit-identical to before, so baseline KPIs are untouched.
 Reusable by the dashboard builder; runnable standalone for a quick numeric check:
     PYTHONIOENCODING=utf-8 python -u drt_service_time.py <events.txt|output_events.xml.gz> [fleet.xml.gz]
 """
-import os, re, gzip, sys
+import os, re, gzip, sys, json
 
 RE_TYPE = re.compile(r'type="([^"]+)"')
 RE_TIME = re.compile(r'\btime="([^"]+)"')
@@ -72,8 +72,18 @@ PHASE_OPEN, PHASE_CLOSE = "DISPATCHED", "COMPLETED"
 
 #: Time-composition buckets. Everything except STAY is "productive" (in service), so it both
 #: counts against the tour span and is subtracted from it when deriving `waiting_s`.
-COMPOSITION_KEYS = ("STAY", "DRIVE", "STOP", "FREIGHT_DRIVE", "FREIGHT_STOP", "RETOOLING")
-PRODUCTIVE_KEYS = ("DRIVE", "STOP", "FREIGHT_DRIVE", "FREIGHT_STOP", "RETOOLING")
+#: v2 (decision 2026-11-18, spec 7.5 c): rebalancing (`RELOCATE` before the homing start) and
+#: the homing drive (`RELOCATE` at/after it) are PAID driving time: both buckets are productive,
+#: count in `drive_s` and extend the tour span. Before this they fell into a never-read dict key
+#: and reappeared as `waiting_s` (audit KPI-01, EMI-01).
+RELOCATE_TASK = "RELOCATE"
+COMPOSITION_KEYS = ("STAY", "DRIVE", "STOP", "FREIGHT_DRIVE", "FREIGHT_STOP", "RETOOLING",
+                    "REBALANCE", "HOMING")
+PRODUCTIVE_KEYS = ("DRIVE", "STOP", "FREIGHT_DRIVE", "FREIGHT_STOP", "RETOOLING",
+                   "REBALANCE", "HOMING")
+#: Both are driving; summed with the passenger DRIVE bucket into `drive_s`.
+DRIVE_KEYS = ("DRIVE", "REBALANCE", "HOMING")
+RUN_METADATA = "run_metadata.json"
 
 
 def _open(path):
@@ -83,11 +93,14 @@ def _open(path):
 
 
 def read_shift_windows(fleet_file):
-    """vehicle -> (t_0, t_1) from the DVRP fleet file."""
+    """vehicle -> (t_0, t_1) from the DVRP fleet file (`t_0`/`t_1`, or the long spelling
+    `serviceBeginTime`/`serviceEndTime`)."""
     out = {}
     if not fleet_file or not os.path.exists(fleet_file):
         return out
-    rid = re.compile(r'id="([^"]+)"'); r0 = re.compile(r't_0="([^"]+)"'); r1 = re.compile(r't_1="([^"]+)"')
+    rid = re.compile(r'\bid="([^"]+)"')
+    r0 = re.compile(r'\b(?:t_0|serviceBeginTime)="([^"]+)"')
+    r1 = re.compile(r'\b(?:t_1|serviceEndTime)="([^"]+)"')
     with _open(fleet_file) as f:
         for line in f:
             if "<vehicle " not in line:
@@ -198,7 +211,47 @@ def freight_windows(marks):
     return out
 
 
-def _classify(ttype, t0, windows):
+def _read_run_metadata(events_path):
+    """run_metadata.json next to the events file (the caches live in the run dir), or {}."""
+    try:
+        d = os.path.dirname(os.path.abspath(events_path))
+        with open(os.path.join(d, RUN_METADATA), "r", encoding="utf-8") as f:
+            m = json.load(f)
+        return m if isinstance(m, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _num(x):
+    try:
+        return None if x is None else float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def _sibling_events_last_time(events_path):
+    """Last timestamp of the UNFILTERED `*.output_events.xml.gz` next to a filtered cache."""
+    d = os.path.dirname(os.path.abspath(events_path))
+    try:
+        names = sorted(n for n in os.listdir(d) if n.endswith(".output_events.xml.gz"))
+    except OSError:
+        return None
+    for n in names:
+        last = None
+        try:
+            with _open(os.path.join(d, n)) as f:
+                for line in f:
+                    m = RE_TIME.search(line)
+                    if m:
+                        last = float(m.group(1))
+        except (OSError, EOFError):
+            continue
+        if last is not None:
+            return last
+    return None
+
+
+def _classify(ttype, t0, windows, homing_start_s=None):
     """Composition bucket for one finished task. The two freight names are self-identifying;
     a STOP starting inside a freight window is a capsule swap (retooling), NOT a passenger
     stop -- see the module docstring for why the name cannot tell them apart. Any other name
@@ -210,10 +263,16 @@ def _classify(ttype, t0, windows):
         return "FREIGHT_STOP"
     if ttype == "STOP" and any(a <= t0 < b for a, b in windows):
         return "RETOOLING"
+    if ttype == RELOCATE_TASK:
+        # Split by START time: a relocation that begins at/after the homing start is the
+        # homing drive, every earlier one is demand-driven rebalancing.
+        if homing_start_s is not None and t0 >= homing_start_s:
+            return "HOMING"
+        return "REBALANCE"
     return ttype
 
 
-def reconstruct(events_path, fleet_file=None):
+def reconstruct(events_path, fleet_file=None, homing_start_s=None, sim_end_s=None):
     """
     Single time-ordered pass over the DRT events. Returns a dict with per-vehicle and
     fleet service-time metrics. `events_path` may be the full output_events.xml.gz or a
@@ -224,8 +283,23 @@ def reconstruct(events_path, fleet_file=None):
     DISPATCHED..COMPLETED bracket is known -- and the COMPLETED event shares its timestamp
     with the swap-back task's end, so a streaming classifier would depend on the intra-timestep
     ordering of two independent event sources.
+
+    `homing_start_s` / `sim_end_s`: explicit values win; otherwise `run_metadata.json` next to
+    the events file (keys of the same name, written by RunMetadataWriter). A v1 run has
+    neither: every RELOCATE is then REBALANCE (warning) and the sim end falls back to the last
+    timestamp of the unfiltered events file, else to the last DRT event (warning). Tasks still
+    open at the sim end are CLOSED there (counted in `fleet["open_tasks_closed"]`), never
+    dropped -- a dropped task would silently shorten driving time and the tour span.
     """
     shift = read_shift_windows(fleet_file)
+    meta = _read_run_metadata(events_path) if (homing_start_s is None or sim_end_s is None) else {}
+    if homing_start_s is None:
+        homing_start_s = _num(meta.get("homing_start_s"))
+    sim_end_source = "argument" if sim_end_s is not None else None
+    if sim_end_s is None:
+        sim_end_s = _num(meta.get("sim_end_s"))
+        if sim_end_s is not None:
+            sim_end_source = "run_metadata"
     capacity = read_capacity(fleet_file)
 
     occ_change = {}          # vehicle -> list of (time, delta)   (passengers only)
@@ -238,6 +312,8 @@ def reconstruct(events_path, fleet_file=None):
     first_evt = {}           # vehicle -> first event time
     last_evt = {}            # vehicle -> last event time
     max_t = 0.0
+    max_all = None           # last timestamp of ANY line (only tracked while sim_end is unknown)
+    non_drt_seen = False
 
     def touch(v, t):
         if v not in first_evt:
@@ -247,6 +323,13 @@ def reconstruct(events_path, fleet_file=None):
     with _open(events_path) as f:
         for line in f:
             if "drt_" not in line:
+                if sim_end_s is None:
+                    mta = RE_TIME.search(line)
+                    if mta:
+                        non_drt_seen = True
+                        ta = float(mta.group(1))
+                        if max_all is None or ta > max_all:
+                            max_all = ta
                 continue
             mt = RE_TYPE.search(line)
             if not mt:
@@ -310,6 +393,33 @@ def reconstruct(events_path, fleet_file=None):
                     occ_change.setdefault(v, []).append((t, -1))
                     touch(v, t)
 
+    # ---- close tasks still open at the sim end (never drop them) ----
+    if sim_end_s is None:
+        if non_drt_seen and max_all is not None:
+            sim_end_s = max(max_all, max_t)
+            sim_end_source = "events_file"
+        else:
+            sib = _sibling_events_last_time(events_path)
+            if sib is not None:
+                sim_end_s = max(sib, max_t)
+                sim_end_source = "events_file"
+            else:
+                sim_end_s = max_t
+                sim_end_source = "last_drt_event"
+                if cur_task:
+                    print("[drt_service_time] WARNING: no sim_end_s and no unfiltered events "
+                          "file - open tasks closed at the last DRT event")  # ASCII only
+    if homing_start_s is None and any(r[2] == RELOCATE_TASK for rs in done_tasks.values() for r in rs):
+        print("[drt_service_time] WARNING: no homing_start_s (argument or run_metadata.json) "
+              "- every RELOCATE booked as REBALANCE")  # ASCII only
+    open_tasks_closed = 0
+    for v, (ttype, t0) in cur_task.items():
+        t_close = max(t0, sim_end_s)
+        done_tasks.setdefault(v, []).append((t0, t_close, ttype))
+        open_tasks_closed += 1
+        touch(v, t_close)
+    cur_task = {}
+
     # ---- classify the buffered tasks against each vehicle's freight-excursion windows ----
     # Deferred to here (not done while streaming) for the reason given in the docstring.
     windows_by_veh = {v: freight_windows(m) for v, m in excursion_marks.items()}
@@ -318,7 +428,7 @@ def reconstruct(events_path, fleet_file=None):
         windows = windows_by_veh.get(v, ())
         d = task_time.setdefault(v, {k: 0.0 for k in COMPOSITION_KEYS})
         for (t0, t1, ttype) in recs:
-            key = _classify(ttype, t0, windows)
+            key = _classify(ttype, t0, windows, homing_start_s)
             task_seq.setdefault(v, []).append((t0, t1, key))
             d[key] = d.get(key, 0.0) + max(0.0, t1 - t0)
             if key in PRODUCTIVE_KEYS:
@@ -412,7 +522,10 @@ def reconstruct(events_path, fleet_file=None):
             # thing on a Modular run as on the baseline it is compared against. All five
             # productive components are subtracted when deriving waiting_s, so the
             # tour = drive + stop + freight + retooling + waiting identity still closes.
-            "drive_s": tt.get("DRIVE", 0.0),
+            # Paid driving: passenger DRIVE + rebalancing + homing (decision 2026-11-18).
+            "drive_s": sum(tt.get(k, 0.0) for k in DRIVE_KEYS),
+            "rebalance_s": tt.get("REBALANCE", 0.0),
+            "homing_s": tt.get("HOMING", 0.0),
             "stop_s": tt.get("STOP", 0.0),
             # 1d Modular components; all 0.0 on every other scenario.
             "freight_drive_s": tt.get("FREIGHT_DRIVE", 0.0),
@@ -471,6 +584,12 @@ def reconstruct(events_path, fleet_file=None):
         "stay_s": sum(p["stay_s"] for p in per_veh.values()),
         "drive_s": drive_s,
         "stop_s": stop_s,
+        "rebalance_s": sum(p["rebalance_s"] for p in per_veh.values()),
+        "homing_s": sum(p["homing_s"] for p in per_veh.values()),
+        "windows": dict(shift),
+        "open_tasks_closed": open_tasks_closed,
+        "sim_end_s": sim_end_s,
+        "sim_end_source": sim_end_source,
         # 1d Modular; 0.0 elsewhere. `freight_s` is the total vehicle-time this fleet spent
         # NOT in passenger service because of the capsule-swap concept.
         "freight_drive_s": freight_drive_s,

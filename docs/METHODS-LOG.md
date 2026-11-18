@@ -468,6 +468,8 @@ Hannover rechnet weiter mit dem Platzhalter. **Alle Werte sind `vorläufig`**, b
 Parameterdatei (v0.7-draft, „do not cite") zum Zitieren freigegeben ist. `cost_model.selftest()`
 reproduziert die sechs abgeleiteten Sätze (geprüft 2026-09-30).
 
+Rebalancing und Heimfahrt sind bezahlte Fahrzeit (v2, Entscheidung 18.11.): `RELOCATE`-Tasks zählen in `drive_s` und verlängern die Tourspanne (Buckets `REBALANCE`/`HOMING`, getrennt nach Startzeit gegen `homing_start_s`); bei Simulationsende offene Tasks werden dort geschlossen, nicht verworfen.
+
 - **Die Kennzahl heißt „direkte Betriebskosten", nicht „Systemkosten"** — `trägt` · 2026-08-14
   C = Σ_Typen c_veh · N_veh + c_time · VHT + c_maint · VKT + E_MJ / 35,65 MJ/l · p_Diesel,
   ausgewertet auf Flotten-Aggregaten je Arm. Vier Kanäle: Fahrerstunden, Fahrzeugkapital,
