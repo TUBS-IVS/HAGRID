@@ -301,7 +301,8 @@ public final class ChiGateStats {
     }
 
     /**
-     * Clears both counters. Driven by {@link SharedUseKpiHandler#reset(int)} so the χ counters
+     * Clears every per-iteration record: blocked attempts, blocked segments, the per-segment detour
+     * minima and {@code chi_form_divergence_over_60s}. Driven by {@link SharedUseKpiHandler#reset(int)} so the χ counters
      * share the handler's per-iteration lifecycle exactly: the iteration row is appended at
      * {@code notifyIterationEnds}, which fires BEFORE the events manager resets handlers for
      * the next iteration. Resetting anywhere else would risk clearing the counters between the

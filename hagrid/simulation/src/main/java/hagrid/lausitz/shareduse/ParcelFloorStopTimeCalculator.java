@@ -60,11 +60,11 @@ public final class ParcelFloorStopTimeCalculator implements StopTimeCalculator {
         return (servesParcel(stop) ? floored : delegate).shiftEndTime(vehicle, stop, beginTime);
     }
 
-    static boolean servesParcel(DrtStopTask stop, DrtRequest request) {
+    private static boolean servesParcel(DrtStopTask stop, DrtRequest request) {
         return ChiGateInsertionCostCalculator.isParcel(request) || servesParcel(stop);
     }
 
-    static boolean servesParcel(DrtStopTask stop) {
+    private static boolean servesParcel(DrtStopTask stop) {
         for (AcceptedDrtRequest r : stop.getPickupRequests().values()) {
             if (ChiGateInsertionCostCalculator.isParcel(r.getRequest())) {
                 return true;

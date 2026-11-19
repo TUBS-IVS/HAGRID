@@ -141,6 +141,30 @@ def test_chi_gate_counters_absent_on_pre_instrumentation_runs():
     assert k["segments_window_expired"]["value"] == 0, "the rest of the block still extracts"
 
 
+def test_chi_form_divergence_read_when_present(tmp_path):
+    """Lausitz v2 B9 (SU-01): the handler writes chi_form_divergence_over_60s under
+    chiGateForm=marginal only. Present -> one channel row, an EVALUATION counter."""
+    _seed_stats(tmp_path, PREFIX)
+    stats = tmp_path / (PREFIX + ".shareduse_channel_stats.csv")
+    stats.write_text(stats.read_text(encoding="utf-8")
+                     + "chi_form_divergence_over_60s;5120\n", encoding="utf-8")
+
+    k = _rows_by_name(es.extract(tmp_path, PREFIX))
+
+    assert k["chi_form_divergence_over_60s"]["kpi_group"] == "channel"
+    assert k["chi_form_divergence_over_60s"]["value"] == 5120
+    assert k["chi_form_divergence_over_60s"]["unit"] == "evaluations"
+    assert "chiGateForm=marginal" in k["chi_form_divergence_over_60s"]["source"]
+
+
+def test_chi_form_divergence_absent_under_legs_is_not_reported_as_zero():
+    """chiGateForm=legs (and every run before B9) writes no such line: no row at all,
+    never a 0 -- a 0 would claim the two chi forms agree everywhere."""
+    k = _rows_by_name(es.extract(FIX, PREFIX))
+
+    assert "chi_form_divergence_over_60s" not in k
+
+
 def test_channel_and_freight_rows_from_stats_csv():
     """Values pinned to the exact 'metric;value' lines from Task 7's
     SharedUseKpiHandlerTest#tracksSegmentsAndWritesCsv fixture (post

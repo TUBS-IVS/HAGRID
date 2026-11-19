@@ -206,6 +206,36 @@ class SharedUseStopTimeCalculatorTest {
     }
 
     @Test
+    @DisplayName("passenger first, then a segment: the loading runs parallel to the boarding (240 s, not 268 / 300 s)")
+    void passengerFirstStopLoadsInParallel() {
+        // spec SU-03: "Fahrgast-Ein- und -Ausstieg laufen weiter parallel". Without another parcel pickup
+        // at the stop the segment loads from max(stop begin, insertion time), not from the passenger's end.
+        for (PaxStopTimes pax : PaxStopTimes.values()) {
+            StopTimeCalculator calc = chain(pax, DepotLoading.ADDITIVE);
+            DrtStopTask stop = openPickupStop(calc, 0.0, pax("p1"));   // harmann 0..28, legacy 0..60 (floor)
+            commitPickup(calc, stop, 0.0, parcel("parcel_s8"));
+            assertThat(stop.getEndTime()).as(pax + ": max(28 | 60, 0 + 240)").isEqualTo(240.0);
+            // a second segment at the same stop queues behind the first (other parcel pickup present)
+            commitPickup(calc, stop, 0.0, parcel("parcel_s12"));
+            assertThat(stop.getEndTime()).as(pax + ": 240 + 360").isEqualTo(600.0);
+        }
+    }
+
+    @Test
+    @DisplayName("passenger first: evaluate, then commit - the segment is counted exactly once (match by request id)")
+    void passengerFirstEvaluateThenCommitCountsOnce() {
+        StopTimeCalculator calc = additive();
+        DrtStopTask stop = openPickupStop(calc, 100.0, pax("p1"));   // 100 .. 128
+        VehicleEntry entry = entryWithPlannedDepotStop(stop);
+        DetourTimeInfo evaluated = evaluateDocking(calc, entry, parcel("parcel_s8"));
+        assertThat(evaluated.pickupDetourInfo.departureTime).as("loads 100 .. 340").isEqualTo(340.0);
+        assertThat(stop.getEndTime()).as("evaluation leaves the plan alone").isEqualTo(128.0);
+        // at commit the request is already in the stop; it is not "another" parcel pickup
+        commitPickup(calc, stop, 40.0, parcel("parcel_s8"));
+        assertThat(stop.getEndTime()).isEqualTo(340.0).isEqualTo(evaluated.pickupDetourInfo.departureTime);
+    }
+
+    @Test
     @DisplayName("shifting a stop by 120 s shifts its end by 120 s and keeps the accumulated duration")
     void shiftKeepsTheDuration() {
         StopTimeCalculator calc = additive();

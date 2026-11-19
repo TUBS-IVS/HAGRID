@@ -98,6 +98,14 @@ def extract(run_dir, prefix, streams=None):
     stat("channel", "chi_blocked_insertion_attempts", int, "attempts")
     stat("channel", "chi_blocked_segments", int, "segments")
     stat("channel", "segments_window_expired_chi_blocked", int, "segments")
+    # Lausitz v2 B9 (spec 2026-11-17 section 4.13 SU-01): exact-stage evaluations whose per-leg and
+    # marginal chi value differ by > 60 s. Written by the handler under chiGateForm=marginal ONLY;
+    # absent (legs, every older run) -> no row, never 0 (a 0 would claim both forms agree).
+    if "chi_form_divergence_over_60s" in stats:
+        rows.append(row("channel", "chi_form_divergence_over_60s",
+                        int(stats["chi_form_divergence_over_60s"]), "evaluations",
+                        "shareduse_channel_stats (chiGateForm=marginal only; exact-stage "
+                        "evaluations with |legs - marginal| > 60 s, not a segment count)"))
     stat("channel", "undelivered_rate", float, "share")
     stat("channel", "delivery_rate_total", float, "share")
     stat("channel", "share_channel_door", float, "share")

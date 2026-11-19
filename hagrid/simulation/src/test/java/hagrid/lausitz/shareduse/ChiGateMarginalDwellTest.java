@@ -82,6 +82,11 @@ class ChiGateMarginalDwellTest {
     }
 
     private static StopTimeCalculator stopTimes(DepotLoading loading) {
+        return stopTimes(PaxStopTimes.HARMANN, loading);
+    }
+
+    /** The production 1c chain; legacy = MinimumStopDurationAdapter around it (every stop floored). */
+    private static StopTimeCalculator stopTimes(PaxStopTimes pax, DepotLoading loading) {
         Map<Id<Person>, Integer> loads = new HashMap<>();
         Map<Id<Person>, Double> dwells = new HashMap<>();
         SEGMENTS.forEach((id, n) -> {
@@ -89,8 +94,8 @@ class ChiGateMarginalDwellTest {
             dwells.put(Id.createPersonId(id), SharedUse.segmentDwellSeconds(n));
         });
         DrtConfigGroup drtCfg = new DrtConfigGroup();
-        drtCfg.setStopDuration(PaxStopTimes.BOARDING_S);
-        SharedUseModule module = new SharedUseModule(drtCfg, CHI, PaxStopTimes.HARMANN, ChiGateForm.MARGINAL, loading);
+        drtCfg.setStopDuration(pax == PaxStopTimes.HARMANN ? PaxStopTimes.BOARDING_S : 60.0);
+        SharedUseModule module = new SharedUseModule(drtCfg, CHI, pax, ChiGateForm.MARGINAL, loading);
         return module.stopTimeCalculator(module.stopDurationProvider(loads, dwells));
     }
 
@@ -264,6 +269,48 @@ class ChiGateMarginalDwellTest {
         assertThat(marginal(calc, c)).isEqualTo(200.0);
         // legs: max(0, (200+60+500-800) - 60) + max(0, 300+120 - 120) = 0 + 300
         assertThat(gate(ChiGateForm.LEGS, calc, ChiGateStats.NO_OP).detourOnlySeconds(c.info(), 1)).isEqualTo(300.0);
+    }
+
+    @Test
+    @DisplayName("docked dropoff: the delivery joins a planned stop on the door link - that leg contributes 0 s")
+    void dockedDropoff() {
+        StopTimeCalculator calc = stopTimes(DepotLoading.ADDITIVE);
+        // start X, one planned passenger drop-off stop ON the door link 1000 .. 1018; the parcel is picked
+        // up at a new depot stop (200 s away, 900 s on to the door) and delivered into that stop
+        VehicleEntry e = entry(startAt(X, 0.0), paxStop(calc, 1000.0, DOOR));
+        Candidate c = candidate(calc, parcel("parcel_new1"), e, 0, 1, 200.0, 900.0, 0.0, 0.0);
+        assertThat(c.info().pickupDetourInfo.pickupTimeLoss).as("200 + 60 + 900 - 1000").isEqualTo(160.0);
+        assertThat(c.info().dropoffDetourInfo.dropoffTimeLoss)
+                .as("MATSim's same-link branch: shifted stop 1160 .. 1280 (door dwell 120 s) against 18 s before")
+                .isEqualTo(102.0);
+        assertThat(marginal(calc, c)).as("only the drive 200 + 900 - 1000").isEqualTo(100.0);
+    }
+
+    @Test
+    @DisplayName("legacy x additive (every stop floored by MinimumStopDurationAdapter): new-stop dwell is init(t) - t too")
+    void legacyAdditiveChain() {
+        StopTimeCalculator calc = stopTimes(PaxStopTimes.LEGACY, DepotLoading.ADDITIVE);
+        assertThat(calc).isInstanceOf(org.matsim.contrib.drt.stops.MinimumStopDurationAdapter.class);
+        Candidate direct = directDropoff(calc);
+        assertThat(direct.info().pickupDetourInfo.pickupTimeLoss).isEqualTo(-540.0);
+        assertThat(marginal(calc, direct)).as("dropoff directly after pickup, true 60 s").isEqualTo(60.0);
+        Candidate fresh = candidate(calc, parcel("parcel_new1"),
+                entry(startAt(X, 0.0), paxStop(calc, 800.0, Y)), 0, 1, 200.0, 500.0, 300.0, 0.0);
+        assertThat(marginal(calc, fresh)).as("new stops, 200 + 500 - 800 + 300").isEqualTo(200.0);
+    }
+
+    @Test
+    @DisplayName("passenger-first depot stop (additive): the segment loads from the stop begin and marginal stays the drive")
+    void passengerFirstDocking() {
+        StopTimeCalculator calc = stopTimes(DepotLoading.ADDITIVE);
+        DrtRequest boarding = pax("p_board", DEPOT, Y);
+        DrtStopTask paxPickup = new DefaultDrtStopTask(100.0, calc.initEndTimeForPickup(null, 100.0, boarding), DEPOT);
+        paxPickup.addPickupRequest(AcceptedDrtRequest.createFromOriginalRequest(boarding));   // 100 .. 128
+        VehicleEntry e = entry(startAt(X, 0.0), paxPickup, paxStop(calc, 1000.0, Y));
+        Candidate c = candidate(calc, parcel("parcel_old12"), e, 1, 2, 0.0, 0.0, 250.0, 0.0);
+        assertThat(c.info().pickupDetourInfo.pickupTimeLoss).as("loads 100 .. 460, parallel to the 28 s boarding")
+                .isEqualTo(332.0);
+        assertThat(marginal(calc, c)).isEqualTo(250.0);
     }
 
     // ---- instrumentation -----------------------------------------------------------------
