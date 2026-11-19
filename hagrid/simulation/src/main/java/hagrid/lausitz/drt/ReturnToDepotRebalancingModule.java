@@ -42,8 +42,14 @@ import java.util.Optional;
  * itself is rebound, too: {@link DepotHomingStrategy} around the native MinCostFlow strategy (built
  * exactly as {@code DrtModeMinCostFlowRebalancingModule} builds it), so from {@code homingStart} every
  * idle vehicle drives to its own depot link (spec 2026-11-17 section 4.5 step 3, decision 7.5 b). The
- * target calculator above then only ever answers before {@code homingStart}. Window off: the strategy
- * binding is untouched - homing as before the keys.
+ * target calculator above then only ever answers before {@code homingStart}. Window off: homing as
+ * before the keys.
+ *
+ * <p>In both states the bound target calculator and strategy are wrapped by a {@link RebalancingTickRecorder}
+ * (task B8, no switch): window off, the native MinCostFlow strategy is therefore rebuilt here exactly as
+ * {@code DrtModeMinCostFlowRebalancingModule} builds it. The recorder changes no decision; its file
+ * {@value RebalancingTickRecorder#FILE_NAME} is the only output it adds. 1c and 1d get it too
+ * ({@code ModularDispatchModule} resolves the modal {@link RebalancingStrategy} bound here).
  */
 public final class ReturnToDepotRebalancingModule extends AbstractDvrpModeModule {
 
@@ -55,6 +61,7 @@ public final class ReturnToDepotRebalancingModule extends AbstractDvrpModeModule
     private final double perDepotCapacity;
     private final double demandEstimationPeriod;
     private final ServiceWindow window;
+    private final boolean recordTicks;
 
     public ReturnToDepotRebalancingModule(String mode, List<Coord> depotCoords,
                                           double returnStart, double perDepotCapacity,
@@ -69,7 +76,18 @@ public final class ReturnToDepotRebalancingModule extends AbstractDvrpModeModule
     public ReturnToDepotRebalancingModule(String mode, List<Coord> depotCoords,
                                           double returnStart, double perDepotCapacity,
                                           double demandEstimationPeriod, ServiceWindow window) {
+        this(mode, depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod, window, true);
+    }
+
+    /**
+     * @param recordTicks test seam (task B8): false binds exactly as before the {@link RebalancingTickRecorder}
+     *                    (window off: the native strategy binding untouched); production always passes true
+     */
+    ReturnToDepotRebalancingModule(String mode, List<Coord> depotCoords,
+                                   double returnStart, double perDepotCapacity,
+                                   double demandEstimationPeriod, ServiceWindow window, boolean recordTicks) {
         super(mode);
+        this.recordTicks = recordTicks;
         if (window.isOn() && returnStart != window.homingStart()) {
             throw new IllegalArgumentException("returnStart " + returnStart + " differs from the window's homingStart "
                     + window.homingStart() + ": one source for the homing start");
@@ -83,6 +101,11 @@ public final class ReturnToDepotRebalancingModule extends AbstractDvrpModeModule
 
     @Override
     public void install() {
+        // Task B8: the tick recorder, always on (no switch); drt_rebalancing_ticks.csv is its only output.
+        RebalancingTickRecorder recorder = recordTicks ? new RebalancingTickRecorder() : null;
+        if (recorder != null) {
+            addControlerListenerBinding().toInstance(recorder);
+        }
         // RebalancingTargetCalculator is bound inside the QSim child injector by
         // DrtModeMinCostFlowRebalancingModule$1 (AbstractDvrpModeQSimModule scope). To override it we
         // must bind in the SAME QSim scope via installOverridingQSimModule — a controller-scope
@@ -101,21 +124,29 @@ public final class ReturnToDepotRebalancingModule extends AbstractDvrpModeModule
                     ZonalDemandEstimator estimator = getter.getModal(ZonalDemandEstimator.class);
                     RebalancingTargetCalculator daytime =
                             new DemandEstimatorAsTargetCalculator(estimator, demandEstimationPeriod);
-                    return new ReturnToDepotTargetCalculator(daytime,
+                    RebalancingTargetCalculator target = new ReturnToDepotTargetCalculator(daytime,
                             buildDepotCapacities(zones, depotCoords, perDepotCapacity), returnStart);
+                    return recorder == null ? target
+                            : recorder.wrap(target, zones, getter.getModal(Fleet.class), rebalancingParams());
                 })).asEagerSingleton();
-                if (window.isOn()) {
+                // Window on: DepotHomingStrategy around MinCostFlow. Recorder on (window off): the native
+                // MinCostFlow strategy rebuilt as DrtModeMinCostFlowRebalancingModule builds it, so it can be
+                // wrapped (Guice cannot decorate the native binding). Neither: the native binding untouched.
+                if (window.isOn() || recorder != null) {
                     bindModal(RebalancingStrategy.class).toProvider(modalProvider(getter -> {
                         ZoneSystem zones = getter.getModal(new TypeLiteral<Map<String, Provider<ZoneSystem>>>() {})
                                 .get(RebalancingModule.REBALANCING_ZONE_SYSTEM).get();
-                        RebalancingStrategy minCostFlow = new MinCostFlowRebalancingStrategy(
+                        RebalancingStrategy strategy = new MinCostFlowRebalancingStrategy(
                                 getter.getModal(RebalancingTargetCalculator.class), zones,
                                 getter.getModal(Fleet.class), getter.getModal(ZonalRelocationCalculator.class),
                                 rebalancingParams());
-                        TravelTime travelTime = getter.getModal(TravelTime.class);
-                        return new DepotHomingStrategy(minCostFlow, window.homingStart(),
-                                getter.getModal(Network.class), travelTime,
-                                getter.getModal(TravelDisutilityFactory.class).createTravelDisutility(travelTime));
+                        if (window.isOn()) {
+                            TravelTime travelTime = getter.getModal(TravelTime.class);
+                            strategy = new DepotHomingStrategy(strategy, window.homingStart(),
+                                    getter.getModal(Network.class), travelTime,
+                                    getter.getModal(TravelDisutilityFactory.class).createTravelDisutility(travelTime));
+                        }
+                        return recorder == null ? strategy : recorder.wrap(strategy, zones);
                     })).asEagerSingleton();
                 }
             }

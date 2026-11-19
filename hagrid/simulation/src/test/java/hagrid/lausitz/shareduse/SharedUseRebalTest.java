@@ -4,6 +4,7 @@ import com.google.inject.Key;
 import hagrid.lausitz.drt.DrtConfigComposer;
 import hagrid.lausitz.drt.DrtFleetGenerator;
 import hagrid.lausitz.drt.DrtE2eFixtures;
+import hagrid.lausitz.drt.RebalancingTickRecorder;
 import hagrid.lausitz.drt.stops.DrtStops;
 import hagrid.lausitz.drt.stops.VirtualStopGenerator;
 import hagrid.core.util.GeoUtils;
@@ -181,6 +182,13 @@ class SharedUseRebalTest {
         assertThat(estimator.acceptedDepartures())
                 .as("every passenger drt departure was counted as rebalancing demand")
                 .isEqualTo(spyPaxDrt.get());
+
+        // Task B8: the rebalancing tick recorder is installed in the 1c composition too.
+        Path ticks = dir.resolve("matsim").resolve("ITERS").resolve("it.0")
+                .resolve("0." + RebalancingTickRecorder.FILE_NAME);
+        List<String> tickLines = java.nio.file.Files.readAllLines(ticks);
+        assertThat(tickLines.get(0)).isEqualTo(RebalancingTickRecorder.HEADER);
+        assertThat(tickLines).as("1c: one TICK row per rebalancing tick").anyMatch(l -> l.startsWith("TICK;0;"));
     }
 
     // --- fixture helpers (mirror SharedUseDispatchTest) ---
