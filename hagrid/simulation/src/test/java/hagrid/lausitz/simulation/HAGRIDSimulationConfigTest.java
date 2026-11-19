@@ -953,6 +953,84 @@ class HAGRIDSimulationConfigTest {
         }
     }
 
+    // ---- drtStops / drtPaxMaxWalkM (Lausitz v2 B7) ------------------------------------------
+
+    @Test
+    @DisplayName("drtStops: default door (radius unset), virtual + radius carried, bad combinations and non-DRT rejected")
+    void drtStopsKeys() {
+        HAGRIDSimulationConfig off = parse("");
+        assertThat(off.getDrtStops()).isEqualTo("door");
+        assertThat(off.isVirtualStops()).isFalse();
+        assertThat(off.getDrtPaxMaxWalkM()).isNaN();
+        HAGRIDSimulationConfig on = parse(",drtStops=VIRTUAL,drtPaxMaxWalkM=450");
+        assertThat(on.getDrtStops()).isEqualTo("virtual");
+        assertThat(on.isVirtualStops()).isTrue();
+        assertThat(on.getDrtPaxMaxWalkM()).isEqualTo(450.0);
+        assertThat(parse(",drtStops=door").getDrtStops()).isEqualTo("door");
+        assertThatThrownBy(() -> parse(",drtStops=virtual")).hasMessageContaining("drtPaxMaxWalkM");
+        assertThatThrownBy(() -> parse(",drtPaxMaxWalkM=450")).hasMessageContaining("drtStops=door");
+        assertThatThrownBy(() -> parse(",drtStops=virtual,drtPaxMaxWalkM=0")).hasMessageContaining("drtPaxMaxWalkM");
+        assertThatThrownBy(() -> parse(",drtStops=virtual,drtPaxMaxWalkM=-5")).hasMessageContaining("drtPaxMaxWalkM");
+        assertThatThrownBy(() -> parse(",drtStops=stops")).hasMessageContaining("drtStops");
+        String lmd = "concept=lmd_baseline,date=2025-05-13,maxIter=3";
+        assertThatThrownBy(() -> hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                lmd + ",drtStops=virtual,drtPaxMaxWalkM=450")).hasMessageContaining("has no effect");
+        assertThatCode(() -> hagrid.core.simulation.SimulationRunnerUtils.parseScenario(lmd + ",drtStops=door"))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("drtStops: run_metadata.json records stops and radius on DRT, null on non-DRT and for the unset radius")
+    void drtStopsMetadata(@TempDir Path dir) throws Exception {
+        String off = Files.readString(RunMetadataWriter.write(parse(""),
+                Files.createDirectories(dir.resolve("off")), null));
+        assertThat(off).containsPattern("\"drt_stops\"\\s*:\\s*\"door\"")
+                .containsPattern("\"drt_pax_max_walk_m\"\\s*:\\s*null");
+        String on = Files.readString(RunMetadataWriter.write(parse(",drtStops=virtual,drtPaxMaxWalkM=450"),
+                Files.createDirectories(dir.resolve("on")), null));
+        assertThat(on).containsPattern("\"drt_stops\"\\s*:\\s*\"virtual\"")
+                .containsPattern("\"drt_pax_max_walk_m\"\\s*:\\s*450\\.0");
+        String lmd = Files.readString(RunMetadataWriter.write(
+                hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                        "concept=lmd_baseline,date=2025-05-13,maxIter=3"),
+                Files.createDirectories(dir.resolve("lmd")), null));
+        assertThat(lmd).containsPattern("\"drt_stops\"\\s*:\\s*null");
+    }
+
+    @Test
+    @DisplayName("drtStops drift: stops switched, radius changed or stop file replaced -> abort naming the key")
+    void detectsDrtStopsDrift(@TempDir Path tempDir) throws Exception {
+        System.setProperty("hagrid.pipeline.root", tempDir.toAbsolutePath().toString());
+        try {
+            HAGRIDSimulationConfig off = parse("");
+            HAGRIDSimulationConfig on = parse(",drtStops=virtual,drtPaxMaxWalkM=450");
+            HAGRIDSimulationConfig wider = parse(",drtStops=virtual,drtPaxMaxWalkM=600");
+            Path fp = Path.of(off.getDrtInputsFingerprint());
+            Files.createDirectories(fp.getParent());
+
+            DrtInputsFingerprint.write(off, fp);
+            assertThat(DrtInputsFingerprint.mismatches(off, fp)).isEmpty();
+            assertThat(String.join("\n", Files.readAllLines(fp))).doesNotContain("drtStops")
+                    .doesNotContain("virtualStops").doesNotContain("drtPaxMaxWalkM");
+            assertThat(DrtInputsFingerprint.mismatches(on, fp))
+                    .anyMatch(m -> m.contains("drtStops") && m.contains("prepared=null") && m.contains("run wants=virtual"));
+
+            Path stops = Path.of(on.getDrtStopsFile());
+            Files.writeString(stops, "<transitSchedule/>");
+            DrtInputsFingerprint.write(on, fp);
+            assertThat(DrtInputsFingerprint.mismatches(on, fp)).isEmpty();
+            assertThat(DrtInputsFingerprint.mismatches(off, fp)).anyMatch(m -> m.contains("drtStops"));
+            assertThat(DrtInputsFingerprint.mismatches(wider, fp))
+                    .anyMatch(m -> m.contains("drtPaxMaxWalkM") && m.contains("run wants=600.0"));
+            assertThat(String.join("\n", Files.readAllLines(fp))).contains("virtualStops.generator=maxSpacingM\\=300.0");
+
+            Files.writeString(stops, "<transitSchedule><!-- replaced --></transitSchedule>");
+            assertThat(DrtInputsFingerprint.mismatches(on, fp)).anyMatch(m -> m.contains("virtualStops.fileSha256"));
+        } finally {
+            System.clearProperty("hagrid.pipeline.root");
+        }
+    }
+
     /** The 10 files a passenger-only DRT run requires (5 DRT-specific + 3 rail PT + 1 depot CSV
      *  + the VVO tariff zone shapefile the fare composition reads). */
     private static void stubDrtInputs(Path tempDir, HAGRIDSimulationConfig cfg) throws Exception {

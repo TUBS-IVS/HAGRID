@@ -192,6 +192,15 @@ public class HAGRIDSimulationConfig {
     private final double drtLastPickupS;
 
     /**
+     * Keys {@code drtStops} / {@code drtPaxMaxWalkM} (spec 2026-11-17 sections 4.3, 4.7; see
+     * {@code hagrid.lausitz.drt.stops.DrtStops}): {@code door} (default, the native service-area stops for
+     * everybody) or {@code virtual} (virtual stops for passengers within {@code drtPaxMaxWalkM}, parcels door
+     * to door); the radius is NaN (unset) with {@code door}.
+     */
+    private final String drtStops;
+    private final double drtPaxMaxWalkM;
+
+    /**
      * The preprocessed bound and reserve of the operating window this run uses (window on only), set by
      * the runner from the inputs fingerprint ({@code ServiceWindow.boundsForRun}) and read by
      * {@code RunMetadataWriter}; null when off or not resolved yet.
@@ -829,8 +838,8 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the DRT operating window {@code drtRequestOpen} / {@code drtLastPickup}
-     * (spec 2026-11-17 section 7.2, Teilplan B task B6).
+     * Adds the DRT operating window {@code drtRequestOpen} / {@code drtLastPickup} (spec 2026-11-17
+     * section 7.2, Teilplan B task B6); {@code drtStops=door}.
      *
      * @param drtRequestOpenS {@code drtRequestOpen}: first admissible departure, s (0 = default)
      * @param drtLastPickupS  {@code drtLastPickup}: last admissible departure and latest planned pickup, s
@@ -850,6 +859,43 @@ public class HAGRIDSimulationConfig {
                           boolean parcelFareExempt, String paxStopTimes,
                           double drtMaxDetourAlpha, double drtMaxAbsoluteDetourS, double drtMaxPickupDelayS,
                           double drtRequestOpenS, double drtLastPickupS) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpenS, drtLastPickupS,
+                hagrid.lausitz.drt.stops.DrtStops.DOOR.key(), hagrid.lausitz.drt.stops.DrtStops.PAX_MAX_WALK_UNSET);
+    }
+
+    /**
+     * Fullest form: adds the stop keys {@code drtStops} / {@code drtPaxMaxWalkM} (spec 2026-11-17 sections
+     * 4.3, 4.7, Teilplan B task B7).
+     *
+     * @param drtStops       {@code drtStops}: {@code door} (default) or {@code virtual}
+     * @param drtPaxMaxWalkM {@code drtPaxMaxWalkM}: passenger router radius in m, required with
+     *                       {@code virtual}, NaN (unset) with {@code door}
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
+                          boolean rideCongested, boolean accessEgressNative, boolean ptBus,
+                          String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
+                          boolean parcelFareExempt, String paxStopTimes,
+                          double drtMaxDetourAlpha, double drtMaxAbsoluteDetourS, double drtMaxPickupDelayS,
+                          double drtRequestOpenS, double drtLastPickupS,
+                          String drtStops, double drtPaxMaxWalkM) {
+        hagrid.lausitz.drt.stops.DrtStops.checkKeys(drtStops, drtPaxMaxWalkM);
+        this.drtStops = hagrid.lausitz.drt.stops.DrtStops.fromKey(drtStops).key();
+        this.drtPaxMaxWalkM = drtPaxMaxWalkM;
         hagrid.lausitz.drt.ServiceWindow.checkKeys(concept, drtRequestOpenS, drtLastPickupS);
         this.drtRequestOpenS = drtRequestOpenS;
         this.drtLastPickupS = drtLastPickupS;
@@ -1271,6 +1317,21 @@ public class HAGRIDSimulationConfig {
         return drtLastPickupS;
     }
 
+    /** Key {@code drtStops}: {@code door} (default) or {@code virtual} (canonical spelling). */
+    public String getDrtStops() {
+        return drtStops;
+    }
+
+    /** Whether {@code drtStops=virtual}. */
+    public boolean isVirtualStops() {
+        return hagrid.lausitz.drt.stops.DrtStops.fromKey(drtStops) == hagrid.lausitz.drt.stops.DrtStops.VIRTUAL;
+    }
+
+    /** Key {@code drtPaxMaxWalkM}: passenger router radius under {@code virtual}; NaN with {@code door}. */
+    public double getDrtPaxMaxWalkM() {
+        return drtPaxMaxWalkM;
+    }
+
     /** Whether the DRT operating window is on ({@code drtLastPickup} below 86400). */
     public boolean isServiceWindowOn() {
         return hagrid.lausitz.drt.ServiceWindow.isOn(drtLastPickupS);
@@ -1573,6 +1634,16 @@ public class HAGRIDSimulationConfig {
         return paths.drtFleetFile();
     }
 
+    /** Virtual DRT stops ({@code drtStops=virtual}), written by the preprocessing. */
+    public String getDrtStopsFile() {
+        return paths.drtStopsFile();
+    }
+
+    /** Coverage report of the virtual stops ({@code drtStops=virtual}), written by the preprocessing. */
+    public String getDrtStopCoverageReport() {
+        return paths.drtStopCoverageReport();
+    }
+
     /** Staged native transit schedule (full) before rail-filtering. */
     public String getLausitzTransitScheduleRaw() {
         return paths.lausitzTransitScheduleRaw();
@@ -1674,6 +1745,9 @@ public class HAGRIDSimulationConfig {
             checkFile(Path.of(getDrtNetworkClipped()), "DRT network (clipped)", missing);
             checkFile(Path.of(getPassengerPlansClipped()), "Passenger plans (clipped)", missing);
             checkFile(Path.of(getDrtFleetFile()), "DRT fleet file", missing);
+            if (isVirtualStops()) {
+                checkFile(Path.of(getDrtStopsFile()), "virtual DRT stops (drtStops=virtual)", missing);
+            }
             checkFile(Path.of(getDrtServiceAreaShapefile()), "DRT service area", missing);
             checkFile(Path.of(getLausitzBaseConfig()), "Lausitz base config", missing);
             checkFile(Path.of(getLmdDepotCsv()), "LMD depot CSV", missing);

@@ -162,7 +162,7 @@ public final class SimulationRunnerUtils {
             "writeDashboard", "drtThreads", "incomeDependentMoney", "rideCongested",
             "accessEgressNative", "ptBus", "drtFare", "drtFareBSurchargeEur", "drtAscOffset",
             "parcelFareExempt", "paxStopTimes", "drtMaxDetourAlpha", "drtMaxAbsoluteDetourS",
-            "drtMaxPickupDelayS", "drtRequestOpen", "drtLastPickup");
+            "drtMaxPickupDelayS", "drtRequestOpen", "drtLastPickup", "drtStops", "drtPaxMaxWalkM");
 
     /**
      * The passenger-side switch modules of a DRT run, added right after
@@ -180,6 +180,10 @@ public final class SimulationRunnerUtils {
      *       on adds the {@code ServiceWindowModule} (mode-choice guard, last-pickup cap, window
      *       validator, feeder routing guard) after the chooser, so its route-constraints calculator
      *       wraps whichever chooser is bound. {@code window} is {@code ServiceWindow.forRun(cfg)}.</li>
+     *   <li>{@code drtStops} (sections 4.3, 4.7), every arm: door adds nothing; virtual adds
+     *       {@code PersonTypeDrtRoutingModule.Module} (virtual-stop finder for passengers, door-to-door
+     *       leg for parcels). Its routing binding and the window's are composed by {@code DrtRoutingChain}
+     *       (window outside, person-type split inside) whichever comes first.</li>
      * </ul>
      */
     static void installPassengerSwitchModules(org.matsim.core.config.Config config,
@@ -195,6 +199,8 @@ public final class SimulationRunnerUtils {
         }
         hagrid.lausitz.drt.DrtConfigComposer.installPassengerDetourLimit(config, addOverridingModule,
                 cfg.getDrtMaxDetourAlpha(), cfg.getDrtMaxAbsoluteDetourS());
+        hagrid.lausitz.drt.DrtConfigComposer.installDrtStops(config, addOverridingModule,
+                hagrid.lausitz.drt.stops.DrtStops.fromKey(cfg.getDrtStops()));
         hagrid.lausitz.drt.DrtConfigComposer.installServiceWindow(config, addOverridingModule, window);
     }
 
@@ -330,6 +336,13 @@ public final class SimulationRunnerUtils {
         double drtLastPickup = finiteNonNegDouble(map.getOrDefault("drtLastPickup",
                 Double.toString(hagrid.lausitz.drt.ServiceWindow.DAY_END_S)), "drtLastPickup");
         hagrid.lausitz.drt.ServiceWindow.checkKeys(concept, drtRequestOpen, drtLastPickup);
+        // DRT stops (spec 2026-11-17 sections 4.3, 4.7). Default door = the state before the keys: the native
+        // service-area stops for passengers and parcels alike. virtual needs drtPaxMaxWalkM; door takes none.
+        String drtStops = hagrid.lausitz.drt.stops.DrtStops.fromKey(map.getOrDefault("drtStops", "door")).key();
+        double drtPaxMaxWalkM = map.containsKey("drtPaxMaxWalkM")
+                ? finiteNonNegDouble(map.get("drtPaxMaxWalkM"), "drtPaxMaxWalkM")
+                : hagrid.lausitz.drt.stops.DrtStops.PAX_MAX_WALK_UNSET;
+        hagrid.lausitz.drt.stops.DrtStops.checkKeys(drtStops, drtPaxMaxWalkM);
         boolean drtWithFreight = bool(map.getOrDefault("freight", "true"), "freight");
         boolean kpiDashboard = bool(map.getOrDefault("kpiDashboard", "true"), "kpiDashboard");
         // chi-gate threshold (seconds): max acceptable DRIVE-only added vehicle time per parcel
@@ -491,7 +504,9 @@ public final class SimulationRunnerUtils {
                     Map.entry("drtMaxAbsoluteDetourS", drtMaxAbsoluteDetourS != 0.0),
                     Map.entry("drtMaxPickupDelayS", map.containsKey("drtMaxPickupDelayS")),
                     Map.entry("drtRequestOpen", map.containsKey("drtRequestOpen")),
-                    Map.entry("drtLastPickup", map.containsKey("drtLastPickup")))) {
+                    Map.entry("drtLastPickup", map.containsKey("drtLastPickup")),
+                    Map.entry("drtStops", !drtStops.equals("door")),
+                    Map.entry("drtPaxMaxWalkM", map.containsKey("drtPaxMaxWalkM")))) {
                 if (sw.getValue()) {
                     throw new IllegalArgumentException(sw.getKey() + "=" + map.get(sw.getKey())
                             + " has no effect on concept '"
@@ -518,14 +533,15 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={}",
+        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
                 budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, overwrite, drtThreads,
                 incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
-                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup);
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
+                drtStops, Double.isNaN(drtPaxMaxWalkM) ? "(unset)" : drtPaxMaxWalkM);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
@@ -535,7 +551,8 @@ public final class SimulationRunnerUtils {
                 budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, drtThreads,
                 incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
-                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup);
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
+                drtStops, drtPaxMaxWalkM);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -1096,6 +1113,19 @@ public final class SimulationRunnerUtils {
                              outside_drt_service_window), idle vehicles home to their own depot
                              from the last pickup on. 1c/1d: the window must cover 07:30-21:00.
                              Rejected on non-DRT concepts
+              drtStops       door (default) / virtual — DRT concepts: door = every DRT link end in
+                             the service area is a stop, passengers and 1c parcels walk to the
+                             nearest one (the state before the key); virtual = PrepareLausitzDrtInputs
+                             writes drt-stops.xml (intersections, bus stops, fill to 150 m) and a
+                             coverage report, passengers walk to the nearest virtual stop, 1c parcels
+                             ride door to door from their depot link without any walk (yard-gate
+                             stops shifted to a neighbour link <= 200 m). Needs drtPaxMaxWalkM.
+                             Rejected on non-DRT concepts
+              drtPaxMaxWalkM metres, absent (default) — drtStops=virtual only (required there):
+                             passenger router radius to the nearest virtual stop, replacing the
+                             transit search radius (v2: largest distance in the coverage report +
+                             50 m); a passenger trip beyond it gets the walk fallback, counted in
+                             drt_stop_access_fallbacks.csv. Rejected with drtStops=door
               freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular
               kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard

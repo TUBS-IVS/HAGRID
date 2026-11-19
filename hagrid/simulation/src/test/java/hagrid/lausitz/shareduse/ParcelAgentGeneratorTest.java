@@ -456,4 +456,81 @@ class ParcelAgentGeneratorTest {
         assertEquals(List.of(7), ParcelAgentGenerator.splitLoad(7));
         assertEquals(List.of(1), ParcelAgentGenerator.splitLoad(1));
     }
+
+    // ------------------------------------------------------------------ yard gate (B7, spec 4.7)
+    //
+    // With door access (drtStops=virtual) the router uses exactly the generator's pair (depot link,
+    // door link), so the guard checks the pair the router uses. A door that snaps onto its own depot
+    // link is shifted to the nearest routable neighbour link within 200 m (ties: smallest link id)
+    // instead of being dropped; every shift is counted for ParcelDemandProvenance.
+
+    @Test
+    @DisplayName("door access: a yard-gate stop is shifted to the nearest neighbour link and counted")
+    void doorAccessShiftsTheYardGateStop() {
+        Network net = hagrid.lausitz.drt.DrtE2eFixtures.buildGrid();
+        Population pop = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
+        // depot and door both 10-20 m from the bottom street l0/l0r: they snap onto the same link
+        var districts = DeliveryDistrictBuilder.build(
+                List.of(deliveryAt(520, 110, "dhl", 3), deliveryAt(800, 800, "dhl", 2)),
+                List.of(new DepotNetwork.Depot("hoy_sued", new Coord(600, 120))), Integer.MAX_VALUE);
+        var depotLink = org.matsim.core.network.NetworkUtils.getNearestLinkExactly(net, new Coord(600, 120));
+        assertEquals(depotLink.getId(),
+                org.matsim.core.network.NetworkUtils.getNearestLinkExactly(net, new Coord(520, 110)).getId(),
+                "fixture: the door snaps onto the depot link");
+
+        var r = ParcelAgentGenerator.generate(districts, square(2000), net, pop, 4711L, true);
+
+        assertEquals(0, r.skippedSameLink(), "door access shifts instead of dropping");
+        assertEquals(1, r.shiftedFromDepotLink());
+        assertEquals(3, r.shiftedFromDepotLinkParcels());
+        assertEquals(5, r.parcels());
+        assertTrue(r.doorAccess());
+        Person shifted = pop.getPersons().values().stream()
+                .filter(p -> ((Activity) p.getSelectedPlan().getPlanElements().get(2)).getCoord().equals(new Coord(520, 110)))
+                .findFirst().orElseThrow();
+        Activity depot = (Activity) shifted.getSelectedPlan().getPlanElements().get(0);
+        Activity door = (Activity) shifted.getSelectedPlan().getPlanElements().get(2);
+        assertEquals(depotLink.getId(), depot.getLinkId());
+        assertNotEquals(depot.getLinkId(), door.getLinkId(), "the router pair is no longer from == to");
+        // the reverse direction of the same street: 10 m from the door, sharing both nodes
+        assertEquals(depotLink.getToNode(), net.getLinks().get(door.getLinkId()).getFromNode());
+        assertEquals(depotLink.getFromNode(), net.getLinks().get(door.getLinkId()).getToNode());
+    }
+
+    @Test
+    @DisplayName("door access: no neighbour link within 200 m -> not shifted, reported as a yard-gate drop")
+    void doorAccessWithoutANeighbourInReachDrops() {
+        Network net = hagrid.lausitz.drt.DrtE2eFixtures.buildGrid();
+        Population pop = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
+        // the door sits ON the depot coordinate, 400 m from every street of the 1-km square
+        var districts = DeliveryDistrictBuilder.build(
+                List.of(deliveryAt(800, 800, "dhl", 3), deliveryAt(500, 500, "dhl", 7)),
+                List.of(new DepotNetwork.Depot("hoy_sued", new Coord(500, 500))), Integer.MAX_VALUE);
+
+        var r = ParcelAgentGenerator.generate(districts, square(2000), net, pop, 4711L, true);
+
+        assertEquals(1, r.skippedSameLink());
+        assertEquals(7, r.skippedSameLinkParcels());
+        assertEquals(0, r.shiftedFromDepotLink());
+        assertEquals(3, r.parcels());
+    }
+
+    @Test
+    @DisplayName("door access off (drtStops=door): the yard-gate stop is dropped as before, nothing shifted")
+    void withoutDoorAccessTheYardGateStopIsDroppedAsBefore() {
+        Network net = hagrid.lausitz.drt.DrtE2eFixtures.buildGrid();
+        var districts = DeliveryDistrictBuilder.build(
+                List.of(deliveryAt(520, 110, "dhl", 3), deliveryAt(800, 800, "dhl", 2)),
+                List.of(new DepotNetwork.Depot("hoy_sued", new Coord(600, 120))), Integer.MAX_VALUE);
+        Population before = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
+        Population off = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
+
+        var rBefore = ParcelAgentGenerator.generate(districts, square(2000), net, before, 4711L);
+        var rOff = ParcelAgentGenerator.generate(districts, square(2000), net, off, 4711L, false);
+
+        assertEquals(rBefore, rOff);
+        assertEquals(1, rOff.skippedSameLink());
+        assertEquals(0, rOff.shiftedFromDepotLink());
+        assertEquals(before.getPersons().keySet(), off.getPersons().keySet());
+    }
 }

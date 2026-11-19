@@ -4,6 +4,10 @@ import com.google.inject.Key;
 import hagrid.lausitz.drt.DrtConfigComposer;
 import hagrid.lausitz.drt.DrtFleetGenerator;
 import hagrid.lausitz.drt.DrtE2eFixtures;
+import hagrid.lausitz.drt.stops.DrtStops;
+import hagrid.lausitz.drt.stops.VirtualStopGenerator;
+import hagrid.core.util.GeoUtils;
+import org.matsim.core.utils.gis.GeoFileReader;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -55,8 +59,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * counting every passenger departure.
  *
  * <p>This is the coverage gap that hid C2: no prior test exercised rebalancing + parcels
- * together. Modelled on {@code SharedUseDispatchTest}'s light inline fixture (door2door, no
- * shapefiles) so the native {@code DrtZonalWaitTimesAnalyzer} geopackage write stays on a short
+ * together. Modelled on {@code SharedUseDispatchTest}'s light inline fixture, on the production
+ * scheme since B7 (serviceAreaBased over a fixture shapefile, {@code drtStops=virtual}; it used to
+ * be door2door), so the native {@code DrtZonalWaitTimesAnalyzer} geopackage write stays on a short
  * path (SQLITE_CANTOPEN guard); a SHORT run id is implied by the short output dir.</p>
  */
 @DisplayName("DRT_SHAREDUSE pax-only rebalancing demand (M7, 1c final-review C2/I2)")
@@ -91,10 +96,15 @@ class SharedUseRebalTest {
 
         // Composed baseline (adds MinCostFlow rebalancing with PreviousIterationDemand -> a stock
         // ZonalDemandEstimator binding exists to override) + Shared-Use additions.
-        DrtConfigComposer.composeConfig(config, "UNUSED_for_door2door.shp", fleet.toString(), 12);
+        // Production scheme (B7, audit SU-04): serviceAreaBased over the service-area shapefile - which
+        // also filters the rebalancing zones by the area, as in every Lausitz run - plus drtStops=virtual
+        // (passengers at the generated virtual stops, parcels door to door).
+        DrtConfigComposer.composeConfig(config, serviceAreaShp.toString(), fleet.toString(), 12);
         DrtConfigGroup drtCfg = MultiModeDrtConfigGroup.get(config).getModalElements().iterator().next();
-        drtCfg.setOperationalScheme(DrtConfigGroup.OperationalScheme.door2door);
-        drtCfg.setDrtServiceAreaShapeFile(null);
+        Path stops = dir.resolve("drt-stops.xml");
+        VirtualStopGenerator.write(VirtualStopGenerator.generate(drtNet, GeoUtils.getBoundaryGeometry(
+                GeoFileReader.getAllFeatures(serviceAreaShp.toString())), null, DrtStops.MAX_SPACING_M), stops);
+        DrtConfigComposer.applyDrtStops(config, DrtStops.VIRTUAL, stops.toString(), 1000.0);
         DrtConfigComposer.composeSharedUse(config);
 
         // Passenger subpopulation needs a replanning strategy (composeSharedUse only adds the
@@ -132,6 +142,7 @@ class SharedUseRebalTest {
         DrtConfigComposer.installModules(controler,
                 List.of(new Coord(500, 500)), /*returnStart*/ 18 * 3600.0,
                 /*perDepotCapacity*/ 4, /*demandEstimationPeriod*/ 1800.0);
+        DrtConfigComposer.installDrtStops(config, controler::addOverridingModule, DrtStops.VIRTUAL);
         // LAST overriding module: overrides the stock ZonalDemandEstimator with the pax-only one.
         controler.addOverridingModule(new SharedUseModule(drtCfg, 999_999.0));
 

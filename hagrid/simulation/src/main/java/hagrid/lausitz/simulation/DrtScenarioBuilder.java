@@ -91,6 +91,12 @@ public final class DrtScenarioBuilder {
         // (default) leaves the config untouched
         hagrid.lausitz.drt.DrtConfigComposer.applyPaxStopTimes(scenario.getConfig(),
                 hagrid.lausitz.drt.PaxStopTimes.fromKey(cfg.getPaxStopTimes()));
+        // drtStops / drtPaxMaxWalkM: virtual sets the stop file and the passenger radius (replacing the
+        // transit search radius the configurator coupled maxWalkDistance to); door (default) leaves the
+        // config untouched. Before the detour limit: its passenger set copies the default set.
+        hagrid.lausitz.drt.DrtConfigComposer.applyDrtStops(scenario.getConfig(),
+                hagrid.lausitz.drt.stops.DrtStops.fromKey(cfg.getDrtStops()), cfg.getDrtStopsFile(),
+                cfg.getDrtPaxMaxWalkM());
         // drtMaxDetourAlpha / drtMaxAbsoluteDetourS: on adds the 'passenger' constraint set (a copy
         // of the default set, which is final by now, plus the detour limit); 0/0 (default) leaves
         // the config untouched. drtMaxPickupDelayS (default off) goes into that set only. The runner

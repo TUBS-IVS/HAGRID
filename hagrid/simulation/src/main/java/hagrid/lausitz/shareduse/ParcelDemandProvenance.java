@@ -51,6 +51,13 @@ public final class ParcelDemandProvenance {
         lines.add("stops_dropped_at_depot_link;" + r.skippedSameLink());
         lines.add("stops_clipped_outside_area;" + r.clippedOutside());
         lines.add("parcel_persons_injected;" + r.personsAdded());
+        // drtStops=virtual only (door access): yard-gate stops shifted to a neighbour link. Their parcels are
+        // injected (inside parcels_injected_preprocessing), so they are no loss channel. Absent with
+        // drtStops=door, so that file stays the one before the key.
+        if (r.doorAccess()) {
+            lines.add("parcels_shifted_from_depot_link;" + r.shiftedFromDepotLinkParcels());
+            lines.add("stops_shifted_from_depot_link;" + r.shiftedFromDepotLink());
+        }
         Path parent = file.toAbsolutePath().getParent();
         if (parent != null) {
             Files.createDirectories(parent);

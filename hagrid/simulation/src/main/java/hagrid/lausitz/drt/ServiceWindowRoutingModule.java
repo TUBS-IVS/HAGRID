@@ -1,11 +1,7 @@
 package hagrid.lausitz.drt;
 
-import jakarta.inject.Inject;
-import com.google.inject.Injector;
-import jakarta.inject.Provider;
 import org.matsim.api.core.v01.population.Leg;
 import org.matsim.api.core.v01.population.PlanElement;
-import org.matsim.contrib.dvrp.router.DvrpRoutingModuleProvider;
 import org.matsim.core.router.RoutingModule;
 import org.matsim.core.router.RoutingRequest;
 import org.matsim.core.router.TripStructureUtils;
@@ -62,31 +58,11 @@ public final class ServiceWindowRoutingModule implements RoutingModule {
     }
 
     /** Raptor's intermodal calls have a transit stop at one end (its private ChangedLinkFacility wraps one). */
-    static boolean isFeederCall(RoutingRequest request) {
+    public static boolean isFeederCall(RoutingRequest request) {
         return isTransitStop(request.getFromFacility()) || isTransitStop(request.getToFacility());
     }
 
     private static boolean isTransitStop(Facility f) {
         return f instanceof TransitStopFacility || (f != null && "ChangedLinkFacility".equals(f.getClass().getSimpleName()));
-    }
-
-    /** Wraps the native {@link DvrpRoutingModuleProvider} of the mode (the routing module both TripRouter and Raptor use). */
-    static final class WindowedProvider implements Provider<RoutingModule> {
-        private final String mode;
-        private final ServiceWindow window;
-        @Inject
-        private Injector injector;
-
-        WindowedProvider(String mode, ServiceWindow window) {
-            this.mode = mode;
-            this.window = window;
-        }
-
-        @Override
-        public RoutingModule get() {
-            DvrpRoutingModuleProvider nativeProvider = new DvrpRoutingModuleProvider(mode);
-            injector.injectMembers(nativeProvider);
-            return new ServiceWindowRoutingModule(nativeProvider.get(), window, mode);
-        }
     }
 }

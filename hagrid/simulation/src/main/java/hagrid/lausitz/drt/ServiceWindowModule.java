@@ -27,8 +27,8 @@ import org.matsim.core.replanning.strategies.TimeAllocationMutator;
  *       window;</li>
  *   <li>routing: {@link LastPickupRouteConstraintsCalculator} over the native calculator with the modal
  *       {@code ConstraintSetChooser} (so B5's passenger set still applies; the window only caps the
- *       wait), and {@link ServiceWindowRoutingModule} around the native DVRP routing module (no drt
- *       feeder outside the window);</li>
+ *       wait), and {@link ServiceWindowRoutingModule} around the drt routing module (no drt feeder
+ *       outside the window), composed by {@link DrtRoutingChain};</li>
  *   <li>departure (QSim): {@link ServiceWindowRequestCreator} (latest pickup capped at the last
  *       pickup) and {@link ServiceWindowRequestValidator} (native rejection outside the window);</li>
  *   <li>{@link ServiceWindowStats}: one row per iteration.</li>
@@ -55,7 +55,10 @@ public final class ServiceWindowModule extends AbstractDvrpModeModule {
                 new LastPickupRouteConstraintsCalculator(
                         new DefaultDrtRouteConstraintsCalculator(drtCfg, getter.getModal(ConstraintSetChooser.class)),
                         window))).in(Singleton.class);
-        addRoutingModuleBinding(getMode()).toProvider(new ServiceWindowRoutingModule.WindowedProvider(getMode(), window));
+        // the window for DrtRoutingChain, which wraps ServiceWindowRoutingModule around whatever inner drt
+        // routing module the run has (native, or B7's PersonTypeDrtRoutingModule) in either install order
+        bindModal(ServiceWindow.class).toInstance(window);
+        addRoutingModuleBinding(getMode()).toProvider(new DrtRoutingChain(getMode()));
 
         bind(ServiceWindowStats.class).toInstance(new ServiceWindowStats(window, getMode()));
         addEventHandlerBinding().to(ServiceWindowStats.class);

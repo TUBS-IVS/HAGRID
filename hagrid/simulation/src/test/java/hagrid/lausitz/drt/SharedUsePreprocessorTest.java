@@ -139,6 +139,51 @@ class SharedUsePreprocessorTest {
     }
 
     /**
+     * B7 (spec 4.3/4.7): {@code drtStops=virtual} writes the stop file and the coverage report (plus its
+     * outliers and gaps) next to the other prepared inputs and records them in the fingerprint; the parcel
+     * provenance carries the yard-gate shift rows. {@code door} writes none of it.
+     */
+    @Test
+    @DisplayName("drtStops=virtual: stop file + coverage report prepared and fingerprinted; door writes neither")
+    void virtualStopsArePrepared() throws Exception {
+        HAGRIDSimulationConfig door = stageAndBuildConfig("drt_shareduse", "stops_door");
+        LausitzDrtPreprocessor.run(door);
+        assertThat(Path.of(door.getDrtStopsFile())).doesNotExist();
+        assertThat(Path.of(door.getDrtStopCoverageReport())).doesNotExist();
+        assertThat(Files.readString(Path.of(door.getDrtInputsFingerprint()))).doesNotContain("virtualStops");
+
+        stageAndBuildConfig("drt_shareduse", "stops_virtual");   // stages the raw inputs at that root
+        Path root = Path.of(utils.getOutputDirectory()).toAbsolutePath().resolve("stops_virtual");
+        HAGRIDSimulationConfig virtual;
+        System.setProperty("hagrid.pipeline.root", root.toString());
+        try {
+            virtual = hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                    "concept=drt_shareduse,date=2025-05-13,maxIter=1,jspritIter=1,tag=stops_virtual,fleetSize=4,"
+                            + "freight=false,kpiDashboard=false,drtStops=virtual,drtPaxMaxWalkM=1000");
+        } finally {
+            System.clearProperty("hagrid.pipeline.root");
+        }
+        assertThat(virtual.getDrtStopsFile()).startsWith(root.toString());
+
+        LausitzDrtPreprocessor.run(virtual);
+
+        var stops = hagrid.lausitz.drt.stops.VirtualStopGenerator.read(Path.of(virtual.getDrtStopsFile()));
+        Network drtNet = NetworkUtils.readNetwork(virtual.getDrtNetworkClipped());
+        assertThat(stops).isNotEmpty().allSatisfy(s -> assertThat(drtNet.getLinks().get(s.getLinkId()).getAllowedModes())
+                .contains(TransportMode.drt));
+        Path report = Path.of(virtual.getDrtStopCoverageReport());
+        assertThat(Files.readAllLines(report)).contains("pax_max_walk_m;1000.0", "beyond_router_radius;0");
+        assertThat(hagrid.lausitz.drt.stops.StopCoverageReport.outliersPath(report)).exists();
+        assertThat(hagrid.lausitz.drt.stops.StopCoverageReport.gapsPath(report)).exists();
+        String fp = Files.readString(Path.of(virtual.getDrtInputsFingerprint()));
+        assertThat(fp).contains("virtualStops.fileSha256").contains("drtStops=virtual");
+        assertThat(DrtInputsFingerprint.mismatches(virtual, Path.of(virtual.getDrtInputsFingerprint()))).isEmpty();
+        Path provenance = hagrid.lausitz.shareduse.ParcelDemandProvenance.pathFor(
+                Path.of(virtual.getPassengerPlansClipped()), virtual.getRunId());
+        assertThat(Files.readAllLines(provenance)).anyMatch(l -> l.startsWith("parcels_shifted_from_depot_link;"));
+    }
+
+    /**
      * The base 4-corner grid plus one isolated {@code bike}-only 20 m link near (1500,1500) --
      * far outside the grid's 100..1000 footprint, but still inside the 0..2000 service area.
      * {@code PrepareNetwork.prepareDrtNetwork} only tags {@code car} links as {@code drt}, so

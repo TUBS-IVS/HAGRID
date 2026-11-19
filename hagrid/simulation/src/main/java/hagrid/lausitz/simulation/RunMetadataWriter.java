@@ -109,6 +109,11 @@ public final class RunMetadataWriter {
         // passenger pickup-delay bound: null when off (+Infinity, not valid JSON) or non-DRT
         m.put("drt_max_pickup_delay_s", cfg.isDrtScenario() && Double.isFinite(cfg.getDrtMaxPickupDelayS())
                 ? cfg.getDrtMaxPickupDelayS() : null);
+        // stops (spec 2026-11-17 sections 4.3, 4.7): door (default) / virtual; the passenger router radius
+        // only with virtual (with door it is the native maxWalkDistance of today, null here)
+        m.put("drt_stops", cfg.isDrtScenario() ? cfg.getDrtStops() : null);
+        m.put("drt_pax_max_walk_m", cfg.isDrtScenario() && Double.isFinite(cfg.getDrtPaxMaxWalkM())
+                ? cfg.getDrtPaxMaxWalkM() : null);
         m.put("drt_with_freight", cfg.isDrtWithFreight());
         // I2/M5: chiThreshold/noParcels define the DRT_SHAREDUSE sweep point but are NOT part
         // of the runId — persisting them here is the only machine-readable binding between a

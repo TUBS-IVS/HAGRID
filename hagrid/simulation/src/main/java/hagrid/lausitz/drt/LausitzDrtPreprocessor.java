@@ -3,6 +3,9 @@ package hagrid.lausitz.drt;
 import hagrid.core.HagridConfig;
 import hagrid.lausitz.DeliveryDistrictBuilder;
 import hagrid.core.util.PopulationClipper;
+import hagrid.lausitz.drt.stops.DrtStops;
+import hagrid.lausitz.drt.stops.StopCoverageReport;
+import hagrid.lausitz.drt.stops.VirtualStopGenerator;
 import hagrid.lausitz.freight.LausitzFreightPreprocessor;
 import hagrid.lausitz.freight.LmdDemandReader;
 import hagrid.lausitz.shareduse.ParcelAgentGenerator;
@@ -23,8 +26,12 @@ import org.matsim.api.core.v01.population.Population;
 import org.matsim.core.network.NetworkUtils;
 import org.matsim.core.network.algorithms.TransportModeNetworkFilter;
 import org.matsim.core.network.io.NetworkWriter;
+import org.matsim.core.config.ConfigUtils;
 import org.matsim.core.population.PopulationUtils;
+import org.matsim.core.scenario.ScenarioUtils;
 import org.matsim.core.utils.gis.GeoFileReader;
+import org.matsim.pt.transitSchedule.api.TransitSchedule;
+import org.matsim.pt.transitSchedule.api.TransitScheduleReader;
 import org.matsim.run.prepare.PrepareNetwork;
 
 import java.io.IOException;
@@ -310,8 +317,10 @@ public final class LausitzDrtPreprocessor {
                     clipped,
                     DeliveryDistrictBuilder.selectOpenDepots(depotCoords, cfg.getOpenDepots()),
                     Integer.MAX_VALUE);   // 1c never splits (spec D8) - maxJobsPerDistrict is a 1d-only concept
+            // drtStops=virtual: door access - the router uses exactly these links, so yard-gate stops are
+            // shifted to a neighbour link instead of dropped (spec 4.7); door: as before the key
             ParcelAgentGenerator.Result r = ParcelAgentGenerator.generate(
-                    districts, area, drtNet, pop, 4711L);
+                    districts, area, drtNet, pop, 4711L, cfg.isVirtualStops());
             LOG.info("SHAREDUSE: injected {} parcel-persons ({} parcels) into {}",
                     r.personsAdded(), r.parcels(), cfg.getPassengerPlansClipped());
             PopulationUtils.writePopulation(pop, cfg.getPassengerPlansClipped());
@@ -330,6 +339,13 @@ public final class LausitzDrtPreprocessor {
                     r.clippedOutsideParcels(), provenance);
         }
 
+        // drtStops=virtual (spec 4.3): the passengers' virtual stops and their coverage report, after the
+        // parcel step so the report reads the final population (it skips the parcel agents). Not with door:
+        // no stop file, no report (the state before the key).
+        if (cfg.isVirtualStops()) {
+            writeVirtualStops(cfg);
+        }
+
         // Record WHAT these artifacts were built from. The run id encodes only
         // CONCEPT_date[_tag], so without this a later run with a different fleetSize /
         // seat count / noParcels setting would silently reuse them; validateInputFiles()
@@ -338,5 +354,30 @@ public final class LausitzDrtPreprocessor {
         DrtInputsFingerprint.write(cfg, fingerprint, fleetTimes.bounds());
         LOG.info("DRT inputs fingerprint (fleetSize={}, capacity={}, noParcels={}) -> {}",
                 cfg.getFleetSize(), capacity, cfg.isNoParcels(), fingerprint);
+    }
+
+    /**
+     * {@code drtStops=virtual}: {@link VirtualStopGenerator} over the DRT subnetwork, the service area and the
+     * filtered transit schedule just written (its bus stops; absent on the DRT-only path), written to
+     * {@code cfg.getDrtStopsFile()}; then the {@link StopCoverageReport} of the written population with the
+     * run's {@code drtPaxMaxWalkM}. The transit schedule itself is not touched (B1).
+     */
+    static VirtualStopGenerator.Result writeVirtualStops(HAGRIDSimulationConfig cfg) {
+        Network fullNet = NetworkUtils.readNetwork(cfg.getDrtNetworkClipped());
+        Network drtNet = NetworkUtils.createNetwork();
+        new TransportModeNetworkFilter(fullNet).filter(drtNet, Set.of(TransportMode.drt));
+        Geometry area = GeoUtils.getBoundaryGeometry(GeoFileReader.getAllFeatures(cfg.getDrtServiceAreaShapefile()));
+        TransitSchedule schedule = null;
+        if (Files.exists(Path.of(cfg.getRailScheduleFiltered()))) {
+            var scenario = ScenarioUtils.createScenario(ConfigUtils.createConfig());
+            new TransitScheduleReader(scenario).readFile(cfg.getRailScheduleFiltered());
+            schedule = scenario.getTransitSchedule();
+        }
+        VirtualStopGenerator.Result stops = VirtualStopGenerator.run(drtNet, area, schedule, DrtStops.MAX_SPACING_M);
+        VirtualStopGenerator.write(stops.stops(), Path.of(cfg.getDrtStopsFile()));
+        LOG.info("drtStops=virtual: {} virtual stops -> {}", stops.stops().size(), cfg.getDrtStopsFile());
+        Population pop = PopulationUtils.readPopulation(cfg.getPassengerPlansClipped());
+        StopCoverageReport.write(pop, stops, area, cfg.getDrtPaxMaxWalkM(), Path.of(cfg.getDrtStopCoverageReport()));
+        return stops;
     }
 }

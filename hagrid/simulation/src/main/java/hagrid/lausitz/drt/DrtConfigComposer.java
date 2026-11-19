@@ -601,6 +601,64 @@ public final class DrtConfigComposer {
     }
 
     /**
+     * Runner keys {@code drtStops} / {@code drtPaxMaxWalkM} (spec 2026-11-17 sections 4.3, 4.7), config
+     * half. Call AFTER {@link #composeConfig} and the rail intermodality of {@code LausitzDrtConfigurator}
+     * (which couples {@code maxWalkDistance} to the transit search radius), BEFORE
+     * {@link #applyPassengerDetourLimit} (its passenger set copies the default set) and before the
+     * Controler reads the config.
+     * <ul>
+     *   <li>{@code door} (default): leaves the config untouched - {@code serviceAreaBased}, every link end in
+     *       the area a stop, {@code maxWalkDistance} as today;</li>
+     *   <li>{@code virtual}: per DRT mode {@code transitStopFile} = {@code stopFile} (the preprocessed
+     *       {@code drt-stops.xml}) and the default set's {@code maxWalkDistance} = {@code paxMaxWalkM}, no
+     *       longer the transit search radius. The operational scheme STAYS {@code serviceAreaBased}: the
+     *       native rebalancing and analysis zone systems filter their zones by the service area only under
+     *       that scheme ({@code RebalancingModule}, {@code DrtModeAnalysisModule}), and the stops reach the
+     *       routing through {@link hagrid.lausitz.drt.stops.PersonTypeDrtRoutingModule.Module} instead
+     *       (B7 Step 1). Parcels never use {@code maxWalkDistance} (door to door).</li>
+     * </ul>
+     */
+    public static void applyDrtStops(Config config, hagrid.lausitz.drt.stops.DrtStops drtStops, String stopFile,
+                                     double paxMaxWalkM) {
+        hagrid.lausitz.drt.stops.DrtStops.checkKeys(drtStops.key(), paxMaxWalkM);
+        if (drtStops == hagrid.lausitz.drt.stops.DrtStops.DOOR) {
+            return;
+        }
+        if (stopFile == null || stopFile.isBlank()) {
+            throw new IllegalArgumentException("drtStops=virtual needs the stop file (drt-stops.xml)");
+        }
+        String absolute = java.nio.file.Path.of(stopFile).toAbsolutePath().normalize().toString();
+        for (DrtConfigGroup drt : MultiModeDrtConfigGroup.get(config).getModalElements()) {
+            drt.setTransitStopFile(absolute);
+            var set = drt.addOrGetDrtOptimizationConstraintsParams().addOrGetDefaultDrtOptimizationConstraintsSet();
+            LOG.info("drtStops=virtual: mode '{}' passengers use the virtual stops of {} within drtPaxMaxWalkM={} m"
+                            + " (maxWalkDistance was {} m); parcels ride door to door; scheme stays {}",
+                    drt.getMode(), absolute, paxMaxWalkM, set.maxWalkDistance, drt.getOperationalScheme());
+            set.maxWalkDistance = paxMaxWalkM;
+        }
+    }
+
+    /**
+     * Runner key {@code drtStops}, binding half, every arm: {@code virtual} adds one
+     * {@link hagrid.lausitz.drt.stops.PersonTypeDrtRoutingModule.Module} per DRT mode (after
+     * {@link #installModules}; the operating window may come before or after it, see
+     * {@link DrtRoutingChain}); {@code door} adds nothing, so the native routing stays bound.
+     *
+     * @return whether a module was added
+     */
+    public static boolean installDrtStops(Config config,
+            java.util.function.Consumer<org.matsim.core.controler.AbstractModule> addOverridingModule,
+            hagrid.lausitz.drt.stops.DrtStops drtStops) {
+        if (drtStops == hagrid.lausitz.drt.stops.DrtStops.DOOR) {
+            return false;
+        }
+        for (DrtConfigGroup drt : MultiModeDrtConfigGroup.get(config).getModalElements()) {
+            addOverridingModule.accept(new hagrid.lausitz.drt.stops.PersonTypeDrtRoutingModule.Module(drt));
+        }
+        return true;
+    }
+
+    /**
      * Runner keys {@code drtRequestOpen} / {@code drtLastPickup} (spec 2026-11-17 section 7.2), request
      * and mode-choice half, every arm: window on adds one {@link ServiceWindowModule} per DRT mode
      * (after {@link #installModules} and the passenger chooser); off adds nothing.

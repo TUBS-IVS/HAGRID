@@ -3,6 +3,10 @@ package hagrid.lausitz.shareduse;
 import hagrid.lausitz.drt.DrtConfigComposer;
 import hagrid.lausitz.drt.DrtFleetGenerator;
 import hagrid.lausitz.drt.DrtE2eFixtures;
+import hagrid.lausitz.drt.stops.DrtStops;
+import hagrid.lausitz.drt.stops.VirtualStopGenerator;
+import hagrid.core.util.GeoUtils;
+import org.matsim.core.utils.gis.GeoFileReader;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -93,11 +97,15 @@ class SharedUseDispatchTest {
         config.controller().setOverwriteFileSetting(
                 OutputDirectoryHierarchy.OverwriteFileSetting.deleteDirectoryIfExists);
 
-        DrtConfigComposer.composeConfig(config, "UNUSED_for_door2door.shp", fleet.toString(), 12);
-        // Smoke test: door2door so no real DRT service-area shapefile is needed.
+        // Production scheme (B7, audit SU-04: door2door hid the production snap): serviceAreaBased over
+        // the real service-area shapefile, as composed for every Lausitz run, plus the v2 stops
+        // (drtStops=virtual): passengers at the generated virtual stops, parcels door to door.
+        DrtConfigComposer.composeConfig(config, serviceAreaShp.toString(), fleet.toString(), 12);
         DrtConfigGroup drtCfg = MultiModeDrtConfigGroup.get(config).getModalElements().iterator().next();
-        drtCfg.setOperationalScheme(DrtConfigGroup.OperationalScheme.door2door);
-        drtCfg.setDrtServiceAreaShapeFile(null);
+        Path stops = dir.resolve("drt-stops.xml");
+        VirtualStopGenerator.write(VirtualStopGenerator.generate(drtNet, GeoUtils.getBoundaryGeometry(
+                GeoFileReader.getAllFeatures(serviceAreaShp.toString())), null, DrtStops.MAX_SPACING_M), stops);
+        DrtConfigComposer.applyDrtStops(config, DrtStops.VIRTUAL, stops.toString(), 1000.0);
         // Same ordering as the runner dispatch: composeSharedUse AFTER composeConfig, BEFORE
         // the Controler is constructed (DRT config groups are read at construction time).
         DrtConfigComposer.composeSharedUse(config);
@@ -116,6 +124,7 @@ class SharedUseDispatchTest {
 
         Controler controler = new Controler(scenario);
         DrtConfigComposer.installModules(controler);
+        DrtConfigComposer.installDrtStops(config, controler::addOverridingModule, DrtStops.VIRTUAL);
 
         List<DrtRequestSubmittedEvent> submitted = new ArrayList<>();
         controler.getEvents().addHandler((DrtRequestSubmittedEventHandler) submitted::add);
@@ -129,6 +138,13 @@ class SharedUseDispatchTest {
                 .as("expected at least one DrtRequestSubmittedEvent for a parcel_ person")
                 .anySatisfy(event -> assertThat(event.getPersonIds())
                         .anyMatch(id -> SharedUse.isParcelPerson(id.toString())));
+        // ... and on the production scheme it is the generator's own pair: depot link l0 -> door link l2
+        assertThat(submitted)
+                .filteredOn(e -> e.getPersonIds().stream().anyMatch(id -> SharedUse.isParcelPerson(id.toString())))
+                .allSatisfy(e -> {
+                    assertThat(e.getFromLinkId()).isEqualTo(Id.createLinkId("l0"));
+                    assertThat(e.getToLinkId()).isEqualTo(Id.createLinkId("l2"));
+                });
     }
 
     // --- fixture helpers ---

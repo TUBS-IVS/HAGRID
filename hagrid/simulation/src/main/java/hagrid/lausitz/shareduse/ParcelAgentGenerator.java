@@ -50,7 +50,14 @@ public final class ParcelAgentGenerator {
      *        count on purpose: this one is a demand-definition loss, the other a model artefact.
      */
     public record Result(int personsAdded, int parcels, int skippedSameLink, int clippedOutside,
-                         int skippedSameLinkParcels, int clippedOutsideParcels) {
+                         int skippedSameLinkParcels, int clippedOutsideParcels,
+                         int shiftedFromDepotLink, int shiftedFromDepotLinkParcels, boolean doorAccess) {
+
+        public Result(int personsAdded, int parcels, int skippedSameLink, int clippedOutside,
+                      int skippedSameLinkParcels, int clippedOutsideParcels) {
+            this(personsAdded, parcels, skippedSameLink, clippedOutside, skippedSameLinkParcels,
+                    clippedOutsideParcels, 0, 0, false);
+        }
 
         /** Every parcel offered to {@code generate}: injected plus both loss channels. */
         public int parcelsOffered() {
@@ -120,15 +127,32 @@ public final class ParcelAgentGenerator {
         return subLoads;
     }
 
+    /** As {@link #generate(List, Geometry, Network, Population, long, boolean)} without door access ({@code drtStops=door}). */
     public static Result generate(List<DeliveryDistrictBuilder.District> districts,
                                   Geometry serviceArea, Network drtNetwork,
                                   Population population, long seed) {
+        return generate(districts, serviceArea, drtNetwork, population, seed, false);
+    }
+
+    /**
+     * @param doorAccess {@code drtStops=virtual} (spec 2026-11-17 section 4.7): the router then uses exactly
+     *                   the depot and door links written here, so the yard-gate guard checks the pair the
+     *                   router uses. A stop whose door link IS the depot link is shifted to
+     *                   {@link #shiftedDoorLink} (counted in {@link Result#shiftedFromDepotLink()}) instead
+     *                   of being dropped; only when no neighbour link lies within
+     *                   {@code DrtStops.DOOR_SHIFT_MAX_M} is it dropped, with an error naming person and
+     *                   links. {@code false} = the behaviour before the key (drop every yard-gate stop; the
+     *                   native finder ignored these links anyway).
+     */
+    public static Result generate(List<DeliveryDistrictBuilder.District> districts,
+                                  Geometry serviceArea, Network drtNetwork,
+                                  Population population, long seed, boolean doorAccess) {
         DeliveryChannelResolver resolver = new DeliveryChannelResolver(List.of(), 500.0); // Phase 1: no lockers
         Random rnd = new Random(seed);
         PopulationFactory pf = population.getFactory();
 
         int persons = 0, parcels = 0, skipped = 0, outside = 0, index = 0;
-        int skippedParcels = 0, outsideParcels = 0;
+        int skippedParcels = 0, outsideParcels = 0, shifted = 0, shiftedParcels = 0;
         for (DeliveryDistrictBuilder.District district : districts) {
             Link depotLink = NetworkUtils.getNearestLinkExactly(drtNetwork, district.depot().coord());
             for (DeliveryDistrictBuilder.PooledStop stop : district.stops()) {
@@ -141,6 +165,23 @@ public final class ParcelAgentGenerator {
                     continue;
                 }
                 Link segmentLink = NetworkUtils.getNearestLinkExactly(drtNetwork, stop.coord());
+                if (depotLink.getId().equals(segmentLink.getId()) && doorAccess) {
+                    String person = SharedUse.PARCEL_PERSON_PREFIX + district.id() + "_" + index;
+                    java.util.Optional<Link> shift = shiftedDoorLink(drtNetwork, depotLink, stop.coord());
+                    if (shift.isPresent()) {
+                        shifted++;
+                        shiftedParcels += stop.totalParcels();
+                        LOG.info("parcel stop {} ({}): door link {} is the depot link - shifted to {} ({} m from"
+                                        + " the address)", index, person, segmentLink.getId(), shift.get().getId(),
+                                String.format(java.util.Locale.ROOT, "%.1f", distance(shift.get(), stop.coord())));
+                        segmentLink = shift.get();
+                    } else {
+                        LOG.error("parcel stop {} ({}): door link {} is the depot link and no routable neighbour link"
+                                        + " lies within {} m of the address {} - dropped ({} parcels)", index, person,
+                                segmentLink.getId(), hagrid.lausitz.drt.stops.DrtStops.DOOR_SHIFT_MAX_M, stop.coord(),
+                                stop.totalParcels());
+                    }
+                }
                 if (depotLink.getId().equals(segmentLink.getId())) {
                     skipped++;                       // DefaultPassengerRequestValidator rejects from==to
                     skippedParcels += stop.totalParcels();
@@ -198,6 +239,36 @@ public final class ParcelAgentGenerator {
         LOG.info("ParcelAgentGenerator: {} parcel-persons ({} parcels), {} outside area "
                 + "({} parcels), {} same-link skipped ({} parcels)",
                 persons, parcels, outside, outsideParcels, skipped, skippedParcels);
-        return new Result(persons, parcels, skipped, outside, skippedParcels, outsideParcels);
+        if (doorAccess) {
+            LOG.info("ParcelAgentGenerator (door access): {} yard-gate stops shifted to a neighbour link ({} parcels)",
+                    shifted, shiftedParcels);
+        }
+        return new Result(persons, parcels, skipped, outside, skippedParcels, outsideParcels,
+                shifted, shiftedParcels, doorAccess);
+    }
+
+    /**
+     * The yard-gate shift (spec 2026-11-17 section 4.7): among the links of {@code drtNetwork} that share a
+     * node with {@code depotLink} (in- and out-links of both its nodes, the depot link excluded - all of them
+     * routable, the DRT network is strongly connected after {@code MultimodalNetworkCleaner}), the one nearest
+     * to the address {@code address} (ties: smallest link id), if it lies within
+     * {@code DrtStops.DOOR_SHIFT_MAX_M}. Deterministic.
+     */
+    static java.util.Optional<Link> shiftedDoorLink(Network drtNetwork, Link depotLink, org.matsim.api.core.v01.Coord address) {
+        java.util.Set<Link> candidates = new java.util.LinkedHashSet<>();
+        for (org.matsim.api.core.v01.network.Node n : List.of(depotLink.getFromNode(), depotLink.getToNode())) {
+            candidates.addAll(n.getInLinks().values());
+            candidates.addAll(n.getOutLinks().values());
+        }
+        candidates.removeIf(l -> l.getId().equals(depotLink.getId()) || !drtNetwork.getLinks().containsKey(l.getId()));
+        return candidates.stream()
+                .filter(l -> distance(l, address) <= hagrid.lausitz.drt.stops.DrtStops.DOOR_SHIFT_MAX_M)
+                .min(java.util.Comparator.comparingDouble((Link l) -> distance(l, address))
+                        .thenComparing(l -> l.getId().toString()));
+    }
+
+    private static double distance(Link l, org.matsim.api.core.v01.Coord c) {
+        return org.matsim.core.utils.geometry.CoordUtils.distancePointLinesegment(
+                l.getFromNode().getCoord(), l.getToNode().getCoord(), c);
     }
 }

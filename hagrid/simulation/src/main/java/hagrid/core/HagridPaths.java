@@ -425,6 +425,19 @@ public class HagridPaths {
                 .toString();
     }
 
+    /** Virtual DRT stops for passengers ({@code drtStops=virtual} only), a transit schedule of stop facilities. */
+    public String drtStopsFile() {
+        return runDir().resolve(p() + "drt-stops.xml").toString();
+    }
+
+    /**
+     * Coverage report of the virtual stops ({@code drtStops=virtual} only); outliers and gaps sit next to it
+     * ({@code _outliers.csv}, {@code _gaps.csv}).
+     */
+    public String drtStopCoverageReport() {
+        return runDir().resolve(p() + "drt_stop_coverage.csv").toString();
+    }
+
     /** Rail-only transit schedule for this run (bus + tram filtered out). */
     public String railScheduleFiltered() {
         return runDir().resolve(p() + "rail-transitSchedule.xml.gz").toString();

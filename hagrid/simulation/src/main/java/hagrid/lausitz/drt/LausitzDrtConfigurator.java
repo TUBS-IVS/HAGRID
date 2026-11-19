@@ -346,7 +346,10 @@ public final class LausitzDrtConfigurator {
             srr.addIntermodalAccessEgress(drtParam);
         }
 
-        // Native couples DRT maxWalkDistance to the transit search radius (drt is a pt feeder).
+        // Native couples DRT maxWalkDistance to the transit search radius (drt is a pt feeder). That stays
+        // the drtStops=door state (today, passengers and parcels share this radius); with drtStops=virtual,
+        // DrtConfigComposer.applyDrtStops replaces it by drtPaxMaxWalkM afterwards (spec 4.3/4.7: the
+        // passenger radius is no longer the transit search radius, parcels have none at all).
         double searchRadius = ConfigUtils.addOrGetModule(
                 config, org.matsim.pt.config.TransitRouterConfigGroup.class).getSearchRadius();
         for (org.matsim.contrib.drt.run.DrtConfigGroup drt :

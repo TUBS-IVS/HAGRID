@@ -50,7 +50,7 @@ public final class DrtInputsFingerprint {
     public static final String FILE_SUFFIX = "drt_inputs.properties";
 
     /** Version of the prepared-artifact format/logic; bump on any preprocessing change. */
-    static final String ARTIFACT_VERSION = "v2-3";
+    static final String ARTIFACT_VERSION = "v2-4";
 
     private static final String K_ARTIFACT_VERSION = "artifactVersion";
     private static final String K_RUN_ID = "runId";
@@ -67,6 +67,10 @@ public final class DrtInputsFingerprint {
     private static final String K_REQUEST_OPEN = "drtRequestOpenS";
     private static final String K_LAST_PICKUP = "drtLastPickupS";
     private static final String K_WINDOW_FORMULA = "serviceWindow.formula";
+    private static final String K_DRT_STOPS = "drtStops";
+    private static final String K_PAX_MAX_WALK = "drtPaxMaxWalkM";
+    private static final String K_STOP_GENERATOR = "virtualStops.generator";
+    private static final String K_STOP_FILE_HASH = "virtualStops.fileSha256";
     private static final String SOURCE_PREFIX = "source.";
     /** Values computed by the preprocessing from the compared keys; stored, never compared. */
     static final String DERIVED_PREFIX = "derived.";
@@ -207,6 +211,15 @@ public final class DrtInputsFingerprint {
                     + ";margin=" + ReturnReserveCalculator.MARGIN_S
                     + ";travelTime=" + ReturnReserveCalculator.V2_CONSERVATIVE.label());
         }
+        // B7 (spec 4.3/4.7): drtStops=virtual writes drt-stops.xml + the coverage report (whose shares use
+        // drtPaxMaxWalkM) and shifts yard-gate parcel doors. Only with the switch on, so a door fingerprint
+        // carries no new key: the stop file's content hash and the generator's parameters.
+        if (cfg.isVirtualStops()) {
+            m.put(K_DRT_STOPS, cfg.getDrtStops());
+            m.put(K_PAX_MAX_WALK, Double.toString(cfg.getDrtPaxMaxWalkM()));
+            m.put(K_STOP_GENERATOR, hagrid.lausitz.drt.stops.VirtualStopGenerator.parameters());
+            m.put(K_STOP_FILE_HASH, sha256(Path.of(cfg.getDrtStopsFile())));
+        }
         // Seat/slot constants are baked into the artifacts, so a code-side revision (e.g.
         // BASE_SEATS 8 -> 10) must invalidate previously prepared inputs.
         m.put(K_BASE_SEATS, Integer.toString(SharedUse.BASE_SEATS));
@@ -293,6 +306,21 @@ public final class DrtInputsFingerprint {
             throw new UncheckedIOException("Cannot stat DRT raw input " + p, e);
         }
         m.put(SOURCE_PREFIX + label, value);
+    }
+
+    /** SHA-256 of a prepared artifact's content, or {@code absent}. */
+    private static String sha256(Path p) {
+        if (!Files.exists(p)) {
+            return "absent";
+        }
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            return java.util.HexFormat.of().formatHex(md.digest(Files.readAllBytes(p)));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot hash DRT prepared artifact " + p, e);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static TreeSet<String> union(Iterable<String> a, Iterable<String> b) {
