@@ -195,8 +195,9 @@ class DepotHomingEndToEndTest {
      * B6b, Restweg in a real QSim: the "just after a tick" trip, but the simulation stops at 87000 s, about
      * 600 s into the homing relocation (start 86400, B -> A over {@code ret} 36820 m at 20 m/s = 1842 s, then
      * {@code dep_r} and {@code dep}, 11 s each). The drive's destination IS the own depot link, a depot stay is
-     * planned after it - neither counts as arrived: the residual is the rest of {@code ret} plus {@code dep_r}
-     * and {@code dep}, about 36.82 * (1 - 599/1842) + 0.2 = 25.05 km and 1243 + 22 - 1 = 1264 s.
+     * planned after it - neither counts as arrived. Residual seconds: the rest of {@code ret} plus
+     * {@code dep_r} and {@code dep}, about 1243 + 22 - 1 = 1264 s. Residual km: only the links not yet entered,
+     * {@code dep_r} + {@code dep} = 0.2 km ({@code ret} was counted in full by link-enter accounting).
      */
     @Test
     @DisplayName("Restweg: simulation ends mid homing drive, destination already the depot link -> residual > 0")
@@ -212,7 +213,7 @@ class DepotHomingEndToEndTest {
         String[] r = csv.get(1).split(";");
         assertThat(r[0]).isEqualTo("drt_0");
         assertThat(r[1]).as("on its way home, on ret").isEqualTo("ret");
-        assertThat(Double.parseDouble(r[2])).as("km").isPositive().isBetween(24.5, 25.5);
+        assertThat(r[2]).as("km: dep_r + dep not yet entered").isEqualTo("0.200");
         assertThat(Double.parseDouble(r[3])).as("s").isPositive().isBetween(1250.0, 1280.0);
     }
 

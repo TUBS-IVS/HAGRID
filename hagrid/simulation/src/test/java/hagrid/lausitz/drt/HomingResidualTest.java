@@ -40,6 +40,8 @@ import static org.assertj.core.api.Assertions.within;
  * depot {@code dep}, schedule: stay at dep [0,100], drive dep->go [100,402], stay at go [402,1000],
  * drive go->ret->dep_r->dep [1000,2224], planned stay at dep [2224,86400]. Expected values by hand from the DVRP
  * path convention (from the end of the from-link through the whole to-link, 2 s first link, -1 s at the end).
+ * {@code km} counts only links NOT yet entered (the link a vehicle is on was counted in full by link-enter
+ * accounting); {@code s} includes the rest of the current link.
  */
 @DisplayName("Homing residual: actual end position and network path to the own depot")
 class HomingResidualTest {
@@ -113,9 +115,21 @@ class HomingResidualTest {
         onLink(v, 1, 1001);   // on ret, half of its 1201 s driven at 1601.5
         HomingResidual.Row r = residual.of(v, 1601.5);
         assertThat(r.link()).isEqualTo(id("ret"));
-        assertThat(r.km()).isCloseTo(3.0 + 0.2, within(EPS));
+        // km: ret was counted in full when entered (link-enter accounting) -> only dep_r + dep, 2 x 100 m
+        assertThat(r.km()).isCloseTo(0.1 + 0.1, within(EPS));
         assertThat(r.s()).isCloseTo(600.5 + 11 + 11 - VrpPaths.NODE_TRANSITION_TIME, within(EPS));
         assertThat(r.km()).isPositive();
+    }
+
+    @Test
+    @DisplayName("sim ends half-way along the depot link itself: km 0 (every link already entered), s > 0")
+    void midDriveOnTheDepotLinkItself() {
+        DvrpVehicle v = vehicle(3);
+        onLink(v, 3, 2213);   // on dep (11 s), entered 2213, half driven at 2218.5
+        HomingResidual.Row r = residual.of(v, 2218.5);
+        assertThat(r.link()).isEqualTo(id("dep"));
+        assertThat(r.km()).as("dep was counted when entered").isZero();
+        assertThat(r.s()).as("5.5 s of dep left, no node crossed at the end").isCloseTo(5.5 - 1.0, within(EPS));
     }
 
     @Test
@@ -136,7 +150,8 @@ class HomingResidualTest {
         onLink(v, 1, 101);   // on go, half of its 301 s driven at 251.5
         HomingResidual.Row r = residual.of(v, 251.5);
         assertThat(r.link()).isEqualTo(id("go"));
-        assertThat(r.km()).isCloseTo(3.0 + 6.2, within(EPS));
+        // km: go already entered (counted) -> 0 of it; then ret 6000 + dep_r 100 + dep 100 m
+        assertThat(r.km()).isCloseTo(6.0 + 0.1 + 0.1, within(EPS));
         assertThat(r.s()).isCloseTo((150.5 - VrpPaths.NODE_TRANSITION_TIME) + 1224.0, within(EPS));
     }
 

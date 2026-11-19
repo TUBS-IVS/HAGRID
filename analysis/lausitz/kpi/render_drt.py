@@ -18,6 +18,7 @@ import json
 
 import extract_drt
 import pax_only
+import render
 from render import (_kpi, _kpi_source, _tile, _fmt_de, _fmt_pct, _panel, _series,
                      chart_js, MODE_SLOTS, _donut)
 
@@ -190,14 +191,26 @@ def _tiles(data):
                             "betrieb). Aus Tasks und Fahrgast-IDs der Event-"
                             "Rekonstruktion; Untertitel = Intervallbeginn."))
 
-    # 7. Fahrzeug-km [sub: drt_empty_ratio Leeranteil]
-    v = _kpi(kpis, "drt_vehicle_km")
+    # 7. Fahrzeug-km [sub: drt_empty_ratio Leeranteil] -- B6b review I2: incl. the homing
+    # residual when the run has it (v2), MATSim's drt_vehicle_km with "nicht verfügbar" on v1.
+    v, with_residual = render.vehicle_km_headline(kpis)
     if v is not None:
         empty_ratio = _kpi(kpis, "drt_empty_ratio")
-        sub = (_fmt_pct(empty_ratio) + " Leeranteil") if empty_ratio is not None else ""
-        t.append(_tile(_fmt_de(v, 1) + " km", "Fahrzeug-km", sub,
-                        tip="Fahrzeugkm aus MATSim drt_vehicle_stats (totalDistance, "
-                            "autoritativ).")
+        subs = [(_fmt_pct(empty_ratio) + " Leeranteil")] if empty_ratio is not None else []
+        if with_residual:
+            label = "Fahrzeug-km inkl. Restweg"
+            tip = ("Fahrzeugkm aus MATSim drt_vehicle_stats (totalDistance, autoritativ: "
+                   + _fmt_de(_kpi(kpis, "drt_vehicle_km", float("nan")), 1) + " km) plus "
+                   "Heimfahrt-Restweg zum eigenen Depot bei Simulationsende ("
+                   + _fmt_de(_kpi(kpis, "homing_residual_km", float("nan")), 1) + " km, nur noch "
+                   "nicht befahrene Links, Freifluss: Untergrenze bei Stau).")
+        else:
+            label = "Fahrzeug-km"
+            subs.append(render.RESIDUAL_NOT_AVAILABLE)
+            tip = ("Fahrzeugkm aus MATSim drt_vehicle_stats (totalDistance, autoritativ). "
+                   "Heimfahrt-Restweg bei Simulationsende: nicht verfügbar (v1-Lauf ohne "
+                   "drt_homing_residual.csv).")
+        t.append(_tile(_fmt_de(v, 1) + " km", label, " · ".join(subs), tip=tip)
                  + _contamination_badge(kpis, "drt_vehicle_km"))
 
     # 8. Personen-km

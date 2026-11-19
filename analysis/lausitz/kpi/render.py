@@ -106,7 +106,9 @@ HEADLINE_KPIS = [
     ("wait_median", "Wartezeit Median", 1.0, "s"),
     ("drt_rejection_rate", "Ablehnungsquote", 100.0, "%"),
     ("service_ratio_shift", "Service-Zeit (Schicht)", 100.0, "%"),
-    ("drt_vehicle_km", "DRT-Fahrzeug-km", 1.0, "km"),
+    # B6b review I2: resolved by vehicle_km_headline -- drt_vehicle_km_incl_homing_residual on v2,
+    # MATSim's drt_vehicle_km (bar marked "Restweg nicht verfügbar") on v1.
+    ("drt_vehicle_km", "DRT-Fahrzeug-km inkl. Restweg", 1.0, "km"),
     # Task A13 (audit EMI-05/KPI-05/RND-04): these three come from parcel_counts and
     # carry ONE definition in all three arms -- delivery_rate = fristgerecht zugestellt
     # (Stoppbeginn <= 21:00) / angeboten, non_delivery_rate = 1 - delivery_rate,
@@ -221,6 +223,23 @@ def _kpi_source(kpis, name):
         return ""
     src = m.iloc[0]["source"]
     return "" if pd.isna(src) else str(src)
+
+
+#: B6b review I2: the vehicle-km HEADLINE (comparison bar, DRT tile) includes the homing residual
+#: (drive home owed at the sim end) when the run has it; drt_vehicle_km itself stays MATSim's
+#: authoritative value. A v1 run (homing_residual_km nan, or no row) falls back to drt_vehicle_km
+#: and says the residual is not available.
+VEHICLE_KM_INCL_RESIDUAL = "drt_vehicle_km_incl_homing_residual"
+RESIDUAL_NOT_AVAILABLE = "Restweg nicht verfügbar"
+
+
+def vehicle_km_headline(kpis):
+    """(km, includes_residual): drt_vehicle_km_incl_homing_residual when present and finite, else
+    (drt_vehicle_km, False); (None, False) without either row."""
+    incl = _kpi(kpis, VEHICLE_KM_INCL_RESIDUAL)
+    if incl is not None and incl == incl:
+        return incl, True
+    return _kpi(kpis, "drt_vehicle_km"), False
 
 
 #: E5: door==1 / locker==0 is true BY CONSTRUCTION in this study phase (no
@@ -709,10 +728,16 @@ def render_comparison_page(runs, title, config_checks=None):
     for idx, (name, label, scale, unit) in enumerate(HEADLINE_KPIS):
         labels, values, slots = [], [], []
         for i, r in enumerate(runs):
-            v = _kpi(r["data"].kpis, name)
+            run_label = r["label"]
+            if name == "drt_vehicle_km":
+                v, with_residual = vehicle_km_headline(r["data"].kpis)
+                if v is not None and not with_residual:
+                    run_label += " (" + RESIDUAL_NOT_AVAILABLE + ")"
+            else:
+                v = _kpi(r["data"].kpis, name)
             if v is None:
                 continue
-            labels.append(r["label"])
+            labels.append(run_label)
             values.append(round(v * scale, 3))
             slots.append(_scenario_slot(r["scenario"], i))
         if not values:

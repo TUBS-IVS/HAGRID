@@ -20,10 +20,15 @@ import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import sys
+
 import pandas as pd
 
 import emissions_emep as em
 from common import row
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "drt-headline"))
+import drt_service_time  # noqa: E402
 
 # Explicit reference-mass assumption per named van type -> N1 segment.
 # The named types are what the LMD carriers use; CarrierVehicleFactory
@@ -952,7 +957,32 @@ def extract(run_dir, prefix, recon=None, veh_path=None, network_gz=None,
         rows += _intensity_rows_for_drt(veh_path, link_len, arms["drt"][1],
                                         n_pax, n_parcels, fac["sup"],
                                         n_parcels_aboard=n_parcels_aboard)
+    if "drt" in arms:
+        _residual_caveat(rows, recon)
     return rows, detail
+
+
+def _drt_dependent(name):
+    """Rows whose value contains the DRT fleet's km: the drt arm, the totals, the DRT range and
+    block rows and the 1c intensity/allocation rows. freight_* (vans, capsule regime), the van
+    segment mix and the factor-set id do not."""
+    return (name.startswith(("drt_", "total_", "drive_block_", "co2e_wtw_per_", "alloc_share_"))
+            or (name.startswith("ev_range_") and "_drt" in name))
+
+
+def _residual_caveat(rows, recon):
+    """B6b review M2: on a run without drt_homing_residual.csv (v1) the DRT-dependent emission rows
+    lack the drive home owed at the simulation end -- the same CAVEAT the cost rows carry, values
+    unchanged. Only when the reconstruction SAYS the file is missing (fleet flag False); a recon
+    without the flag (hand-built) is no v1 verdict."""
+    fleet = (recon or {}).get("fleet") or {}
+    if fleet.get("homing_residual_available") is not False:
+        return
+    note = (" | CAVEAT: " + drt_service_time.RESIDUAL_CAVEAT
+            + " -- excludes the drive home owed at the simulation end")
+    for r in rows:
+        if _drt_dependent(r["kpi_name"]):
+            r["source"] = r["source"] + note
 
 
 CHARGE_WINDOWS = ("low", "mid", "high")    # -> sup["charge_window_min_<key>"]
@@ -1011,11 +1041,16 @@ def drive_block_rows(veh_path, per_veh, link_len, sup):
         split_s = w_min * 60.0
         src = _BLOCK_SRC.replace("<W>", str(int(w_min)))
         maxima = []
-        for veh, path in (veh_path or {}).items():
+        paths = dict(veh_path or {})
+        for veh, d in per_veh.items():
+            if d.get("homing_residual_km", 0.0) > 0 and veh not in paths:
+                paths[veh] = []
+        for veh, path in paths.items():
             seq = per_veh.get(veh, {}).get("task_seq", [])
-            if not seq:
+            residual = per_veh.get(veh, {}).get("homing_residual_km", 0.0)
+            if not seq and not residual > 0:
                 continue
-            best = 0.0
+            block_km = []
             for (b0, b1) in _blocks_from_seq(seq, split_s):
                 km = 0.0
                 for e in path:
@@ -1026,7 +1061,18 @@ def drive_block_rows(veh_path, per_veh, link_len, sup):
                         missing_geometry += 1
                         continue
                     km += length / 1000.0
-                best = max(best, km)
+                block_km.append(km)
+            if residual > 0:
+                # B6b review M3: the drive home owed at the sim end continues the LAST block --
+                # unless the vehicle stood idle at least one charging window before the end (a
+                # trailing STAY >= split_s ends that block), then it is a block of its own.
+                tail = seq[-1] if seq else None
+                idle_tail = tail is not None and tail[2] == _SOAK_TASK and (tail[1] - tail[0]) >= split_s
+                if block_km and not idle_tail:
+                    block_km[-1] += residual
+                else:
+                    block_km.append(residual)
+            best = max(block_km) if block_km else 0.0
             if best > 0:
                 maxima.append(best)
         if not maxima:

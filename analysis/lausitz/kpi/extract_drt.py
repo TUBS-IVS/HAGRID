@@ -97,6 +97,8 @@ MODULAR_NOT_CORRECTED = (
     "drt_vehicle_km",
     "drt_empty_ratio",
     "drt_dp_over_dt",
+    # B6b: drt_vehicle_km + homing residual -- carries the same freight km on a 1d run
+    "drt_vehicle_km_incl_homing_residual",
 )
 
 #: NOT correctable in analysis, at all -- unlike the trio above there is no "in
@@ -256,7 +258,9 @@ def _rail_feed_rows(trips, legs_file, schedule_file):
 
 _RESIDUAL_SRC = ("drt_homing_residual.csv (lausitz-v2 B6b): per vehicle the network path from its "
                  "ACTUAL position at the simulation end to its own depot link, free flow + vehicle max "
-                 "speed; driving still owed after the sim end, NOT in drt_vehicle_stats")
+                 "speed (a lower bound under congestion); driving still owed after the sim end. km = "
+                 "links not yet entered (the current link is already in drt_vehicle_stats via its "
+                 "link-enter event), s = rest of the current link + further links")
 
 
 def _homing_residual_rows(run_dir, drt_vehicle_km):
@@ -278,7 +282,8 @@ def _homing_residual_rows(run_dir, drt_vehicle_km):
         row("system", "homing_residual_hours", sum(r["s"] for r in res.values()) / 3600.0, "h",
             _RESIDUAL_SRC + " [included in drt_drive_hours_total and drt_tour_hours_total]"),
         row("system", "drt_vehicle_km_incl_homing_residual", drt_vehicle_km + km, "km",
-            "drt_vehicle_stats totalDistance + homing_residual_km"),
+            "drt_vehicle_stats totalDistance + homing_residual_km (links not yet entered at the "
+            "sim end, free flow: a lower bound under congestion)"),
     ]
 
 

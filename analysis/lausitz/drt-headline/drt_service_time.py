@@ -90,10 +90,17 @@ RUN_METADATA = "run_metadata.json"
 #: still have to drive from its ACTUAL end-of-mobsim position to its own depot link (free flow,
 #: vehicle max speed, DVRP path convention). Written unprefixed next to run_metadata.json, header
 #: `vehicle;link;km;s`. v1 runs do not have it: then the residual is NOT AVAILABLE (None), never 0.
+#: Convention (B6b review I1): `km` = links NOT yet entered -- the link a vehicle is on was already
+#: counted in full at its link-enter event (drt_vehicle_stats, the per-link path reconstruction), so
+#: it adds 0 km; `s` = the rest of that link's free-flow time plus every further link. Free flow:
+#: a lower bound under congestion.
 HOMING_RESIDUAL_FILE = "drt_homing_residual.csv"
 HOMING_RESIDUAL_HEADER = "vehicle;link;km;s"
 #: Wording for a missing residual file in KPI sources and printouts (user-facing, German).
 NOT_AVAILABLE = "nicht verfügbar"
+#: Caveat appended to the source of cost and emission rows of a run without the file (ASCII: these
+#: strings are also printed to the Windows console).
+RESIDUAL_CAVEAT = "homing residual nicht verfuegbar (no drt_homing_residual.csv, v1 run)"
 
 
 def read_homing_residual(run_dir):

@@ -44,19 +44,25 @@ import java.util.Locale;
  * back) does not mean the vehicle got there.
  * <ul>
  *   <li>stay-like task (stay, stop, capsule swap, freight stop): its link; residual = path from there;</li>
- *   <li>drive: the current link of its {@link OnlineDriveTaskTracker} and the part of that link not yet
- *       driven, plus the rest of the drive's path; if the drive does not end on the own depot link, plus
- *       the path from its destination home. A drive that already heads home has a residual &gt; 0 until it
- *       arrives;</li>
+ *   <li>drive: the current link of its {@link OnlineDriveTaskTracker} and the time still needed on it, plus
+ *       the rest of the drive's path; if the drive does not end on the own depot link, plus the path from its
+ *       destination home. A drive that already heads home has {@code s} &gt; 0 until it arrives (and
+ *       {@code km} &gt; 0 while links remain that it has not entered yet);</li>
  *   <li>schedule not started: the start link (residual 0); completed: the end link of its last task.</li>
  * </ul>
  *
  * <p><b>Travel time</b>: {@link ReturnReserveCalculator#V2_CONSERVATIVE} (the single free-flow source of the
  * service window), capped at the vehicle type's maximum speed ({@link #capped}). Paths follow the DVRP
  * convention ({@link VrpPaths}: from the END of the from-link through the WHOLE to-link; distance without
- * the from-link). The part of the current link not yet driven is pro-rated by the time spent on it against
- * its free-flow time (a vehicle held in a queue past that time stands at the link's end). No straight-line
- * estimate anywhere.
+ * the from-link). The time still needed on the current link is its free-flow time minus the time already
+ * spent on it (0 for a vehicle held in a queue past that time). No straight-line estimate anywhere.
+ *
+ * <p><b>km / s convention (CSV columns).</b> {@code km} = distance NOT yet counted by link-enter accounting:
+ * every km consumer (MATSim's {@code DrtVehicleDistanceStats} behind {@code drt_vehicle_km}, the Python
+ * per-link path reconstruction behind the emissions) books a link's FULL length when the vehicle enters it,
+ * so the link a vehicle is on contributes 0 km here; every further link of the running drive and of the
+ * onward path home contributes its full length. {@code s} = driving time still owed: the rest of the current
+ * link's free-flow time plus the further links. Both are free flow: a lower bound under congestion.
  */
 public final class HomingResidual {
 
@@ -154,12 +160,12 @@ public final class HomingResidual {
                 // still at the end of the from-link, about to cross its to-node (VrpPaths.FIRST_LINK_TT)
                 seconds = Math.max(0.0, enter + VrpPaths.FIRST_LINK_TT - now);
             } else {
+                // km: none - this link was counted in full when entered (link-enter accounting);
+                // s: the part of its free-flow time not yet spent on it
                 Link current = path.getLink(i);
                 double tt = travelTime.getLinkTravelTime(current, now, null, null);
                 double driven = tt > 0.0 ? Math.min(1.0, Math.max(0.0, (now - enter) / tt)) : 1.0;
-                meters = current.getLength() * (1.0 - driven);
-                seconds = tt * (1.0 - driven);
-            }
+                seconds = tt * (1.0 - driven);            }
             for (int j = i + 1; j < n; j++) {
                 Link l = path.getLink(j);
                 meters += l.getLength();

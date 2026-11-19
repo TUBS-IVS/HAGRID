@@ -160,3 +160,130 @@ def test_cost_on_a_v1_run_carries_the_not_available_caveat():
     assert v1["cost_total"]["value"] == pytest.approx(plain["cost_total"]["value"])
     assert "homing residual nicht verfuegbar" in v1["cost_total"]["source"]
     assert "CAVEAT" not in plain["cost_total"]["source"]
+
+
+# ======================================================= fix round 1 (B6b review)
+import pandas as pd  # noqa: E402
+
+import render  # noqa: E402
+import render_drt  # noqa: E402
+
+NETWORK_XML = """<?xml version="1.0" encoding="utf-8"?>
+<network><nodes><node id="n1" x="0" y="0"/><node id="n2" x="1000" y="0"/></nodes>
+<links><link id="l1" from="n1" to="n2" length="1200.0" freespeed="13.9" capacity="600" permlanes="1"/></links>
+</network>
+"""
+
+
+def _emission_rows(tmp_path, recon_fleet):
+    import gzip
+    net = tmp_path / "TEST.output_network.xml.gz"
+    with gzip.open(net, "wt", encoding="utf-8") as f:
+        f.write(NETWORK_XML)
+    recon = {"per_veh": {"drt_1": {"drive_s": 200.0, "task_seq": [], "homing_residual_km": 0.0}}}
+    if recon_fleet is not None:
+        recon["fleet"] = recon_fleet
+    rows, _ = ee.extract(tmp_path, "TEST", recon=recon, veh_path={"drt_1": [("l1", 1, 0, 10.0)]},
+                         network_gz=net)
+    return _by_name(rows)
+
+
+def test_m2_v1_emission_rows_carry_the_caveat_values_unchanged(tmp_path):
+    v1 = _emission_rows(tmp_path, {"homing_residual_available": False})
+    v2 = _emission_rows(tmp_path, {"homing_residual_available": True})
+    for name in ("drt_co2e_wtw", "total_co2e_wtw", "drt_nox", "total_energy_final"):
+        assert "homing residual nicht verfuegbar" in v1[name]["source"], name
+        assert "homing residual" not in v2[name]["source"], name
+        assert v1[name]["value"] == pytest.approx(v2[name]["value"]), name
+    assert "homing residual" not in v1["emission_factor_set"]["source"]
+
+
+def test_m2_no_caveat_when_the_recon_does_not_say(tmp_path):
+    """A recon without the fleet flag (hand-built) is not a v1 verdict."""
+    rows = _emission_rows(tmp_path, None)
+    assert "homing residual" not in rows["drt_co2e_wtw"]["source"]
+
+
+def _blocks(task_seq, residual_km):
+    sup = ee.em.load_factors()["sup"]
+    per_veh = {"v1": {"task_seq": task_seq, "homing_residual_km": residual_km}}
+    veh_path = {"v1": [("L", 0, 0, 300.0), ("L", 0, 0, 8700.0)]}
+    return {r["kpi_name"]: r["value"]
+            for r in ee.drive_block_rows(veh_path, per_veh, {"L": 10000.0}, sup)}
+
+
+def test_m3_residual_continues_the_last_driving_block():
+    # two 10-km drives split by a 130-min STAY (splits at every window), sim ends while driving:
+    # the 25 km home continue the LAST block -> 35 km
+    rows = _blocks([(0, 600, "DRIVE"), (600, 8400, "STAY"), (8400, 9000, "DRIVE")], 25.0)
+    for w in (20, 40, 60):
+        assert rows["drive_block_max_km_%d" % w] == pytest.approx(10.0 + 25.0)
+
+
+def test_m3_short_final_stay_still_continues_the_block():
+    rows = _blocks([(0, 600, "DRIVE"), (600, 8400, "STAY"), (8400, 9000, "DRIVE"),
+                    (9000, 9600, "STAY")], 25.0)          # 10 min < every window
+    assert rows["drive_block_max_km_20"] == pytest.approx(35.0)
+
+
+def test_m3_long_final_stay_makes_the_residual_its_own_block():
+    rows = _blocks([(0, 600, "DRIVE"), (600, 8400, "STAY"), (8400, 9000, "DRIVE"),
+                    (9000, 18000, "STAY")], 25.0)         # 150 min idle before the sim end
+    assert rows["drive_block_max_km_60"] == pytest.approx(25.0)
+
+
+def test_m3_without_residual_blocks_unchanged():
+    rows = _blocks([(0, 600, "DRIVE"), (600, 8400, "STAY"), (8400, 9000, "DRIVE")], 0.0)
+    assert rows["drive_block_max_km_60"] == pytest.approx(10.0)
+
+
+def test_m1_incl_row_is_marked_like_drt_vehicle_km_on_1d():
+    assert "drt_vehicle_km_incl_homing_residual" in extract_drt.MODULAR_NOT_CORRECTED
+    assert "drt_vehicle_km_incl_homing_residual" in extract_drt._MARKER_SOURCE
+
+
+def test_i1_m5_source_states_the_km_convention_and_the_lower_bound():
+    src = extract_drt._RESIDUAL_SRC
+    assert "not yet entered" in src
+    assert "lower bound under congestion" in src
+
+
+def _kpis(**values):
+    return pd.DataFrame([{"kpi_group": "system", "kpi_name": k, "value": v, "unit": "km",
+                          "source": "fixture"} for k, v in values.items()])
+
+
+def _data(kpis):
+    empty = pd.DataFrame()
+    return render.RunData(kpis=kpis, ts=pd.DataFrame(columns=["series", "hour", "value"]),
+                          provider=empty, iterations=empty, distributions=empty, vehicles=empty)
+
+
+def test_i2_tile_shows_vehicle_km_incl_residual_on_v2():
+    html = render_drt._tiles(_data(_kpis(drt_vehicle_km=1000.0, homing_residual_km=12.5,
+                                         drt_vehicle_km_incl_homing_residual=1012.5)))
+    assert '<div class="v">1.012,5 km</div><div class="l">Fahrzeug-km inkl. Restweg</div>' in html
+
+
+def test_i2_tile_falls_back_on_v1_and_says_not_available():
+    html = render_drt._tiles(_data(_kpis(drt_vehicle_km=1000.0, homing_residual_km=float("nan"))))
+    assert '<div class="v">1.000,0 km</div><div class="l">Fahrzeug-km</div>' in html
+    assert "Restweg nicht verfügbar" in html
+    assert "inkl. Restweg" not in html
+
+
+def test_i2_comparison_headline_uses_incl_on_v2_and_falls_back_on_v1():
+    import json
+    runs = [{"label": "v2run", "scenario": "DRT_BASELINE",
+             "data": _data(_kpis(drt_vehicle_km=1000.0, homing_residual_km=12.5,
+                                 drt_vehicle_km_incl_homing_residual=1012.5))},
+            {"label": "v1run", "scenario": "DRT_BASELINE",
+             "data": _data(_kpis(drt_vehicle_km=900.0, homing_residual_km=float("nan")))}]
+    html = render.render_comparison_page(runs, title="Vergleich")
+    names = [n for n, *_ in render.HEADLINE_KPIS]
+    cid = "cmp_" + str(names.index("drt_vehicle_km"))
+    start = html.index("mk(" + json.dumps(cid) + ", resolveColors(")
+    cfg = json.loads(html[html.index("{", start):html.index("));", start)])
+    assert cfg["data"]["datasets"][0]["data"] == [1012.5, 900.0]
+    assert cfg["data"]["labels"] == ["v2run", "v1run (Restweg nicht verfügbar)"]
+    assert "inkl. Restweg" in html
