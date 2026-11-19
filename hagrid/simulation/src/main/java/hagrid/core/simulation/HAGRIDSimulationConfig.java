@@ -152,6 +152,22 @@ public class HAGRIDSimulationConfig {
     private final boolean ptBus;
 
     /**
+     * Lausitz v2 fares (spec 2026-11-17 section 4.2, KPI-04; see
+     * {@code hagrid.lausitz.drt.fare.DrtFareSettings}). Key {@code drtFare} in {pt, A, B}
+     * (canonical spelling), default pt = native PtAndDrtFareModule.
+     */
+    private final String drtFare;
+
+    /** Key {@code drtFareBSurchargeEur}: tariff B surcharge per pure DRT trip, default 1.00 EUR. */
+    private final double drtFareBSurchargeEur;
+
+    /** Key {@code drtAscOffset}: drt ASC = pt ASC + offset (utils), default 0. */
+    private final double drtAscOffset;
+
+    /** Key {@code parcelFareExempt}: 1c parcel agents ({@code parcel_} ids) pay no fare, default false. */
+    private final boolean parcelFareExempt;
+
+    /**
      * Whether a DRT run also carries the offline-routed LMD carriers in the SAME Controler
      * (the "married" Baseline). Only meaningful when {@link #isDrtScenario()} is true.
      */
@@ -641,7 +657,7 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the model-fidelity switch PT-01 (Lausitz v2, spec 2026-11-17).
+     * Adds the model-fidelity switch PT-01 (Lausitz v2, spec 2026-11-17); fares native.
      *
      * @param ptBus bus routes in the service area, DRT feeder to rail stops only
      *              ({@code ptBus} key)
@@ -656,6 +672,35 @@ public class HAGRIDSimulationConfig {
                           Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
                           double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
                           boolean rideCongested, boolean accessEgressNative, boolean ptBus) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+                "pt", hagrid.lausitz.drt.fare.DrtFareSettings.DEFAULT_SURCHARGE_B_EUR, 0.0, false);
+    }
+
+    /**
+     * Fullest form: adds the Lausitz v2 fare keys (spec 2026-11-17 section 4.2, KPI-04).
+     *
+     * @param drtFare              {@code drtFare}: pt, A or B (case-insensitive, stored canonical)
+     * @param drtFareBSurchargeEur {@code drtFareBSurchargeEur}: finite, >= 0
+     * @param drtAscOffset         {@code drtAscOffset}: finite
+     * @param parcelFareExempt     {@code parcelFareExempt}
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
+                          boolean rideCongested, boolean accessEgressNative, boolean ptBus,
+                          String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
+                          boolean parcelFareExempt) {
         if (drtThreads < 1) {
             throw new IllegalArgumentException("drtThreads must be >= 1: " + drtThreads);
         }
@@ -664,6 +709,17 @@ public class HAGRIDSimulationConfig {
         this.rideCongested = rideCongested;
         this.accessEgressNative = accessEgressNative;
         this.ptBus = ptBus;
+        this.drtFare = hagrid.lausitz.drt.fare.DrtFareSettings.Tariff.fromKey(drtFare).key();
+        if (!Double.isFinite(drtFareBSurchargeEur) || drtFareBSurchargeEur < 0) {
+            throw new IllegalArgumentException("drtFareBSurchargeEur must be finite and >= 0: "
+                    + drtFareBSurchargeEur);
+        }
+        this.drtFareBSurchargeEur = drtFareBSurchargeEur;
+        if (!Double.isFinite(drtAscOffset)) {
+            throw new IllegalArgumentException("drtAscOffset must be finite: " + drtAscOffset);
+        }
+        this.drtAscOffset = drtAscOffset;
+        this.parcelFareExempt = parcelFareExempt;
         this.concept = Objects.requireNonNull(concept, "concept must not be null");
         this.date = Objects.requireNonNull(date, "date must not be null");
         if (maxIterations < 0) {
@@ -1005,6 +1061,26 @@ public class HAGRIDSimulationConfig {
     /** Model-fidelity switch PT-01 ({@code ptBus} key, default false). */
     public boolean isPtBus() {
         return ptBus;
+    }
+
+    /** Fare key {@code drtFare}: "pt" (default), "A" or "B". */
+    public String getDrtFare() {
+        return drtFare;
+    }
+
+    /** Fare key {@code drtFareBSurchargeEur} (default 1.00; read by tariff B only). */
+    public double getDrtFareBSurchargeEur() {
+        return drtFareBSurchargeEur;
+    }
+
+    /** Key {@code drtAscOffset}: drt ASC = pt ASC + this (default 0). */
+    public double getDrtAscOffset() {
+        return drtAscOffset;
+    }
+
+    /** Fare key {@code parcelFareExempt} (default false). */
+    public boolean isParcelFareExempt() {
+        return parcelFareExempt;
     }
 
     /**

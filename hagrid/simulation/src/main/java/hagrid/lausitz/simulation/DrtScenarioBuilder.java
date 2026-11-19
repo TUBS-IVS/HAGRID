@@ -85,6 +85,8 @@ public final class DrtScenarioBuilder {
                 cfg.getSeed(),
                 cfg.getDrtThreads());
         AccessEgressNative.apply(scenario.getConfig(), cfg);
+        // drtAscOffset: drt ASC = pt ASC + offset; 0 (default) leaves the config untouched
+        hagrid.lausitz.drt.DrtConfigComposer.applyDrtAscOffset(scenario.getConfig(), cfg.getDrtAscOffset());
         // ptBus: the coordinate-only intermodal tagging inside pathBuild tagged every stop in the
         // service area, bus stops included; DRT keeps feeding rail stops only.
         if (cfg.isPtBus()) {

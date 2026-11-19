@@ -93,6 +93,13 @@ public final class RunMetadataWriter {
         m.put("ride_congested", cfg.isDrtScenario() ? cfg.isRideCongested() : null);
         m.put("access_egress_native", cfg.isDrtScenario() ? cfg.isAccessEgressNative() : null);
         m.put("pt_bus", cfg.isDrtScenario() ? cfg.isPtBus() : null);
+        // Lausitz v2 fares (spec 2026-11-17 section 4.2, KPI-04); the surcharge only where tariff B
+        // charged it, so a value never suggests an effect it did not have.
+        m.put("drt_fare", cfg.isDrtScenario() ? cfg.getDrtFare() : null);
+        m.put("drt_fare_b_surcharge_eur",
+                cfg.isDrtScenario() && cfg.getDrtFare().equals("B") ? cfg.getDrtFareBSurchargeEur() : null);
+        m.put("drt_asc_offset", cfg.isDrtScenario() ? cfg.getDrtAscOffset() : null);
+        m.put("parcel_fare_exempt", cfg.isDrtScenario() ? cfg.isParcelFareExempt() : null);
         m.put("drt_with_freight", cfg.isDrtWithFreight());
         // I2/M5: chiThreshold/noParcels define the DRT_SHAREDUSE sweep point but are NOT part
         // of the runId — persisting them here is the only machine-readable binding between a

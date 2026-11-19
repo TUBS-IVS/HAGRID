@@ -200,6 +200,26 @@ class DrtScenarioBuilderTest {
                 .isEqualTo(8);
     }
 
+    @Test
+    @DisplayName("build(cfg) applies drtAscOffset to the composed config: drt ASC = pt ASC + offset")
+    void scenarioBuilderAppliesDrtAscOffset() {
+        for (double offset : new double[]{0.0, -1.5}) {
+            hagrid.core.simulation.HAGRIDSimulationConfig cfg =
+                    hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                            "concept=drt_baseline,date=2025-05-13,maxIter=3,drtAscOffset=" + offset);
+            Scenario scenario = DrtScenarioBuilder.build(cfg, (a, b, c, d, e, f, g, h, i, j, k, l, m) -> {
+                org.matsim.core.config.Config config = ConfigUtils.createConfig();
+                config.scoring().getModes().get(TransportMode.pt).setConstant(-1.3);
+                hagrid.lausitz.drt.DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
+                return org.matsim.core.scenario.ScenarioUtils.createScenario(config);
+            });
+            assertThat(scenario.getConfig().scoring().getModes().get(TransportMode.drt).getConstant())
+                    .as("offset %s", offset).isEqualTo(-1.3 + offset);
+            assertThat(scenario.getConfig().scoring().getModes().get(TransportMode.pt).getConstant())
+                    .isEqualTo(-1.3);
+        }
+    }
+
     private Population buildDemand(Network net) {
         Population pop = PopulationUtils.createPopulation(ConfigUtils.createConfig());
         PopulationFactory pf = pop.getFactory();

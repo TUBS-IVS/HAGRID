@@ -160,7 +160,8 @@ public final class SimulationRunnerUtils {
             "maxJobsPerDistrict", "maxConcurrentFreight", "freightWindows", "budgetMode",
             "budgetSmoothing", "budgetHeadroom", "budgetUrgencyLeadS", "overwrite",
             "writeDashboard", "drtThreads", "incomeDependentMoney", "rideCongested",
-            "accessEgressNative", "ptBus");
+            "accessEgressNative", "ptBus", "drtFare", "drtFareBSurchargeEur", "drtAscOffset",
+            "parcelFareExempt");
 
     private static String unknownKeyMessage(String key) {
         for (String known : KNOWN_KEYS) {
@@ -247,6 +248,23 @@ public final class SimulationRunnerUtils {
         // Model-fidelity switch PT-01 (spec 2026-11-17 section 4.1): bus routes in the DRT service
         // area, DRT feeder to rail stops only. Default false = the state before the key (rail only).
         boolean ptBus = bool(map.getOrDefault("ptBus", "false"), "ptBus");
+        // Lausitz v2 fares (spec 2026-11-17 section 4.2, KPI-04). Defaults = the state before the
+        // keys: DRT priced like pt by the native PtAndDrtFareModule, drt ASC = pt ASC, parcel
+        // agents pay. The surcharge only acts with drtFare=B, so setting it otherwise is rejected.
+        String drtFare = hagrid.lausitz.drt.fare.DrtFareSettings.Tariff.fromKey(
+                map.getOrDefault("drtFare", "pt")).key();
+        double drtFareBSurchargeEur = finiteNonNegDouble(map.getOrDefault("drtFareBSurchargeEur",
+                Double.toString(hagrid.lausitz.drt.fare.DrtFareSettings.DEFAULT_SURCHARGE_B_EUR)),
+                "drtFareBSurchargeEur");
+        if (map.containsKey("drtFareBSurchargeEur") && !drtFare.equals("B")) {
+            throw new IllegalArgumentException("drtFareBSurchargeEur has no effect with drtFare="
+                    + drtFare + ": the surcharge is charged by tariff B only (drtFare=B). Remove the key.");
+        }
+        double drtAscOffset = anyDouble(map.getOrDefault("drtAscOffset", "0.0"), "drtAscOffset");
+        if (Double.isInfinite(drtAscOffset)) {
+            throw new IllegalArgumentException("drtAscOffset must be finite: " + drtAscOffset);
+        }
+        boolean parcelFareExempt = bool(map.getOrDefault("parcelFareExempt", "false"), "parcelFareExempt");
         boolean drtWithFreight = bool(map.getOrDefault("freight", "true"), "freight");
         boolean kpiDashboard = bool(map.getOrDefault("kpiDashboard", "true"), "kpiDashboard");
         // chi-gate threshold (seconds): max acceptable DRIVE-only added vehicle time per parcel
@@ -398,9 +416,14 @@ public final class SimulationRunnerUtils {
                     Map.entry("incomeDependentMoney", incomeDependentMoney),
                     Map.entry("rideCongested", rideCongested),
                     Map.entry("accessEgressNative", accessEgressNative),
-                    Map.entry("ptBus", ptBus))) {
+                    Map.entry("ptBus", ptBus),
+                    Map.entry("parcelFareExempt", parcelFareExempt),
+                    Map.entry("drtFare", !drtFare.equals("pt")),
+                    Map.entry("drtFareBSurchargeEur", map.containsKey("drtFareBSurchargeEur")),
+                    Map.entry("drtAscOffset", drtAscOffset != 0.0))) {
                 if (sw.getValue()) {
-                    throw new IllegalArgumentException(sw.getKey() + "=true has no effect on concept '"
+                    throw new IllegalArgumentException(sw.getKey() + "=" + map.get(sw.getKey())
+                            + " has no effect on concept '"
                             + concept + "': it acts on the passenger population of the DRT concepts"
                             + " (drt_baseline, drt_sharedUse, drt_modular) only. Remove the key.");
                 }
@@ -424,12 +447,13 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={}",
+        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
                 budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, overwrite, drtThreads,
-                incomeDependentMoney, rideCongested, accessEgressNative, ptBus);
+                incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
@@ -437,7 +461,8 @@ public final class SimulationRunnerUtils {
                 idleThreshold, maxTourDuration, openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight, freightWindows,
                 budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, drtThreads,
-                incomeDependentMoney, rideCongested, accessEgressNative, ptBus);
+                incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -621,9 +646,12 @@ public final class SimulationRunnerUtils {
             // zone absorbs at most ceil(fleet/depots) returning vehicles, so the end-of-day return
             // fills the nearest depot first and overflows to the next once full.
             double perDepotCapacity = Math.ceil((double) cfg.getFleetSize() / Math.max(1, depots.size()));
+            // Fares (drtFare / drtFareBSurchargeEur / parcelFareExempt): the defaults keep the
+            // native PtAndDrtFareModule binding untouched.
             hagrid.lausitz.drt.DrtConfigComposer.installModules(controler, depots,
                     hagrid.lausitz.drt.DrtConfigComposer.HOMING_START_S, perDepotCapacity,
-                    hagrid.lausitz.drt.DrtConfigComposer.DEMAND_ESTIMATION_PERIOD_S);
+                    hagrid.lausitz.drt.DrtConfigComposer.DEMAND_ESTIMATION_PERIOD_S,
+                    hagrid.lausitz.drt.fare.DrtFareSettings.of(cfg));
             hagrid.lausitz.simulation.SimEndRecorder simEnd =
                     hagrid.lausitz.simulation.SimEndRecorder.install(controler);
             if (carrierModules) {
@@ -941,6 +969,22 @@ public final class SimulationRunnerUtils {
                              rail only. Changes the prepared transit artifacts: set it for
                              PrepareLausitzDrtInputs and the run alike; rejected (true) on non-DRT
                              concepts
+              drtFare        pt, A or B (default pt) — DRT concepts: what a pure DRT trip pays.
+                             pt = like pt (native PtAndDrtFareModule, VVO zone / Deutschlandtarif,
+                             in the daily cap); A = 3.00 EUR + 0.40 EUR/km beyond 7.5 km beeline
+                             between first and last drt stop, nominal, purpose "drt fare A",
+                             outside the daily cap; B = pt fare (in the cap) plus
+                             drtFareBSurchargeEur (purpose "drt surcharge B", outside the cap).
+                             DRT+pt trips (rail feeder) pay the pt fare in all three; rejected
+                             (A/B) on non-DRT concepts
+              drtFareBSurchargeEur EUR >= 0 (default 1.00) — tariff B surcharge per pure DRT trip;
+                             only with drtFare=B (rejected otherwise)
+              drtAscOffset   utils (default 0.0) — DRT concepts: drt ASC = pt ASC + offset (the pt
+                             ASC stays); sensitivity only, v2 runs keep 0; rejected (!= 0) on
+                             non-DRT concepts
+              parcelFareExempt true/false (default false) — DRT concepts: persons with the id
+                             prefix parcel_ (1c parcel agents) pay no fare under any tariff;
+                             off = they pay like passengers; rejected (true) on non-DRT concepts
               freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular
               kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard
@@ -1130,6 +1174,15 @@ public final class SimulationRunnerUtils {
         } catch (NumberFormatException ex) {
             throw new IllegalArgumentException("Invalid long for " + name + ": " + s, ex);
         }
+    }
+
+    /** Finite double {@code >= 0} (a money amount); rejects NaN and infinity, unlike nonNegDouble. */
+    private static double finiteNonNegDouble(String s, String name) {
+        double v = nonNegDouble(s, name);
+        if (!Double.isFinite(v)) {
+            throw new IllegalArgumentException(name + " must be finite: " + s);
+        }
+        return v;
     }
 
     /** Plain double parse (negatives allowed — e.g. chiThreshold&lt;0 = closed gate); rejects NaN. */

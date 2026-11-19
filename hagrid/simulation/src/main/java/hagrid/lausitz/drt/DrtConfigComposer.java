@@ -23,6 +23,7 @@ import org.matsim.core.config.groups.ReplanningConfigGroup;
 import org.matsim.core.config.groups.ScoringConfigGroup;
 import org.matsim.core.controler.Controler;
 
+import hagrid.lausitz.drt.fare.DrtFareSettings;
 import hagrid.lausitz.shareduse.SharedUse;
 
 import java.util.ArrayList;
@@ -173,6 +174,31 @@ public final class DrtConfigComposer {
     }
 
     /**
+     * Runner key {@code drtAscOffset} (spec 2026-11-17 section 4.2, default 0): sets the drt ASC to
+     * the pt ASC plus {@code offset} (utils, i.e. EUR per trip at marginal utility of money 1); the
+     * pt ASC itself is not touched. Call AFTER {@link #composeConfig}, before the Controler reads the
+     * config. {@code offset == 0} leaves the config untouched, so the composed drt ASC stays the
+     * pt ASC bit for bit (the state before the key).
+     *
+     * @throws IllegalStateException when {@code offset != 0} and the config has no pt or no drt
+     *                               scoring params to offset from / into
+     */
+    public static void applyDrtAscOffset(Config config, double offset) {
+        if (offset == 0.0) {
+            return;
+        }
+        ScoringConfigGroup.ModeParams ptParams = config.scoring().getModes().get(TransportMode.pt);
+        ScoringConfigGroup.ModeParams drtParams = config.scoring().getModes().get(TransportMode.drt);
+        if (ptParams == null || drtParams == null) {
+            throw new IllegalStateException("drtAscOffset=" + offset + " is set but the config has no "
+                    + (ptParams == null ? "pt" : "drt") + " scoring params (pt ASC + offset is undefined)");
+        }
+        drtParams.setConstant(ptParams.getConstant() + offset);
+        LOG.info("drtAscOffset={}: drt ASC {} = pt ASC {} + offset", offset, drtParams.getConstant(),
+                ptParams.getConstant());
+    }
+
+    /**
      * SHAREDUSE (cargo-hitching) additions on top of the composed baseline DRT config
      * (call AFTER {@link #composeConfig}). Applies:
      * <ul>
@@ -218,13 +244,46 @@ public final class DrtConfigComposer {
         }
     }
 
+    /** As {@link #installModules(Controler, DrtFareSettings)} with the native fares. */
     public static void installModules(Controler controler) {
+        installModules(controler, DrtFareSettings.NATIVE);
+    }
+
+    /**
+     * Installs DVRP + DRT and the fares.
+     *
+     * @param fares runner keys {@code drtFare}, {@code drtFareBSurchargeEur}, {@code parcelFareExempt};
+     *              {@link DrtFareSettings#NATIVE} leaves the native fare binding untouched
+     */
+    public static void installModules(Controler controler, DrtFareSettings fares) {
         Config config = controler.getConfig();
         controler.addOverridingModule(new DvrpModule());
         controler.addOverridingModule(new MultiModeDrtModule());
         controler.configureQSimComponents(
                 DvrpQSimComponents.activateAllModes(MultiModeDrtConfigGroup.get(config)));
+        installFares(controler, fares);
+    }
 
+    /**
+     * The fare half of {@link #installModules(Controler, DrtFareSettings)}.
+     *
+     * @return whether a fare-handler override was added on top of the native PtAndDrtFareModule
+     *         (never for {@link DrtFareSettings#isNative()})
+     * @throws IllegalStateException when {@code fares} is not native but the PtAndDrtFareModule is
+     *                               not installed (there is no handler to replace)
+     */
+    static boolean installFares(Controler controler, DrtFareSettings fares) {
+        return installFares(controler.getConfig(), controler::addOverridingModule, fares);
+    }
+
+    /**
+     * {@link #installFares(Controler, DrtFareSettings)} with the Controler split into its config and
+     * its {@code addOverridingModule}, so a test can build an injector from exactly the modules
+     * this path adds, in order.
+     */
+    static boolean installFares(Config config,
+                                java.util.function.Consumer<org.matsim.core.controler.AbstractModule> addOverridingModule,
+                                DrtFareSettings fares) {
         // PT/DRT fares: the native PtAndDrtFareModule prices DRT exactly like PT (VVO zone /
         // Deutschlandtarif from the ptFare config, composed in LausitzDrtConfigurator) and caps
         // chained DRT+PT rides via the fare upper bound — without it pt AND drt ride monetarily
@@ -239,8 +298,24 @@ public final class DrtConfigComposer {
                 org.matsim.contrib.vsp.pt.fare.FareZoneBasedPtFareParams.SET_TYPE).isEmpty();
         boolean ptScoringPresent = config.scoring().getModes().containsKey(TransportMode.pt);
         if (faresComposed && ptScoringPresent) {
-            controler.addOverridingModule(new org.matsim.drt.PtAndDrtFareModule());
+            addOverridingModule.accept(new org.matsim.drt.PtAndDrtFareModule());
             LOG.info("PtAndDrtFareModule installed - drt is fared like pt (VVO zone / Deutschlandtarif).");
+            java.util.Optional<org.matsim.core.controler.AbstractModule> override = fareOverride(fares);
+            if (override.isEmpty()) {
+                return false;
+            }
+            // added after PtAndDrtFareModule: the later overriding module wins the PtFareHandler key
+            addOverridingModule.accept(override.get());
+            LOG.info("drtFare={} parcelFareExempt={} drtFareBSurchargeEur={}: fare handler {} replaces the"
+                            + " native ChainedPtAndDrtFareHandler",
+                    fares.tariff().key(), fares.parcelFareExempt(), fares.surchargeBEur(),
+                    fares.handlerClass().getSimpleName());
+            return true;
+        } else if (!fares.isNative()) {
+            throw new IllegalStateException("drtFare=" + fares.tariff().key() + " parcelFareExempt="
+                    + fares.parcelFareExempt() + " is set but the PtAndDrtFareModule is not installed"
+                    + " (faresComposed=" + faresComposed + ", ptScoringParams=" + ptScoringPresent
+                    + "), so there is no fare handler to replace");
         } else {
             // Skipping is a MODE-CHOICE-CHANGING outcome, not a detail: drt and pt then ride
             // monetarily free while car keeps paying per km, which is exactly the asymmetry this
@@ -251,7 +326,27 @@ public final class DrtConfigComposer {
                     + " biased toward drt. Expected on the Lausitz paths is both true - check"
                     + " LausitzDrtConfigurator.composePtFareConfig and the base config's pt scoring.",
                     faresComposed, ptScoringPresent);
+            return false;
         }
+    }
+
+    /**
+     * The overriding module that rebinds {@code PtFareHandler} to the handler {@code fares} asks
+     * for and binds {@code fares} for it; empty for {@link DrtFareSettings#isNative()}, so the
+     * native binding of the PtAndDrtFareModule stays untouched. The module's event-handler binding
+     * points at the {@code PtFareHandler} key, so it follows the rebinding.
+     */
+    static java.util.Optional<org.matsim.core.controler.AbstractModule> fareOverride(DrtFareSettings fares) {
+        if (fares.isNative()) {
+            return java.util.Optional.empty();
+        }
+        return java.util.Optional.of(new org.matsim.core.controler.AbstractModule() {
+            @Override
+            public void install() {
+                bind(DrtFareSettings.class).toInstance(fares);
+                bind(org.matsim.contrib.vsp.pt.fare.PtFareHandler.class).to(fares.handlerClass());
+            }
+        });
     }
 
     /**
@@ -271,7 +366,18 @@ public final class DrtConfigComposer {
                                       double returnStart,
                                       double perDepotCapacity,
                                       double demandEstimationPeriod) {
-        installModules(controler);
+        installModules(controler, depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod,
+                DrtFareSettings.NATIVE);
+    }
+
+    /** As above, with the fares of {@link #installModules(Controler, DrtFareSettings)}. */
+    public static void installModules(Controler controler,
+                                      java.util.List<org.matsim.api.core.v01.Coord> depotCoords,
+                                      double returnStart,
+                                      double perDepotCapacity,
+                                      double demandEstimationPeriod,
+                                      DrtFareSettings fares) {
+        installModules(controler, fares);
         controler.addOverridingModule(new ReturnToDepotRebalancingModule(
                 org.matsim.api.core.v01.TransportMode.drt,
                 depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod));

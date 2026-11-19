@@ -683,6 +683,91 @@ class HAGRIDSimulationConfigTest {
         }
     }
 
+    // ---- drtFare / drtFareBSurchargeEur / drtAscOffset / parcelFareExempt (Lausitz v2 B2)
+
+    private static HAGRIDSimulationConfig parse(String extra) {
+        return hagrid.core.simulation.SimulationRunnerUtils.parseScenario(PT_BUS_BASE + extra);
+    }
+
+    @Test
+    @DisplayName("fare keys: defaults = state before the keys (pt, 1.00, 0.0, false)")
+    void fareKeyDefaults() {
+        HAGRIDSimulationConfig cfg = parse("");
+        assertThat(cfg.getDrtFare()).isEqualTo("pt");
+        assertThat(cfg.getDrtFareBSurchargeEur()).isEqualTo(1.00);
+        assertThat(cfg.getDrtAscOffset()).isEqualTo(0.0);
+        assertThat(cfg.isParcelFareExempt()).isFalse();
+        assertThat(hagrid.lausitz.drt.fare.DrtFareSettings.of(cfg))
+                .isEqualTo(hagrid.lausitz.drt.fare.DrtFareSettings.NATIVE);
+        assertThat(hagrid.lausitz.drt.fare.DrtFareSettings.of(cfg).isNative()).isTrue();
+    }
+
+    @Test
+    @DisplayName("fare keys: values carried into the config and DrtFareSettings.of(cfg)")
+    void fareKeysCarried() {
+        HAGRIDSimulationConfig a = parse(",drtFare=A,parcelFareExempt=true,drtAscOffset=-1.5");
+        assertThat(a.getDrtFare()).isEqualTo("A");
+        assertThat(a.isParcelFareExempt()).isTrue();
+        assertThat(a.getDrtAscOffset()).isEqualTo(-1.5);
+        assertThat(hagrid.lausitz.drt.fare.DrtFareSettings.of(a)).isEqualTo(new hagrid.lausitz.drt.fare.DrtFareSettings(
+                hagrid.lausitz.drt.fare.DrtFareSettings.Tariff.A, 1.00, true));
+
+        HAGRIDSimulationConfig b = parse(",drtFare=B,drtFareBSurchargeEur=1.5");
+        assertThat(b.getDrtFare()).isEqualTo("B");
+        assertThat(b.getDrtFareBSurchargeEur()).isEqualTo(1.5);
+        assertThat(hagrid.lausitz.drt.fare.DrtFareSettings.of(b)).isEqualTo(new hagrid.lausitz.drt.fare.DrtFareSettings(
+                hagrid.lausitz.drt.fare.DrtFareSettings.Tariff.B, 1.5, false));
+
+        assertThat(parse(",drtFare=pt").getDrtFare()).isEqualTo("pt");
+        assertThat(parse(",drtFare=a").getDrtFare()).as("case-insensitive, stored canonical").isEqualTo("A");
+    }
+
+    @Test
+    @DisplayName("fare keys: garbage, a surcharge without tariff B and non-DRT use are rejected")
+    void fareKeysRejected() {
+        assertThatThrownBy(() -> parse(",drtFare=C")).hasMessageContaining("drtFare");
+        assertThatThrownBy(() -> parse(",drtFareBSurchargeEur=-1")).hasMessageContaining("drtFareBSurchargeEur");
+        assertThatThrownBy(() -> parse(",drtFare=B,drtFareBSurchargeEur=NaN"))
+                .hasMessageContaining("drtFareBSurchargeEur");
+        assertThatThrownBy(() -> parse(",drtFareBSurchargeEur=1.5"))
+                .hasMessageContaining("drtFareBSurchargeEur").hasMessageContaining("drtFare=B");
+        assertThatThrownBy(() -> parse(",drtAscOffset=abc")).hasMessageContaining("drtAscOffset");
+        assertThatThrownBy(() -> parse(",drtAscOffset=Infinity")).hasMessageContaining("drtAscOffset");
+        assertThatThrownBy(() -> parse(",parcelFareExempt=maybe")).hasMessageContaining("parcelFareExempt");
+        String lmd = "concept=lmd_baseline,date=2025-05-13,maxIter=3";
+        for (String extra : List.of(",drtFare=A", ",parcelFareExempt=true", ",drtAscOffset=-1")) {
+            assertThatThrownBy(() -> hagrid.core.simulation.SimulationRunnerUtils.parseScenario(lmd + extra))
+                    .as(extra).hasMessageContaining(extra.substring(1, extra.indexOf('=')));
+        }
+        assertThatCode(() -> hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                lmd + ",drtFare=pt,parcelFareExempt=false,drtAscOffset=0")).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("fare keys: run_metadata.json records them on DRT, null on non-DRT")
+    void fareKeysMetadata(@TempDir Path dir) throws Exception {
+        String off = Files.readString(RunMetadataWriter.write(parse(""),
+                Files.createDirectories(dir.resolve("off")), null));
+        assertThat(off).containsPattern("\"drt_fare\"\\s*:\\s*\"pt\"")
+                .containsPattern("\"drt_fare_b_surcharge_eur\"\\s*:\\s*null")
+                .containsPattern("\"drt_asc_offset\"\\s*:\\s*0\\.0")
+                .containsPattern("\"parcel_fare_exempt\"\\s*:\\s*false");
+        String on = Files.readString(RunMetadataWriter.write(
+                parse(",drtFare=B,drtFareBSurchargeEur=1.25,drtAscOffset=-1.0,parcelFareExempt=true"),
+                Files.createDirectories(dir.resolve("on")), null));
+        assertThat(on).containsPattern("\"drt_fare\"\\s*:\\s*\"B\"")
+                .containsPattern("\"drt_fare_b_surcharge_eur\"\\s*:\\s*1\\.25")
+                .containsPattern("\"drt_asc_offset\"\\s*:\\s*-1\\.0")
+                .containsPattern("\"parcel_fare_exempt\"\\s*:\\s*true");
+        String lmd = Files.readString(RunMetadataWriter.write(
+                hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                        "concept=lmd_baseline,date=2025-05-13,maxIter=3"),
+                Files.createDirectories(dir.resolve("lmd")), null));
+        assertThat(lmd).containsPattern("\"drt_fare\"\\s*:\\s*null")
+                .containsPattern("\"drt_asc_offset\"\\s*:\\s*null")
+                .containsPattern("\"parcel_fare_exempt\"\\s*:\\s*null");
+    }
+
     /** Passenger-only DRT config at the temp root; only fleetSize varies across tests. */
     private static HAGRIDSimulationConfig drtConfig(int fleetSize) {
         return new HAGRIDSimulationConfig(
