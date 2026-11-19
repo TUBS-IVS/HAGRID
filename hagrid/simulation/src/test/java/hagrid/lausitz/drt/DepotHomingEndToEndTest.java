@@ -160,6 +160,37 @@ class DepotHomingEndToEndTest {
                 .as("innovations withdrawn").isPositive();
     }
 
+    /**
+     * F1 (review B6a): two depots, the vehicle belongs to depot 1 (link {@code dep}) and ends its last
+     * trip next to depot 2 (end of {@code dep2_r}, 12 km away). Homing must take it to ITS depot, not the
+     * nearest one - only {@link DepotHomingStrategy}, rebound by {@code ReturnToDepotRebalancingModule}
+     * with the window on, does that; the native zone targets would leave it at depot 2's zone.
+     */
+    @Test
+    @DisplayName("two depots: the vehicle ends next to the other depot and still homes to its OWN depot link")
+    void homesToOwnDepotNotTheNearest() throws Exception {
+        Network net = ServiceWindowFixtures.twoDepots(12000);
+        Run run = run(net, List.of("dep", "dep2"), List.of(new Pax("late", T_2259, null, "dep2_r")), config -> {
+        });
+        Trip t = run.trip("late");
+        assertThat(t.rejected).isNull();
+        Id<Link> own = run.depotLinks.get(0);
+        Id<Link> other = run.depotLinks.get(1);
+        assertThat(own).as("vehicle drt_0 belongs to depot 1").isEqualTo(run.vehicleStartLink);
+        Link dropoff = net.getLinks().get(id("dep2_r"));
+        double toOther = org.matsim.core.utils.geometry.CoordUtils.calcEuclideanDistance(
+                dropoff.getToNode().getCoord(), net.getLinks().get(other).getCoord());
+        double toOwn = org.matsim.core.utils.geometry.CoordUtils.calcEuclideanDistance(
+                dropoff.getToNode().getCoord(), net.getLinks().get(own).getCoord());
+        assertThat(toOther).as("the drop-off is next to the OTHER depot").isLessThan(toOwn);
+        RelocateTask home = run.lastRelocation();
+        assertThat(home.start).isGreaterThanOrEqualTo(t.dropoff);
+        assertThat(home.toLink).as("relocated to its own depot link").isEqualTo(own);
+        assertThat(home.end).isLessThan(run.window.vehicleServiceEnd());
+        assertThat(run.lastTaskType).isEqualTo("STAY");
+        assertThat(run.lastTaskLink).as("stands on its own depot link").isEqualTo(own);
+    }
+
     private static void assertVehicleHome(Run run, double lastDropoff) {
         RelocateTask home = run.lastRelocation();
         assertThat(home.start).as("relocated after the last drop-off").isGreaterThanOrEqualTo(lastDropoff);
@@ -172,8 +203,12 @@ class DepotHomingEndToEndTest {
 
     // ---- fixture ---------------------------------------------------------------------------
 
-    /** A passenger from {@code dep} to {@code go}; {@code routedAt} != null pre-stores a route computed then. */
-    private record Pax(String id, double departure, Double routedAt) {
+    /** A passenger from {@code dep} to {@code to}; {@code routedAt} != null pre-stores a route computed then. */
+    private record Pax(String id, double departure, Double routedAt, String to) {
+        /** To {@code go}. */
+        Pax(String id, double departure, Double routedAt) {
+            this(id, departure, routedAt, "go");
+        }
     }
 
     private static final class Trip {
@@ -193,6 +228,8 @@ class DepotHomingEndToEndTest {
         ServiceWindow window;
         Path dir;
         Controler controler;
+        List<Id<Link>> depotLinks;
+        Id<Link> vehicleStartLink;
         String lastTaskType;
         Id<Link> lastTaskLink;
 
@@ -247,6 +284,9 @@ class DepotHomingEndToEndTest {
 
         @Override
         public void handleEvent(TaskStartedEvent e) {
+            if (e.getTaskIndex() == 0) {
+                run.vehicleStartLink = e.getLinkId();
+            }
             startByIndex.put(e.getTaskIndex(), e.getTime());
             run.lastTaskType = e.getTaskType().name();
             run.lastTaskLink = e.getLinkId();
@@ -274,22 +314,30 @@ class DepotHomingEndToEndTest {
 
     private Run run(double goLength, double goSpeed, double retSpeed, List<Pax> pax,
                     java.util.function.Consumer<Config> tweak) throws Exception {
+        return run(ServiceWindowFixtures.asymmetric(goLength, goSpeed, retSpeed), List.of("dep"), pax, tweak);
+    }
+
+    /** One vehicle, on the first depot; depots given by the link whose coordinate they sit at. */
+    private Run run(Network net, List<String> depotAt, List<Pax> pax,
+                    java.util.function.Consumer<Config> tweak) throws Exception {
         Run result = new Run();
         Path dir = Path.of(utils.getOutputDirectory());
         result.dir = dir;
-        Network net = ServiceWindowFixtures.asymmetric(goLength, goSpeed, retSpeed);
         Path netFile = dir.resolve("drt_network.xml.gz");
         new NetworkWriter(net).write(netFile.toString());
 
+        List<Coord> depots = depotAt.stream().map(l -> net.getLinks().get(id(l)).getCoord()).toList();
+        List<Id<Link>> depotLinks = DrtFleetGenerator.depotLinks(net, depots);
+        result.depotLinks = depotLinks;
+        Map<Id<Link>, Id<Link>> own = new java.util.LinkedHashMap<>();
+        depotLinks.forEach(l -> own.put(l, l));
         // the production formula, as LausitzDrtPreprocessor computes it
-        ServiceWindow.Bounds bounds = ReturnReserveCalculator.bounds(net, null, Map.of(id("dep"), id("dep")),
-                ReturnReserveCalculator.freeFlow());
+        ServiceWindow.Bounds bounds = ReturnReserveCalculator.bounds(net, null, own, ReturnReserveCalculator.freeFlow());
         ServiceWindow window = ServiceWindow.of(ServiceWindow.V2_REQUEST_OPEN_S, ServiceWindow.V2_LAST_PICKUP_S,
                 bounds.maxJourneyBoundS(), bounds.returnReserveS());
         result.window = window;
-        Coord depot = net.getLinks().get(id("dep")).getCoord();
         Path fleet = dir.resolve("fleet.xml.gz");
-        DrtFleetGenerator.writeFromDepots(net, List.of(depot), 1, 8, window.requestOpen(),
+        DrtFleetGenerator.writeFromDepots(net, depots, 1, 8, window.requestOpen(),
                 window.vehicleServiceEnd(), fleet);
 
         Config config = ConfigUtils.createConfig();
@@ -320,7 +368,7 @@ class DepotHomingEndToEndTest {
 
         Controler controler = new Controler(scenario);
         result.controler = controler;
-        DrtConfigComposer.installModules(controler, List.of(depot), window.homingStart(), 1.0,
+        DrtConfigComposer.installModules(controler, depots, window.homingStart(), 1.0,
                 DrtConfigComposer.DEMAND_ESTIMATION_PERIOD_S, DrtFareSettings.NATIVE, window);
         DrtConfigComposer.installPaxStopTimes(controler, PaxStopTimes.HARMANN);
         assertThat(DrtConfigComposer.installServiceWindow(config, controler::addOverridingModule, window)).isTrue();
@@ -360,7 +408,7 @@ class DepotHomingEndToEndTest {
             leg.setTravelTime(602);
         }
         plan.addLeg(leg);
-        plan.addActivity(pf.createActivityFromLinkId("work", id("go")));
+        plan.addActivity(pf.createActivityFromLinkId("work", id(pax.to())));
         p.addPlan(plan);
         p.setSelectedPlan(plan);
         scenario.getPopulation().addPerson(p);

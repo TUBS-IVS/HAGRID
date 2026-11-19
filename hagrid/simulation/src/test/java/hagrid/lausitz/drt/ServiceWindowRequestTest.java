@@ -97,6 +97,49 @@ class ServiceWindowRequestTest {
         assertThat(r.getLatestStartTime()).isEqualTo(W.lastPickup());
     }
 
+    /**
+     * Drift guard for the copied creator: for an in-window request far from the last pickup it must
+     * produce what the native drt 2025.0 {@code DrtRequestCreator} produces - every request field and
+     * the submitted event's attributes. A MATSim upgrade that changes the native creator turns this red.
+     */
+    @Test
+    @DisplayName("differential: in-window request far from 23:00 equals the native DrtRequestCreator (request + event)")
+    void creatorEqualsNativeAwayFromTheLastPickup() {
+        DrtRouteConstraints c = new DrtRouteConstraints(2000, 1500, MAX_WAIT, 300, 42);
+        Recorder mineEvents = new Recorder();
+        Recorder nativeEvents = new Recorder();
+        EventsManager nativeManager = EventsUtils.createEventsManager();
+        nativeManager.addHandler(nativeEvents);
+        nativeManager.initProcessing();
+        org.matsim.contrib.drt.passenger.DrtRequestCreator nativeCreator =
+                new org.matsim.contrib.drt.passenger.DrtRequestCreator(TransportMode.drt, nativeManager, loadType);
+        List<Id<org.matsim.api.core.v01.population.Person>> pax =
+                List.of(Id.createPersonId("p1"), Id.createPersonId("p2"));
+        List<Route> routes = List.of(route(c), route(new DrtRouteConstraints(2500, 1400, 900, 600, 10)));
+
+        DrtRequest mine = creator(mineEvents).createRequest(Id.create("d", Request.class), pax, routes,
+                link("dep"), link("go"), 36000, 35990);
+        DrtRequest nat = nativeCreator.createRequest(Id.create("d", Request.class), pax, routes,
+                link("dep"), link("go"), 36000, 35990);
+
+        assertThat(mine.toString()).isEqualTo(nat.toString());
+        assertThat(mine.getId()).isEqualTo(nat.getId());
+        assertThat(mine.getPassengerIds()).isEqualTo(nat.getPassengerIds());
+        assertThat(mine.getMode()).isEqualTo(nat.getMode());
+        assertThat(mine.getFromLink()).isSameAs(nat.getFromLink());
+        assertThat(mine.getToLink()).isSameAs(nat.getToLink());
+        assertThat(mine.getSubmissionTime()).isEqualTo(nat.getSubmissionTime());
+        assertThat(mine.getEarliestStartTime()).isEqualTo(nat.getEarliestStartTime());
+        assertThat(mine.getLatestStartTime()).isEqualTo(nat.getLatestStartTime());
+        assertThat(mine.getLatestArrivalTime()).isEqualTo(nat.getLatestArrivalTime());
+        assertThat(mine.getMaxRideDuration()).isEqualTo(nat.getMaxRideDuration());
+        assertThat(mine.getMaxPickupDelay()).isEqualTo(nat.getMaxPickupDelay());
+        assertThat(mine.getLateDiversionThreshold()).isEqualTo(nat.getLateDiversionThreshold());
+        assertThat(mine.getLoad()).isEqualTo(nat.getLoad());
+        assertThat(mineEvents.submitted).singleElement().satisfies(e ->
+                assertThat(e.getAttributes()).isEqualTo(nativeEvents.submitted.get(0).getAttributes()));
+    }
+
     @Test
     @DisplayName("creator otherwise native: earliest = departure, latest arrival, ride bound and load carried")
     void creatorOtherwiseNative() {
@@ -193,10 +236,14 @@ class ServiceWindowRequestTest {
     }
 
     private Route route(double maxWait) {
+        return route(new DrtRouteConstraints(2000, 1500, maxWait, 300, 0));
+    }
+
+    private Route route(DrtRouteConstraints constraints) {
         DrtRoute r = new DrtRoute(id("dep"), id("go"));
         r.setDirectRideTime(302);
         r.setDistance(6000);
-        r.setConstraints(new DrtRouteConstraints(2000, 1500, maxWait, 300, 0));
+        r.setConstraints(constraints);
         r.setLoad(loadType.fromInt(1), loadType);
         return r;
     }

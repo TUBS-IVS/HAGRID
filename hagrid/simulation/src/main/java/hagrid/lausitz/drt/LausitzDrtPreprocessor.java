@@ -82,7 +82,7 @@ public final class LausitzDrtPreprocessor {
                 return new FleetTimes(ServiceWindow.OFF.requestOpen(), ServiceWindow.OFF.vehicleServiceEnd(), null);
             }
             ServiceWindow.Bounds b = ReturnReserveCalculator.bounds(drtSubNet, area, ownDepots,
-                    ReturnReserveCalculator.freeFlow());
+                    ReturnReserveCalculator.V2_CONSERVATIVE.create());
             ServiceWindow w = ServiceWindow.of(requestOpen, lastPickup, b.maxJourneyBoundS(), b.returnReserveS());
             LOG.info("DRT service window: requests {}-{} s, journey bound {} s, return reserve {} s -> fleet t_1 {} s",
                     w.requestOpen(), w.lastPickup(), b.maxJourneyBoundS(), b.returnReserveS(), w.vehicleServiceEnd());

@@ -88,6 +88,43 @@ class ReturnReserveCalculatorTest {
                 .hasMessageContaining("go");
     }
 
+    @Test
+    @DisplayName("an area that contains no DRT link fails loudly instead of returning zero bounds")
+    void emptyServiceAreaFails() {
+        Network net = ServiceWindowFixtures.asymmetric();
+        org.locationtech.jts.geom.GeometryFactory gf = new org.locationtech.jts.geom.GeometryFactory();
+        org.locationtech.jts.geom.Geometry elsewhere = gf.toGeometry(
+                new org.locationtech.jts.geom.Envelope(1e6, 1e6 + 10, 1e6, 1e6 + 10));
+        TravelTime ff = ReturnReserveCalculator.freeFlow();
+        assertThatThrownBy(() -> ReturnReserveCalculator.maxDirectRideTimeS(net, elsewhere, ff))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("no DRT link");
+        assertThatThrownBy(() -> ReturnReserveCalculator.maxHomeTravelTimeS(net, elsewhere, OWN_DEPOT.values(), ff))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("no DRT link");
+        assertThatThrownBy(() -> ReturnReserveCalculator.bounds(net, elsewhere, OWN_DEPOT, ff))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @DisplayName("no depot fails loudly instead of returning a zero way home")
+    void emptyDepotSetFails() {
+        Network net = ServiceWindowFixtures.asymmetric();
+        TravelTime ff = ReturnReserveCalculator.freeFlow();
+        assertThatThrownBy(() -> ReturnReserveCalculator.maxHomeTravelTimeS(net, null, java.util.List.of(), ff))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("depot");
+        assertThatThrownBy(() -> ReturnReserveCalculator.reserveSeconds(net, null, Map.of(), ff, 1800, 60))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("depot");
+    }
+
+    @Test
+    @DisplayName("one source for the conservative travel time: the fingerprint label names what the preprocessing uses")
+    void conservativeTravelTimeLabelIsSingleSourced() {
+        assertThat(ReturnReserveCalculator.V2_CONSERVATIVE.label()).isEqualTo("qsimFreeFlow");
+        assertThat(ReturnReserveCalculator.V2_CONSERVATIVE.create())
+                .isInstanceOf(org.matsim.contrib.dvrp.trafficmonitoring.QSimFreeSpeedTravelTime.class);
+        assertThat(ReturnReserveCalculator.freeFlow()).isInstanceOf(
+                ReturnReserveCalculator.V2_CONSERVATIVE.create().getClass());
+    }
+
     /** All ordered pairs through the native VrpPaths/SpeedyALT path, the convention DrtRouteCreator uses. */
     private static double bruteForceMaxPair(Network net, TravelTime tt) {
         LeastCostPathCalculator router = new SpeedyALTFactory().createPathCalculator(net,

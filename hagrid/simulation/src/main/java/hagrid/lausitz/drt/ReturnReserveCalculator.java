@@ -62,9 +62,37 @@ public final class ReturnReserveCalculator {
     private ReturnReserveCalculator() {
     }
 
-    /** v2's conservative travel time: the QSim free-flow link time DVRP itself starts from (1 s time step). */
+    /**
+     * The conservative travel times the bounds can be computed with, each with the label the inputs
+     * fingerprint records. One source: the preprocessing creates the travel time from the same constant
+     * whose label goes into the fingerprint. Teilplan C (task C3) adds the profile maximum here.
+     */
+    public enum ConservativeTravelTime {
+        /** The QSim free-flow link time DVRP itself starts from (1 s time step). */
+        QSIM_FREE_FLOW("qsimFreeFlow");
+
+        private final String label;
+
+        ConservativeTravelTime(String label) {
+            this.label = label;
+        }
+
+        /** The fingerprint label ({@code serviceWindow.formula}, {@code travelTime=...}). */
+        public String label() {
+            return label;
+        }
+
+        public TravelTime create() {
+            return new QSimFreeSpeedTravelTime(1.0);
+        }
+    }
+
+    /** v2's conservative travel time (free flow): used by the preprocessing and named in the fingerprint. */
+    public static final ConservativeTravelTime V2_CONSERVATIVE = ConservativeTravelTime.QSIM_FREE_FLOW;
+
+    /** {@code V2_CONSERVATIVE.create()}. */
     public static TravelTime freeFlow() {
-        return new QSimFreeSpeedTravelTime(1.0);
+        return V2_CONSERVATIVE.create();
     }
 
     /**
@@ -105,8 +133,12 @@ public final class ReturnReserveCalculator {
      */
     public static double maxHomeTravelTimeS(Network drtNet, Geometry area, Collection<Id<Link>> depotLinks,
                                             TravelTime conservative) {
+        if (depotLinks.isEmpty()) {
+            throw new IllegalStateException("no depot link given: the way home - and so the return reserve -"
+                    + " would silently be 0");
+        }
         Graph g = new Graph(drtNet, conservative);
-        List<Link> origins = serviceAreaLinks(drtNet, area);
+        List<Link> origins = nonEmptyServiceAreaLinks(drtNet, area);
         double max = 0.0;
         for (Id<Link> depotId : new LinkedHashSet<>(depotLinks)) {
             Link depot = drtNet.getLinks().get(depotId);
@@ -138,7 +170,7 @@ public final class ReturnReserveCalculator {
      */
     public static double maxDirectRideTimeS(Network drtNet, Geometry area, TravelTime conservative) {
         Graph g = new Graph(drtNet, conservative);
-        List<Link> links = serviceAreaLinks(drtNet, area);
+        List<Link> links = nonEmptyServiceAreaLinks(drtNet, area);
         Map<Node, List<Link>> byToNode = new HashMap<>();
         for (Link l : links) {
             byToNode.computeIfAbsent(l.getToNode(), n -> new ArrayList<>()).add(l);
@@ -166,6 +198,20 @@ public final class ReturnReserveCalculator {
     /** {@code alpha * D + beta}: the longest a request may take from its departure to its arrival. */
     public static double maxJourneyBoundS(double maxDirectRideTimeS, double alpha, double beta) {
         return alpha * maxDirectRideTimeS + beta;
+    }
+
+    /**
+     * {@link #serviceAreaLinks}, but an empty set fails: a maximum over nothing would be a silent 0 s
+     * bound (wrong area file, CRS mismatch, empty DRT network).
+     */
+    private static List<Link> nonEmptyServiceAreaLinks(Network drtNet, Geometry area) {
+        List<Link> links = serviceAreaLinks(drtNet, area);
+        if (links.isEmpty()) {
+            throw new IllegalStateException("no DRT link lies in the service area (" + drtNet.getLinks().size()
+                    + " DRT links; area " + (area == null ? "none" : area.getEnvelopeInternal()) + "): the"
+                    + " journey bound and the return reserve would silently be 0 - check the area file and its CRS");
+        }
+        return links;
     }
 
     /** DRT links with from- or to-node inside {@code area} (all links when {@code area == null}). */

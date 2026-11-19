@@ -108,6 +108,14 @@ class ServiceWindowTest {
             DrtInputsFingerprint.write(cfg, fp, new ServiceWindow.Bounds(3000.0, 2500.0));
             assertThat(ServiceWindow.forRun(cfg)).isEqualTo(new ServiceWindow(18000, 82800, 88300, 82800));
             assertThat(DrtInputsFingerprint.mismatches(cfg, fp)).as("derived values are not drift").isEmpty();
+            // the v2-3 formula string is pinned; its travel-time label comes from V2_CONSERVATIVE
+            java.util.Properties stored = new java.util.Properties();
+            try (java.io.Reader r = Files.newBufferedReader(fp)) {
+                stored.load(r);
+            }
+            assertThat(stored.getProperty("serviceWindow.formula"))
+                    .isEqualTo("alpha=1.5;beta=1200.0;tick=1800;stop=60.0;margin=60.0;travelTime=qsimFreeFlow")
+                    .endsWith("travelTime=" + ReturnReserveCalculator.V2_CONSERVATIVE.label());
         } finally {
             System.clearProperty("hagrid.pipeline.root");
         }

@@ -43,6 +43,27 @@ final class ServiceWindowFixtures {
         return n;
     }
 
+    /**
+     * Two depots {@code lengthM} apart: depot 1 at {@code dep} (S1 -> A, twin {@code dep_r}), depot 2 at
+     * {@code dep2} (S2 -> B, twin {@code dep2_r}); A and B joined by {@code go} / {@code ret}, all at
+     * 20 m/s. A trip ending on {@code dep2_r} ends next to depot 2.
+     */
+    static Network twoDepots(double lengthM) {
+        Network n = NetworkUtils.createNetwork();
+        NetworkFactory f = n.getFactory();
+        Node s1 = node(n, f, "S1", -100, 0);
+        Node a = node(n, f, "A", 0, 0);
+        Node b = node(n, f, "B", lengthM, 0);
+        Node s2 = node(n, f, "S2", lengthM + 100, 0);
+        link(n, f, "dep", s1, a, 100, 20.0);
+        link(n, f, "dep_r", a, s1, 100, 20.0);
+        link(n, f, "go", a, b, lengthM, 20.0);
+        link(n, f, "ret", b, a, lengthM, 20.0);
+        link(n, f, "dep2", s2, b, 100, 20.0);
+        link(n, f, "dep2_r", b, s2, 100, 20.0);
+        return n;
+    }
+
     static Id<Link> id(String link) {
         return Id.createLinkId(link);
     }

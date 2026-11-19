@@ -25,7 +25,10 @@ import java.util.List;
  * After the strategy's modules have run, an innovated plan with a drt leg whose planned departure -
  * walked along the plan with the run's {@link TimeInterpretation}, so a time mutation without a reroute
  * is seen too - lies outside the window is withdrawn: removed again, and the person keeps the plan it
- * executed last iteration. The withdrawal is counted ({@link ServiceWindowStats}) and logged.
+ * executed last iteration. The withdrawal is counted ({@link ServiceWindowStats}) and logged. Only
+ * violations the innovation ADDED count: the innovated plan is withdrawn when it has more out-of-window
+ * drt legs than the previously executed plan (compared with that plan, not with the selector's copy
+ * source, which the strategy interface does not expose).
  *
  * <p>Why not a smaller choice set: MATSim 2025.0 asks {@code PermissibleModesCalculator} per plan, not
  * per subtour or trip, and 15 % of the Hoyerswerda persons have at least one departure outside 05-23 h
@@ -77,13 +80,16 @@ public final class ServiceWindowPlanStrategy implements PlanStrategy {
         delegate.finish();   // multithreaded modules apply their changes here
         int withdrawn = 0;
         for (Handled h : handled) {
-            if (!violates(h.created())) {
+            // only what the innovation ADDED counts: a violation the previous plan already carried (e.g.
+            // a late leg from before the window was set) must not block every later innovation
+            if (violations(h.created()) <= (h.before() == null ? 0 : violations(h.before()))) {
                 continue;
             }
-            h.person().removePlan(h.created());
+            // re-select first: removing the SELECTED plan makes MATSim pick a random one (a MatsimRandom draw)
             if (h.before() != null && h.person().getPlans().contains(h.before())) {
                 h.person().setSelectedPlan(h.before());
             }
+            h.person().removePlan(h.created());
             withdrawn++;
         }
         handled.clear();
@@ -94,22 +100,23 @@ public final class ServiceWindowPlanStrategy implements PlanStrategy {
         stats.addInnovationsWithdrawn(withdrawn);
     }
 
-    /** Whether a {@code mode} leg of {@code plan} departs, as planned, outside the window. */
-    boolean violates(Plan plan) {
+    /** Number of {@code mode} legs of {@code plan} that depart, as planned, outside the window. */
+    int violations(Plan plan) {
         TimeTracker tracker = new TimeTracker(timeInterpretation);
+        int n = 0;
         for (PlanElement pe : plan.getPlanElements()) {
             if (pe instanceof Leg leg && mode.equals(leg.getMode())) {
                 OptionalTime dep = tracker.getTime();
                 if (dep.isDefined() && !window.admits(dep.seconds())) {
-                    return true;
+                    n++;
                 }
             }
             if (tracker.getTime().isUndefined()) {
-                return false;   // an activity without end time or duration: later departures are unknown
+                return n;   // an activity without end time or duration: later departures are unknown
             }
             tracker.addElement(pe);
         }
-        return false;
+        return n;
     }
 
     @Override

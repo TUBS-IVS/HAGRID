@@ -10,6 +10,7 @@ import org.matsim.api.core.v01.population.Person;
 import org.matsim.api.core.v01.population.Plan;
 import org.matsim.api.core.v01.population.PopulationFactory;
 import org.matsim.core.config.ConfigUtils;
+import org.matsim.core.gbl.MatsimRandom;
 import org.matsim.core.population.PopulationUtils;
 import org.matsim.core.replanning.PlanStrategy;
 import org.matsim.core.replanning.ReplanningContext;
@@ -83,6 +84,47 @@ class ServiceWindowPlanStrategyTest {
         run(open, plan -> setMode(plan, 0, TransportMode.drt), stats);
         assertThat(open.getPlans()).hasSize(2);
         assertThat(stats.innovationsWithdrawn()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a violation the previous plan already had does not block an in-window innovation (kept)")
+    void inheritedViolationDoesNotPoisonInnovations() {
+        Person p = person(22 * 3600, 23.5 * 3600);
+        setMode(p.getSelectedPlan(), 1, TransportMode.drt);   // pre-existing: drt at 23:30
+        ServiceWindowStats stats = new ServiceWindowStats(W, TransportMode.drt);
+        run(p, plan -> setMode(plan, 0, TransportMode.drt), stats);   // adds an in-window drt trip only
+        assertThat(p.getPlans()).hasSize(2);
+        assertThat(stats.innovationsWithdrawn()).isZero();
+    }
+
+    @Test
+    @DisplayName("an innovation adding a second out-of-window drt leg to a plan that already had one is withdrawn")
+    void additionalViolationIsWithdrawn() {
+        Person p = person(4 * 3600 + 30 * 60, 23.5 * 3600);
+        setMode(p.getSelectedPlan(), 1, TransportMode.drt);   // pre-existing: drt at 23:30
+        Plan before = p.getSelectedPlan();
+        ServiceWindowStats stats = new ServiceWindowStats(W, TransportMode.drt);
+        run(p, plan -> setMode(plan, 0, TransportMode.drt), stats);   // adds drt at 04:30
+        assertThat(p.getSelectedPlan()).isSameAs(before);
+        assertThat(p.getPlans()).hasSize(1);
+        assertThat(stats.innovationsWithdrawn()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("a withdrawal re-selects the previous plan without a MatsimRandom draw")
+    void withdrawalDrawsNoRandomNumber() {
+        Person p = person(22 * 3600, 23.5 * 3600);
+        p.addPlan(PopulationUtils.createPlan(p));   // a second plan the random re-selection could pick
+        Plan before = p.getSelectedPlan();
+        ServiceWindowStats stats = new ServiceWindowStats(W, TransportMode.drt);
+        MatsimRandom.reset(4711L);
+        run(p, plan -> setMode(plan, 1, TransportMode.drt), stats);
+        double afterWithdrawal = MatsimRandom.getRandom().nextDouble();
+        MatsimRandom.reset(4711L);
+        double untouched = MatsimRandom.getRandom().nextDouble();
+        assertThat(stats.innovationsWithdrawn()).isEqualTo(1);
+        assertThat(p.getSelectedPlan()).isSameAs(before);
+        assertThat(afterWithdrawal).as("RNG state unchanged by the withdrawal").isEqualTo(untouched);
     }
 
     // ---- fixtures ---------------------------------------------------------------------------

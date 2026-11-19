@@ -205,7 +205,7 @@ public final class DrtInputsFingerprint {
                     + ";tick=" + DrtConfigComposer.REBALANCE_INTERVAL_S
                     + ";stop=" + ReturnReserveCalculator.MAX_RESIDUAL_STOP_S
                     + ";margin=" + ReturnReserveCalculator.MARGIN_S
-                    + ";travelTime=qsimFreeFlow");
+                    + ";travelTime=" + ReturnReserveCalculator.V2_CONSERVATIVE.label());
         }
         // Seat/slot constants are baked into the artifacts, so a code-side revision (e.g.
         // BASE_SEATS 8 -> 10) must invalidate previously prepared inputs.
