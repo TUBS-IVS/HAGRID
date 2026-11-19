@@ -11,6 +11,13 @@ import java.util.List;
  * Observed {@code routedDurationS / minimumChainDurationS} per dispatched tour, published as the
  * {@code chain_ratio_*} rows of {@code modular_tour_stats.csv} (plan 2026-09-05 §3).
  *
+ * <p><b>Two definitions, one per {@code modularDispatch} rule (Teilplan B task B10).</b> Under
+ * {@code legacy} the numerator is the whole routed excursion INCLUDING the approach, against a
+ * bound without it - so a short tour with a long approach shows ratios above 2. Under {@code v2}
+ * it is the routed chain CORE (no approach) against the same core bound: like with like, which is
+ * what {@link Modular#CHAIN_BOOTSTRAP_FACTOR} scales. {@code run_metadata.json}'s
+ * {@code modular_dispatch} says which one a CSV holds; the two are not comparable.
+ *
  * <p>These are the numbers that retire {@link Modular#CHAIN_BOOTSTRAP_FACTOR}: it is the one
  * guessed constant in the honest-envelope fix, and it can only be replaced by measurement if the
  * measurement is published. A plain list is enough - one entry per dispatched tour, i.e. tens

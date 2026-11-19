@@ -163,7 +163,7 @@ public final class SimulationRunnerUtils {
             "accessEgressNative", "ptBus", "drtFare", "drtFareBSurchargeEur", "drtAscOffset",
             "parcelFareExempt", "paxStopTimes", "drtMaxDetourAlpha", "drtMaxAbsoluteDetourS",
             "drtMaxPickupDelayS", "drtRequestOpen", "drtLastPickup", "drtStops", "drtPaxMaxWalkM",
-            "chiGateForm", "depotLoading");
+            "chiGateForm", "depotLoading", "modularDispatch");
 
     /**
      * The passenger-side switch modules of a DRT run, added right after
@@ -223,6 +223,22 @@ public final class SimulationRunnerUtils {
                 hagrid.lausitz.drt.PaxStopTimes.fromKey(cfg.getPaxStopTimes()),
                 hagrid.lausitz.shareduse.ChiGateForm.fromKey(cfg.getChiGateForm()),
                 hagrid.lausitz.shareduse.DepotLoading.fromKey(cfg.getDepotLoading()));
+    }
+
+    /**
+     * The 1d {@code ModularDispatchModule} of a drt_modular run with its runner keys (idle gate, cap,
+     * windows, budget, {@code modularDispatch}). A seam so a test can check that every key reaches the
+     * module.
+     */
+    static hagrid.lausitz.modular.ModularDispatchModule modularDispatchModule(
+            org.matsim.contrib.drt.run.DrtConfigGroup drtCfg,
+            java.util.List<hagrid.lausitz.modular.ModularFreightTour> tours, HAGRIDSimulationConfig cfg,
+            hagrid.lausitz.modular.ModularPlanStats planStats) {
+        return new hagrid.lausitz.modular.ModularDispatchModule(
+                drtCfg, tours, cfg.getIdleThreshold(), cfg.getMaxConcurrentFreight(),
+                cfg.getFreightWindows(), cfg.getBudgetMode(), cfg.getBudgetSmoothing(),
+                cfg.getBudgetHeadroom(), cfg.getBudgetUrgencyLeadS(),
+                hagrid.lausitz.modular.ModularDispatchMode.fromKey(cfg.getModularDispatch()), planStats);
     }
 
     private static String unknownKeyMessage(String key) {
@@ -363,6 +379,10 @@ public final class SimulationRunnerUtils {
                 map.getOrDefault("chiGateForm", "legs")).key();
         String depotLoading = hagrid.lausitz.shareduse.DepotLoading.fromKey(
                 map.getOrDefault("depotLoading", "parallel")).key();
+        // 1d candidate and expiry rule (spec 2026-11-17 section 4.8/10, audit MOD-01). Default legacy =
+        // the state before the key; drt_modular only (checked below).
+        String modularDispatch = hagrid.lausitz.modular.ModularDispatchMode.fromKey(
+                map.getOrDefault("modularDispatch", "legacy")).key();
         boolean drtWithFreight = bool(map.getOrDefault("freight", "true"), "freight");
         boolean kpiDashboard = bool(map.getOrDefault("kpiDashboard", "true"), "kpiDashboard");
         // chi-gate threshold (seconds): max acceptable DRIVE-only added vehicle time per parcel
@@ -485,6 +505,13 @@ public final class SimulationRunnerUtils {
                 }
             }
         }
+        // modularDispatch acts on the 1d ModularTourDispatcher only (same rule: non-default elsewhere is
+        // rejected, the default stays accepted).
+        if (!isModular && !modularDispatch.equals("legacy")) {
+            throw new IllegalArgumentException("modularDispatch=" + map.get("modularDispatch")
+                    + " has no effect on concept '" + concept + "': it acts on the 1d freight dispatcher"
+                    + " of drt_modular only. Remove the key.");
+        }
 
         // Lausitz-bound concepts (all DRT scenarios + LMD_BASELINE) require LAUSITZ_HOYERSWERDA.
         boolean requiresLausitz;
@@ -568,7 +595,7 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={}",
+        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
@@ -576,7 +603,8 @@ public final class SimulationRunnerUtils {
                 incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
-                drtStops, Double.isNaN(drtPaxMaxWalkM) ? "(unset)" : drtPaxMaxWalkM, chiGateForm, depotLoading);
+                drtStops, Double.isNaN(drtPaxMaxWalkM) ? "(unset)" : drtPaxMaxWalkM, chiGateForm, depotLoading,
+                modularDispatch);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
@@ -587,7 +615,7 @@ public final class SimulationRunnerUtils {
                 incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
-                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading);
+                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -844,19 +872,16 @@ public final class SimulationRunnerUtils {
                 // max_parcels_per_tour/peak_concurrent_swaps without ever touching Carriers itself.
                 hagrid.lausitz.modular.ModularPlanStats planStats =
                         hagrid.lausitz.modular.ModularTourConverter.planStats(routed, tours);
-                controler.addOverridingModule(new hagrid.lausitz.modular.ModularDispatchModule(
-                        drtCfg, tours, cfg.getIdleThreshold(), cfg.getMaxConcurrentFreight(),
-                        cfg.getFreightWindows(), cfg.getBudgetMode(), cfg.getBudgetSmoothing(),
-                        cfg.getBudgetHeadroom(), cfg.getBudgetUrgencyLeadS(), planStats));
+                controler.addOverridingModule(modularDispatchModule(drtCfg, tours, cfg, planStats));
                 LOG.info("MODULAR run '{}' (DRT fleet {}, {} freight tours, idleThreshold={}, cap={}s,"
                         + " maxConcurrentFreight={}, freightWindows={}, budgetMode={},"
                         + " budgetSmoothing={}, budgetHeadroom={}, budgetUrgencyLeadS={},"
-                        + " unassigned={}).",
+                        + " modularDispatch={}, unassigned={}).",
                         cfg.getRunId(), cfg.getFleetSize(), tours.size(), cfg.getIdleThreshold(),
                         cfg.getMaxTourDurationSeconds(), cfg.getMaxConcurrentFreight(),
                         cfg.getFreightWindows(), cfg.getBudgetMode(), cfg.getBudgetSmoothing(),
                         cfg.getBudgetHeadroom(), cfg.getBudgetUrgencyLeadS(),
-                        planStats.parcelsUnassignedJsprit());
+                        cfg.getModularDispatch(), planStats.parcelsUnassignedJsprit());
             } else {
                 LOG.info("DRT passenger-only run '{}' (fleet {}).", cfg.getRunId(), cfg.getFleetSize());
             }
@@ -1198,6 +1223,12 @@ public final class SimulationRunnerUtils {
               budgetHeadroom       reserve as a share of fleet size, 0.0..1.0 (default 0.15)
               budgetUrgencyLeadS   slack in seconds over which urgency ramps to the full reserve
                                    (default 3600.0)
+              modularDispatch      legacy (default) / v2 — vehicle choice and expiry of a pending
+                                   tour: legacy = the Euclidean-nearest idle vehicle only, expiry on
+                                   the learned chain incl. approach (the state before the key); v2 =
+                                   every idle vehicle in order of routed approach (fallback vehicle),
+                                   budget on approach + chain core, profile learns the core also from
+                                   routed refusals, expiry only on the chain from the depot
 
             Keys are case-sensitive; an unknown key or a key set twice aborts the launch.
 

@@ -149,6 +149,9 @@ public final class RunMetadataWriter {
         m.put("budget_smoothing", cfg.getBudgetSmoothing());
         m.put("budget_headroom", cfg.getBudgetHeadroom());
         m.put("budget_urgency_lead_s", cfg.getBudgetUrgencyLeadS());
+        // 1d candidate and expiry rule (spec 2026-11-17 section 4.8/10, audit MOD-01, Teilplan B task
+        // B10): legacy = the state before the key; under v2 chain_ratio_* is core / core bound.
+        m.put("modular_dispatch", cfg.getModularDispatch());
         // Where this run's preprocessing artefacts and inputs live (spec 2026-11-03 section 3.2):
         // HAGRID_OUTPUT_ROOT moves only the MATSim tree, so the KPI layer's old sibling lookup
         // (<run_dir>/../../hagrid-output, <run_dir>/../../input) misses under an override root.

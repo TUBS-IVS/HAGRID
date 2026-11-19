@@ -133,6 +133,18 @@ public final class Modular {
      * conservative for such tours - and too small is the direction that matters here (too small
      * drops parcels, too large costs one early dispatch).
      *
+     * <p><b>Like with like (Teilplan B task B10, 2026-11-19).</b> Under {@code modularDispatch=v2}
+     * the factor scales the bound into a CORE estimate (no approach - the candidate's routed
+     * approach is added separately), and it feeds only the capacity budget; expiry uses the bound
+     * itself. Reconstructed from the it.250 events of the eight v1 arms that publish
+     * {@code chain_ratio_*} plus the anchor {@code d1d_dep7_f130_it250} (routed duration minus the
+     * executed approach, against the free-flow bound recomputed on the drt subnetwork - the
+     * recomputed v1 ratios match the published {@code chain_ratio_max}/{@code p90} to four
+     * decimals): core ratio max 1.007-1.011, p90 1.005-1.006 per arm; 0 of 430 dispatches above
+     * 1.15. The excess over 1.15 in the
+     * published v1 ratios is the approach leg alone. 1.15 is therefore kept: conservative for the
+     * core, and inert under v2 unless the budget is on.
+     *
      * <p><b>When it binds.</b> Whenever none of the last {@code k} buffered iterations dispatched
      * the tour ({@link FreightChainProfile#estimate} returns NaN): in iteration 0, where the
      * fleet is idle at ~07:16 and nothing is near its deadline, and also in any later iteration
@@ -161,7 +173,8 @@ public final class Modular {
      * {@code now + chainDuration > min(latestEnd, latest service end in the fleet)}, where
      * {@code chainDuration} is the tour's learned DRT-routed excursion length
      * ({@link FreightChainProfile}) or, before its first observation, the free-flow lower bound
-     * times {@link #CHAIN_BOOTSTRAP_FACTOR}. Until 2026-09-05 the test was
+     * times {@link #CHAIN_BOOTSTRAP_FACTOR} (under {@code modularDispatch=v2}: the free-flow
+     * bound itself, i.e. a later expiry). Until 2026-09-05 the test was
      * {@code now + 2*RETOOLING_S + plannedDuration > latestEnd}, which for latestEnd =
      * {@link #DELIVERY_DAY_END_S} (21:00) and a full 3.5 h tour put the last admissible
      * dispatch at 17:16; measured vehicle binding was 3.85 h median / 4.36 h max, i.e. 16:38 in

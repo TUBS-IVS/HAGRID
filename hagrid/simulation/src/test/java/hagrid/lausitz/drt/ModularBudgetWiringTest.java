@@ -258,6 +258,36 @@ class ModularBudgetWiringTest {
                 .isGreaterThanOrEqualTo(Double.parseDouble(rows.get("chain_ratio_p90")));
     }
 
+    /**
+     * B10 (modularDispatch=v2) through the REAL module wiring and a real mobsim: the mode reaches
+     * the QSim-scoped dispatcher, tours are dispatched, and chain_ratio_* is published (under v2:
+     * routed core / free-flow core bound).
+     */
+    @Test
+    @DisplayName("v2: modularDispatch reaches the dispatcher, tours go out, the CSV has the legacy rows")
+    void v2ReachesTheDispatcherAndDispatches() throws Exception {
+        AtomicReference<DispatcherProbe> probe = new AtomicReference<>();
+        Controler controler = buildRun(Modular.BudgetMode.OFF, probe,
+                hagrid.lausitz.modular.ModularDispatchMode.V2);
+        controler.run();
+
+        assertThat(fieldOf(probe.get().dispatcher, "dispatchMode",
+                hagrid.lausitz.modular.ModularDispatchMode.class))
+                .isEqualTo(hagrid.lausitz.modular.ModularDispatchMode.V2);
+        Path csv = Path.of(utils.getOutputDirectory()).toAbsolutePath().resolve("matsim")
+                .resolve(RUN_ID + ".modular_tour_stats.csv");
+        java.util.Map<String, String> rows = new java.util.LinkedHashMap<>();
+        for (String line : java.nio.file.Files.readAllLines(csv)) {
+            String[] parts = line.split(";", 2);
+            rows.put(parts[0], parts[1]);
+        }
+        int dispatched = Integer.parseInt(rows.get("tours_dispatched"));
+        assertThat(dispatched).isPositive();
+        assertThat(rows.get("chain_ratio_samples")).isEqualTo(String.valueOf(dispatched));
+        assertThat(Double.parseDouble(rows.get("chain_ratio_max")))
+                .as("core / core bound").isGreaterThanOrEqualTo(1.0);
+    }
+
     // ------------------------------------------------------------------ fixture
 
     /**
@@ -266,6 +296,12 @@ class ModularBudgetWiringTest {
      * inside {@code run()} is attributed to the test that owns it.
      */
     private Controler buildRun(Modular.BudgetMode mode, AtomicReference<DispatcherProbe> probe)
+            throws Exception {
+        return buildRun(mode, probe, hagrid.lausitz.modular.ModularDispatchMode.LEGACY);
+    }
+
+    private Controler buildRun(Modular.BudgetMode mode, AtomicReference<DispatcherProbe> probe,
+                               hagrid.lausitz.modular.ModularDispatchMode dispatchMode)
             throws Exception {
         Path dir = Path.of(utils.getOutputDirectory()).toAbsolutePath();
         ModularE2eStaging staging = ModularE2eStaging.stage(dir);
@@ -280,7 +316,8 @@ class ModularBudgetWiringTest {
         DrtConfigComposer.installModules(controler);
         controler.addOverridingModule(new ModularDispatchModule(drtCfg, staging.tours,
                 IDLE_THRESHOLD, Modular.DEFAULT_MAX_CONCURRENT_FREIGHT, List.of(),
-                mode, SMOOTHING, HEADROOM, staging.stats));
+                mode, SMOOTHING, HEADROOM, Modular.DEFAULT_BUDGET_URGENCY_LEAD_S, dispatchMode,
+                staging.stats));
 
         String drtMode = drtCfg.getMode();
         controler.addOverridingQSimModule(new AbstractDvrpModeQSimModule(drtMode) {

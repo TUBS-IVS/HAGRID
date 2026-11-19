@@ -210,6 +210,13 @@ public class HAGRIDSimulationConfig {
     private final String depotLoading;
 
     /**
+     * Key {@code modularDispatch} (spec 2026-11-17 section 4.8/10, audit MOD-01; see
+     * {@code hagrid.lausitz.modular.ModularDispatchMode}), drt_modular only: {@code legacy} (default,
+     * the state before the key) or {@code v2} (canonical spelling).
+     */
+    private final String modularDispatch;
+
+    /**
      * The preprocessed bound and reserve of the operating window this run uses (window on only), set by
      * the runner from the inputs fingerprint ({@code ServiceWindow.boundsForRun}) and read by
      * {@code RunMetadataWriter}; null when off or not resolved yet.
@@ -915,8 +922,8 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the 1c keys {@code chiGateForm} / {@code depotLoading} (spec 2026-11-17 section
-     * 4.13 SU-01, SU-03, Teilplan B task B9).
+     * Adds the 1c keys {@code chiGateForm} / {@code depotLoading} (spec 2026-11-17 section 4.13 SU-01,
+     * SU-03, Teilplan B task B9); {@code modularDispatch=legacy}.
      *
      * @param chiGateForm  {@code chiGateForm}: {@code legs} (default) or {@code marginal}
      * @param depotLoading {@code depotLoading}: {@code parallel} (default) or {@code additive}
@@ -937,6 +944,41 @@ public class HAGRIDSimulationConfig {
                           double drtRequestOpenS, double drtLastPickupS,
                           String drtStops, double drtPaxMaxWalkM,
                           String chiGateForm, String depotLoading) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpenS, drtLastPickupS,
+                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading,
+                hagrid.lausitz.modular.ModularDispatchMode.LEGACY.key());
+    }
+
+    /**
+     * Fullest form: adds the 1d key {@code modularDispatch} (spec 2026-11-17 section 4.8/10, audit
+     * MOD-01, Teilplan B task B10).
+     *
+     * @param modularDispatch {@code modularDispatch}: {@code legacy} (default) or {@code v2}
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
+                          boolean rideCongested, boolean accessEgressNative, boolean ptBus,
+                          String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
+                          boolean parcelFareExempt, String paxStopTimes,
+                          double drtMaxDetourAlpha, double drtMaxAbsoluteDetourS, double drtMaxPickupDelayS,
+                          double drtRequestOpenS, double drtLastPickupS,
+                          String drtStops, double drtPaxMaxWalkM,
+                          String chiGateForm, String depotLoading, String modularDispatch) {
+        this.modularDispatch = hagrid.lausitz.modular.ModularDispatchMode.fromKey(modularDispatch).key();
         this.chiGateForm = hagrid.lausitz.shareduse.ChiGateForm.fromKey(chiGateForm).key();
         this.depotLoading = hagrid.lausitz.shareduse.DepotLoading.fromKey(depotLoading).key();
         hagrid.lausitz.drt.stops.DrtStops.checkKeys(drtStops, drtPaxMaxWalkM);
@@ -1371,6 +1413,11 @@ public class HAGRIDSimulationConfig {
     /** Key {@code depotLoading}: {@code parallel} (default) or {@code additive} (canonical spelling). */
     public String getDepotLoading() {
         return depotLoading;
+    }
+
+    /** Key {@code modularDispatch}: {@code legacy} (default) or {@code v2} (canonical spelling). */
+    public String getModularDispatch() {
+        return modularDispatch;
     }
 
     /** Key {@code drtStops}: {@code door} (default) or {@code virtual} (canonical spelling). */

@@ -185,6 +185,8 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
      *  provider binding, below - {@link ModularKpiHandler} is no longer {@code @Inject}-
      *  constructed because Guice has no binding for this plain, caller-supplied record). */
     private final ModularPlanStats planStats;
+    /** Candidate and expiry rule of the dispatcher ({@code modularDispatch}). */
+    private final ModularDispatchMode dispatchMode;
 
     public ModularDispatchModule(DrtConfigGroup drtCfg, List<ModularFreightTour> tours,
                                  double idleThreshold, ModularPlanStats planStats) {
@@ -232,7 +234,26 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
                                  Modular.BudgetMode budgetMode, int budgetSmoothing,
                                  double budgetHeadroom, double budgetUrgencyLeadS,
                                  ModularPlanStats planStats) {
+        this(drtCfg, tours, idleThreshold, maxConcurrentFreight, freightWindows, budgetMode,
+                budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, ModularDispatchMode.LEGACY,
+                planStats);
+    }
+
+    /**
+     * Fullest form: adds the candidate/expiry rule of the dispatcher (key {@code modularDispatch},
+     * Teilplan B task B10, see {@link ModularDispatchMode}).
+     *
+     * @param dispatchMode {@link ModularDispatchMode#LEGACY} (the state before the key) or
+     *                     {@link ModularDispatchMode#V2}
+     */
+    public ModularDispatchModule(DrtConfigGroup drtCfg, java.util.List<ModularFreightTour> tours,
+                                 double idleThreshold, int maxConcurrentFreight,
+                                 java.util.List<Modular.DispatchWindow> freightWindows,
+                                 Modular.BudgetMode budgetMode, int budgetSmoothing,
+                                 double budgetHeadroom, double budgetUrgencyLeadS,
+                                 ModularDispatchMode dispatchMode, ModularPlanStats planStats) {
         super(drtCfg.getMode());
+        this.dispatchMode = java.util.Objects.requireNonNull(dispatchMode, "dispatchMode");
         this.budgetUrgencyLeadS = budgetUrgencyLeadS;
         this.drtCfg = drtCfg;
         this.tours = List.copyOf(tours);
@@ -243,6 +264,11 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
         this.budgetSmoothing = budgetSmoothing;
         this.budgetHeadroom = budgetHeadroom;
         this.planStats = planStats;
+    }
+
+    /** The dispatcher's candidate/expiry rule this module installs (runner glue test seam). */
+    public ModularDispatchMode dispatchMode() {
+        return dispatchMode;
     }
 
     @Override
@@ -415,6 +441,7 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
                                 getter.get(ModularChainRatioStats.class),
                                 getter.get(FreightChainProfile.class),
                                 budgetUrgencyLeadS,
+                                dispatchMode,
                                 getter.getModal(Fleet.class),
                                 getter.getModal(DrtScheduleInquiry.class),
                                 getter.getModal(ModularTourScheduler.class),
