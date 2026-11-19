@@ -145,6 +145,50 @@ class PersonTypeConstraintSetChooserTest {
     }
 
     @Test
+    @DisplayName("drtMaxPickupDelayS: passenger set only (maxAllowedPickupDelay), parcels keep +Inf; off = native +Inf")
+    void pickupDelayPassengerSetOnly() {
+        Config on = withDelay(0.0);
+        assertThat(passengerSet(on).maxAllowedPickupDelay).isEqualTo(0.0);
+        assertThat(defaultSet(on).maxAllowedPickupDelay).isEqualTo(Double.POSITIVE_INFINITY);
+        DrtConfigGroup drt = drt(on);
+        var calc = new DefaultDrtRouteConstraintsCalculator(drt, PersonTypeConstraintSetChooser.of(drt));
+        assertThat(calc.calculateRouteConstraints(0, null, null, person("7"), null, 600, 0).maxPickupDelay())
+                .isEqualTo(0.0);
+        assertThat(calc.calculateRouteConstraints(0, null, null, person("parcel_7"), null, 600, 0).maxPickupDelay())
+                .isEqualTo(Double.POSITIVE_INFINITY);
+
+        Config off = composed(ALPHA, ABS_S);   // 3-arg form = key absent
+        assertThat(passengerSet(off).maxAllowedPickupDelay).isEqualTo(Double.POSITIVE_INFINITY);
+        assertThat(passengerSet(off).getParams())
+                .isEqualTo(passengerSet(withDelay(DrtConfigComposer.PICKUP_DELAY_OFF)).getParams());
+    }
+
+    @Test
+    @DisplayName("drtMaxPickupDelayS values: +Inf (off) or finite >= 0, finite needs drtMaxDetourAlpha > 0")
+    void pickupDelayValidation() {
+        DrtConfigComposer.checkPassengerPickupDelay(0, DrtConfigComposer.PICKUP_DELAY_OFF);
+        DrtConfigComposer.checkPassengerPickupDelay(2, 0);
+        DrtConfigComposer.checkPassengerPickupDelay(2, 240);
+        assertThatThrownBy(() -> DrtConfigComposer.checkPassengerPickupDelay(2, -1))
+                .hasMessageContaining("drtMaxPickupDelayS");
+        assertThatThrownBy(() -> DrtConfigComposer.checkPassengerPickupDelay(2, Double.NaN))
+                .hasMessageContaining("drtMaxPickupDelayS");
+        assertThatThrownBy(() -> DrtConfigComposer.checkPassengerPickupDelay(0, 60))
+                .hasMessageContaining("drtMaxDetourAlpha");
+        Config c = ConfigUtils.createConfig();
+        DrtConfigComposer.composeConfig(c, "a.shp", "f.xml", 1);
+        assertThatThrownBy(() -> DrtConfigComposer.applyPassengerDetourLimit(c, 0, ABS_S, 60))
+                .hasMessageContaining("drtMaxDetourAlpha");
+    }
+
+    private static Config withDelay(double delay) {
+        Config config = ConfigUtils.createConfig();
+        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 1);
+        DrtConfigComposer.applyPassengerDetourLimit(config, ALPHA, ABS_S, delay);
+        return config;
+    }
+
+    @Test
     @DisplayName("applying twice fails instead of adding a second 'passenger' set")
     void applyTwiceFails() {
         Config on = composed(ALPHA, ABS_S);

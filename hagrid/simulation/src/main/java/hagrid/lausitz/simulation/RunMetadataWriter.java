@@ -105,6 +105,9 @@ public final class RunMetadataWriter {
         // passenger detour limit (spec 2026-11-17 section 4.12): 0 = off; parcels keep the default set
         m.put("drt_max_detour_alpha", cfg.isDrtScenario() ? cfg.getDrtMaxDetourAlpha() : null);
         m.put("drt_max_absolute_detour_s", cfg.isDrtScenario() ? cfg.getDrtMaxAbsoluteDetourS() : null);
+        // passenger pickup-delay bound: null when off (+Infinity, not valid JSON) or non-DRT
+        m.put("drt_max_pickup_delay_s", cfg.isDrtScenario() && Double.isFinite(cfg.getDrtMaxPickupDelayS())
+                ? cfg.getDrtMaxPickupDelayS() : null);
         m.put("drt_with_freight", cfg.isDrtWithFreight());
         // I2/M5: chiThreshold/noParcels define the DRT_SHAREDUSE sweep point but are NOT part
         // of the runId — persisting them here is the only machine-readable binding between a

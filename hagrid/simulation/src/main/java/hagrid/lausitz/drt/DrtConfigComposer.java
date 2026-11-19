@@ -232,7 +232,7 @@ public final class DrtConfigComposer {
     }
 
     /** {@link #installPaxStopTimes(Controler, PaxStopTimes)} with the Controler's addOverridingModule split out. */
-    static boolean installPaxStopTimes(
+    public static boolean installPaxStopTimes(
             java.util.function.Consumer<org.matsim.core.controler.AbstractModule> addOverridingModule,
             PaxStopTimes paxStopTimes) {
         if (paxStopTimes == PaxStopTimes.LEGACY) {
@@ -272,7 +272,9 @@ public final class DrtConfigComposer {
      * {@code maxAbsoluteDetour = absolute} (absolute on). drt 2025.0
      * ({@code DefaultDrtRouteConstraintsCalculator}) bounds the in-vehicle time by
      * {@code direct + min(maxAbsoluteDetour, max(minimumAllowedDetour, direct * (maxDetourAlpha - 1)
-     * + maxDetourBeta))}, so 2 / 900 gives {@code min(2 * direct, direct + 900)}. The travel-time
+     * + maxDetourBeta))} (the code and bytecode use {@code maxDetourAlpha - 1}; the native Javadoc
+     * above that method misprints it as {@code 1 - maxDetourAlpha}), so 2 / 900 gives
+     * {@code min(2 * direct, direct + 900)}. The travel-time
      * bound (1.5 x direct + 1200 s from the booking) stays in both sets. The default set stays as it
      * is: parcels keep it ({@link PersonTypeConstraintSetChooser}).
      *
@@ -284,7 +286,52 @@ public final class DrtConfigComposer {
      * @throws IllegalStateException when a set of that name already exists
      */
     public static boolean applyPassengerDetourLimit(Config config, double maxDetourAlpha, double maxAbsoluteDetourS) {
+        return applyPassengerDetourLimit(config, maxDetourAlpha, maxAbsoluteDetourS, PICKUP_DELAY_OFF);
+    }
+
+    /** {@code drtMaxPickupDelayS} off: the native {@code maxAllowedPickupDelay} default. */
+    public static final double PICKUP_DELAY_OFF = Double.POSITIVE_INFINITY;
+
+    /**
+     * Value check of the runner key {@code drtMaxPickupDelayS}: {@link #PICKUP_DELAY_OFF} (+Infinity,
+     * the default) or finite and &gt;= 0; a finite value needs {@code drtMaxDetourAlpha > 0}, because
+     * it only acts through the passenger set that key creates.
+     */
+    public static void checkPassengerPickupDelay(double maxDetourAlpha, double maxPickupDelayS) {
+        if (maxPickupDelayS == PICKUP_DELAY_OFF) {
+            return;
+        }
+        if (!Double.isFinite(maxPickupDelayS) || maxPickupDelayS < 0.0) {
+            throw new IllegalArgumentException("drtMaxPickupDelayS must be finite and >= 0 (absent = off): "
+                    + maxPickupDelayS);
+        }
+        if (!(maxDetourAlpha > 0.0)) {
+            throw new IllegalArgumentException("drtMaxPickupDelayS=" + maxPickupDelayS + " requires"
+                    + " drtMaxDetourAlpha > 0: it bounds the passenger constraint set that key creates");
+        }
+    }
+
+    /**
+     * As {@link #applyPassengerDetourLimit(Config, double, double)}, plus runner key
+     * {@code drtMaxPickupDelayS} (spec 2026-11-17 section 4.12, fix round B5): a finite value goes
+     * into the passenger set only, as {@code maxAllowedPickupDelay}; parcels (default set) keep +Inf,
+     * also on retries. {@link #PICKUP_DELAY_OFF} = the native default, the state before the key.
+     *
+     * <p>Why it exists: drt 2025.0 enforces the ride bound exactly only for the request being
+     * inserted. At acceptance {@code DefaultOfferAcceptor} fixes the passenger's dropoff deadline at
+     * {@code min(latestStart, offeredPickup + maxPickupDelay) + maxRide}; with +Inf that is
+     * {@code latestStart + maxRide}, so later insertions may stretch an accepted passenger's ride by
+     * up to {@code latestStart - actualPickup} (at most maxWaitTime = 1200 s) above
+     * {@code min(2 x direct, direct + 900)}. With delta = this key the overshoot is at most delta.
+     *
+     * <p>Trade-off: it also freezes every booked pickup within delta of the time offered at
+     * booking (a later insertion may not delay it more), which changes pooling, detours chosen and
+     * rejections, not only the ride bound. Off by default; enabling it is a user decision.
+     */
+    public static boolean applyPassengerDetourLimit(Config config, double maxDetourAlpha, double maxAbsoluteDetourS,
+                                                    double maxPickupDelayS) {
         checkPassengerDetourLimit(maxDetourAlpha, maxAbsoluteDetourS);
+        checkPassengerPickupDelay(maxDetourAlpha, maxPickupDelayS);
         if (!passengerDetourLimitOn(maxDetourAlpha, maxAbsoluteDetourS)) {
             return false;
         }
@@ -306,11 +353,16 @@ public final class DrtConfigComposer {
             if (maxAbsoluteDetourS != 0.0) {
                 passenger.maxAbsoluteDetour = maxAbsoluteDetourS;
             }
+            if (maxPickupDelayS != PICKUP_DELAY_OFF) {
+                passenger.maxAllowedPickupDelay = maxPickupDelayS;
+            }
             params.addParameterSet(passenger);
-            LOG.info("drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={}: mode '{}' constraint set '{}' (passengers) ="
-                            + " default set + maxDetourAlpha={} maxDetourBeta={} maxAbsoluteDetour={}; parcels keep 'default'",
-                    maxDetourAlpha, maxAbsoluteDetourS, drt.getMode(), passenger.name,
-                    passenger.maxDetourAlpha, passenger.maxDetourBeta, passenger.maxAbsoluteDetour);
+            LOG.info("drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={}: mode '{}' constraint set"
+                            + " '{}' (passengers) = default set + maxDetourAlpha={} maxDetourBeta={} maxAbsoluteDetour={}"
+                            + " maxAllowedPickupDelay={}; parcels keep 'default'",
+                    maxDetourAlpha, maxAbsoluteDetourS, maxPickupDelayS, drt.getMode(), passenger.name,
+                    passenger.maxDetourAlpha, passenger.maxDetourBeta, passenger.maxAbsoluteDetour,
+                    passenger.maxAllowedPickupDelay);
         }
         return true;
     }
@@ -331,7 +383,7 @@ public final class DrtConfigComposer {
     }
 
     /** {@link #installPassengerDetourLimit(Controler, double, double)} with the Controler split out. */
-    static boolean installPassengerDetourLimit(Config config,
+    public static boolean installPassengerDetourLimit(Config config,
             java.util.function.Consumer<org.matsim.core.controler.AbstractModule> addOverridingModule,
             double maxDetourAlpha, double maxAbsoluteDetourS) {
         checkPassengerDetourLimit(maxDetourAlpha, maxAbsoluteDetourS);

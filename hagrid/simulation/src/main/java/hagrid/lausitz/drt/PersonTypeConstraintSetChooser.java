@@ -76,7 +76,7 @@ public final class PersonTypeConstraintSetChooser implements ConstraintSetChoose
      * {@code DrtModeRoutingModule} (always the default set); in every arm, 1c included
      * ({@code SharedUseModule} does not bind this key).
      */
-    static final class Module extends AbstractDvrpModeModule {
+    public static final class Module extends AbstractDvrpModeModule {
         private final DrtConfigGroup drtCfg;
 
         Module(DrtConfigGroup drtCfg) {

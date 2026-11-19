@@ -74,6 +74,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 1200 s wait bound. So without the limit that ride happens; with the limit a passenger's is
  * infeasible and the request is rejected; a parcel (default set) still takes it.
  *
+ * <p>A third branch E3 (400 s) gives the opposite case: a short second request dropped FIRST, which
+ * stretches the already accepted first passenger ({@code acceptedPassenger...},
+ * {@code pickupDelayZero...}, key {@code drtMaxPickupDelayS}).
+ *
  * <p>The assertions are on the ride performed per request (dropoff minus pickup event), against
  * the direct ride time of its submission event; never on rejection counts alone.
  */
@@ -85,6 +89,11 @@ class DetourConstraintTest {
 
     private static final double ALPHA = 2.0;
     private static final double ABS_S = 900.0;
+    /**
+     * The insertion check uses estimated (free-flow) link times; the QSim may take a second more
+     * per link transition, so a performed ride can sit a little above the bound it was admitted under.
+     */
+    private static final double FREE_FLOW_TOLERANCE_S = 5.0;
 
     private static final String PAX_1 = "pax_1";
     private static final String PAX_2 = "pax_2";
@@ -103,19 +112,65 @@ class DetourConstraintTest {
         assertThat(second.maxRideDuration()).isEqualTo(Double.POSITIVE_INFINITY);
     }
 
+    /**
+     * Proves the bound for the request BEING INSERTED only: pax_2's detoured insertion (the one
+     * {@link #withoutLimitATripExceedsTheDetour} performs) is refused. It says nothing about an
+     * already accepted passenger being stretched by a later insertion: here the only stretching
+     * insertion (pax_2 dropped first) is excluded by pax_1's travel-time window anyway. That case
+     * is {@link #acceptedPassengerNativeOvershootIsBounded}.
+     */
     @Test
-    @DisplayName("with the limit: no performed ride above min(2 x direct, direct + 900)")
-    void withLimitNoTripExceedsTheDetour() throws Exception {
+    @DisplayName("with the limit: the request being inserted gets no ride above min(2 x direct, direct + 900)")
+    void withLimitTheInsertedRequestGetsNoRideAboveTheDetour() throws Exception {
         Run run = run(new Setup(false, ALPHA, ABS_S, PAX_2, 1010, 0, Double.NaN));
-        List<Trip> served = run.trips.values().stream().filter(Trip::served).toList();
-        assertThat(served).as("the first passenger rides (the check is not vacuous)").isNotEmpty();
-        for (Trip t : served) {
-            assertThat(t.ride()).as("%s: ride %s s, direct %s s", t.person, t.ride(), t.direct())
-                    .isLessThanOrEqualTo(limit(t.direct()));
+        Trip first = run.tripOf(PAX_1);
+        Trip second = run.tripOf(PAX_2);
+        assertThat(first.served()).as("the vehicle runs (pax_1 served)").isTrue();
+        assertThat(second.maxRideDuration()).as("pax_2 carries the bound from its route")
+                .isEqualTo(limit(second.direct()));
+        if (second.served()) {
+            assertThat(second.ride()).as("pax_2: ride %s s, direct %s s", second.ride(), second.direct())
+                    .isLessThanOrEqualTo(limit(second.direct()));
         }
-        // both requests carried the passenger bound from their route
+        assertThat(first.maxRideDuration()).isEqualTo(limit(first.direct()));
+    }
+
+    /**
+     * The native overshoot for an ACCEPTED passenger (drt 2025.0 {@code DefaultOfferAcceptor}): at
+     * acceptance the dropoff deadline becomes {@code min(latestStart, offeredPickup +
+     * maxPickupDelay) + maxRide}; with {@code maxAllowedPickupDelay = +Inf} that is
+     * {@code latestStart + maxRide}, so a later insertion may stretch the ride up to
+     * {@code latestStart - actualPickup} above the limit. Here pax_2 (H to E3, 400 s) arrives while
+     * pax_1 (H to E1, 702 s direct, limit 1404 s) is in its pickup stop: dropping pax_2 first costs
+     * the operator 2 x 400 s and keeps pax_2 direct, so pax_1 rides about 702 + 800 + 60 s, above
+     * 1404 s, yet before its travel-time deadline (about 3253 s) and its acceptance deadline.
+     */
+    @Test
+    @DisplayName("native: a later insertion stretches an accepted passenger above the limit, by at most latestStart - pickup")
+    void acceptedPassengerNativeOvershootIsBounded() throws Exception {
+        Run run = run(new Setup(false, ALPHA, ABS_S, PAX_2, 1010, 0, Double.NaN, "h3", Double.POSITIVE_INFINITY));
+        Trip first = run.tripOf(PAX_1);
+        Trip second = run.tripOf(PAX_2);
+        assertThat(second.served()).as("pax_2 served").isTrue();
+        assertThat(second.dropoff()).as("pax_2 dropped first").isLessThan(first.dropoff());
+        double lim = limit(first.direct());
+        assertThat(first.ride()).as("pax_1: ride %s s, limit %s s", first.ride(), lim).isGreaterThan(lim);
+        assertThat(first.ride()).as("overshoot bounded by latestStart %s - pickup %s", first.latestPickup, first.pickup())
+                .isLessThanOrEqualTo(first.latestPickup - first.pickup() + lim);
+        assertThat(second.ride()).isLessThanOrEqualTo(limit(second.direct()));
+    }
+
+    @Test
+    @DisplayName("drtMaxPickupDelayS=0: the same later insertion cannot stretch the accepted passenger above the limit")
+    void pickupDelayZeroKeepsAcceptedPassengerWithinLimit() throws Exception {
+        Run run = run(new Setup(false, ALPHA, ABS_S, PAX_2, 1010, 0, Double.NaN, "h3", 0.0));
+        Trip first = run.tripOf(PAX_1);
+        assertThat(first.ride()).as("pax_1: ride %s s, direct %s s", first.ride(), first.direct())
+                .isLessThanOrEqualTo(limit(first.direct()) + FREE_FLOW_TOLERANCE_S);
         for (Trip t : run.trips.values()) {
-            assertThat(t.maxRideDuration()).as(t.person).isEqualTo(limit(t.direct()));
+            if (t.served()) {
+                assertThat(t.ride()).as(t.person).isLessThanOrEqualTo(limit(t.direct()) + FREE_FLOW_TOLERANCE_S);
+            }
         }
     }
 
@@ -190,7 +245,15 @@ class DetourConstraintTest {
      * @param maxWaitS      default-set maxWaitTime override (NaN = the composed 1200 s)
      */
     private record Setup(boolean sharedUse, double alpha, double absS, String secondPerson,
-                         double secondDep, double fleetBegin, double maxWaitS) {
+                         double secondDep, double fleetBegin, double maxWaitS, String secondTo,
+                         double maxPickupDelayS) {
+        /** Second request to E2, no pickup-delay bound. */
+        Setup(boolean sharedUse, double alpha, double absS, String secondPerson,
+              double secondDep, double fleetBegin, double maxWaitS) {
+            this(sharedUse, alpha, absS, secondPerson, secondDep, fleetBegin, maxWaitS, "h2",
+                    Double.POSITIVE_INFINITY);
+        }
+
         double firstDep() {
             return fleetBegin > 0 ? fleetBegin : 1000.0;
         }
@@ -308,7 +371,7 @@ class DetourConstraintTest {
                     .maxWaitTime = s.maxWaitS();
         }
         // runner order: DrtScenarioBuilder applies the config half, then the runner composeSharedUse
-        DrtConfigComposer.applyPassengerDetourLimit(config, s.alpha(), s.absS());
+        DrtConfigComposer.applyPassengerDetourLimit(config, s.alpha(), s.absS(), s.maxPickupDelayS());
         if (s.sharedUse()) {
             DrtConfigComposer.composeSharedUse(config);
         }
@@ -321,7 +384,7 @@ class DetourConstraintTest {
         if (SharedUse.isParcelPerson(s.secondPerson())) {
             addParcel(scenario, s.secondPerson(), s.secondDep());
         } else {
-            addPassenger(scenario, s.secondPerson(), s.secondDep(), "h2");
+            addPassenger(scenario, s.secondPerson(), s.secondDep(), s.secondTo());
         }
 
         Recorder recorder = new Recorder();
@@ -391,7 +454,7 @@ class DetourConstraintTest {
     /**
      * Hub H with a short access link S -> H ({@code a_in}, the vehicle's start link) and two
      * dead-end branches at 10 m/s: H -> E1 7000 m ({@code h1}, 700 s), H -> E2 10000 m
-     * ({@code h2}, 1000 s), each with its way back.
+     * ({@code h2}, 1000 s), H -> E3 4000 m ({@code h3}, 400 s), each with its way back.
      */
     private static Network star() {
         Network n = NetworkUtils.createNetwork();
@@ -400,12 +463,15 @@ class DetourConstraintTest {
         Node h = node(n, f, "H", 0, 0);
         Node e1 = node(n, f, "E1", 0, 7000);
         Node e2 = node(n, f, "E2", 10000, 0);
+        Node e3 = node(n, f, "E3", 0, -4000);
         link(n, f, "a_in", s, h, 100);
         link(n, f, "b_out", h, s, 100);
         link(n, f, "h1", h, e1, 7000);
         link(n, f, "h1r", e1, h, 7000);
         link(n, f, "h2", h, e2, 10000);
         link(n, f, "h2r", e2, h, 10000);
+        link(n, f, "h3", h, e3, 4000);
+        link(n, f, "h3r", e3, h, 4000);
         return n;
     }
 

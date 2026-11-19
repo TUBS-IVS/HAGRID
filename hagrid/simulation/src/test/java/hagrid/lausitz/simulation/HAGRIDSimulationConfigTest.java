@@ -841,8 +841,38 @@ class HAGRIDSimulationConfigTest {
                         "concept=lmd_baseline,date=2025-05-13,maxIter=3"),
                 Files.createDirectories(dir.resolve("lmd")), null));
         assertThat(lmd).containsPattern("\"drt_max_detour_alpha\"\\s*:\\s*null")
-                .containsPattern("\"drt_max_absolute_detour_s\"\\s*:\\s*null");
+                .containsPattern("\"drt_max_absolute_detour_s\"\\s*:\\s*null")
+                .containsPattern("\"drt_max_pickup_delay_s\"\\s*:\\s*null");
     }
+
+    @Test
+    @DisplayName("drtMaxPickupDelayS: absent = +Inf (off), value carried, needs drtMaxDetourAlpha > 0, non-DRT rejected")
+    void pickupDelayKey() {
+        assertThat(parse("").getDrtMaxPickupDelayS()).isEqualTo(Double.POSITIVE_INFINITY);
+        assertThat(parse(",drtMaxDetourAlpha=2.0,drtMaxPickupDelayS=0").getDrtMaxPickupDelayS()).isEqualTo(0.0);
+        assertThat(parse(",drtMaxDetourAlpha=2.0,drtMaxPickupDelayS=240").getDrtMaxPickupDelayS()).isEqualTo(240.0);
+        assertThatThrownBy(() -> parse(",drtMaxPickupDelayS=60")).hasMessageContaining("drtMaxDetourAlpha");
+        assertThatThrownBy(() -> parse(",drtMaxDetourAlpha=2.0,drtMaxAbsoluteDetourS=900,drtMaxPickupDelayS=-1"))
+                .hasMessageContaining("drtMaxPickupDelayS");
+        assertThatThrownBy(() -> parse(",drtMaxDetourAlpha=2.0,drtMaxPickupDelayS=Infinity"))
+                .hasMessageContaining("drtMaxPickupDelayS");
+        assertThatThrownBy(() -> hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                "concept=lmd_baseline,date=2025-05-13,maxIter=3,drtMaxDetourAlpha=2,drtMaxPickupDelayS=0"))
+                .hasMessageContaining("has no effect");
+    }
+
+    @Test
+    @DisplayName("drtMaxPickupDelayS: run_metadata.json records the value, null when off")
+    void pickupDelayMetadata(@TempDir Path dir) throws Exception {
+        String off = Files.readString(RunMetadataWriter.write(parse(DETOUR_ON),
+                Files.createDirectories(dir.resolve("off")), null));
+        assertThat(off).containsPattern("\"drt_max_pickup_delay_s\"\\s*:\\s*null");
+        String on = Files.readString(RunMetadataWriter.write(parse(DETOUR_ON + ",drtMaxPickupDelayS=0"),
+                Files.createDirectories(dir.resolve("on")), null));
+        assertThat(on).containsPattern("\"drt_max_pickup_delay_s\"\\s*:\\s*0\\.0");
+    }
+
+    private static final String DETOUR_ON = ",drtMaxDetourAlpha=2.0,drtMaxAbsoluteDetourS=900";
 
     /** Passenger-only DRT config at the temp root; only fleetSize varies across tests. */
     private static HAGRIDSimulationConfig drtConfig(int fleetSize) {

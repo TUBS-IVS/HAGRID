@@ -241,7 +241,8 @@ class DrtScenarioBuilderTest {
     @Test
     @DisplayName("build(cfg) applies the detour keys: on adds the 'passenger' constraint set, off keeps one set")
     void scenarioBuilderAppliesPassengerDetourLimit() {
-        for (String extra : new String[]{"", ",drtMaxDetourAlpha=2.0,drtMaxAbsoluteDetourS=900"}) {
+        for (String extra : new String[]{"", ",drtMaxDetourAlpha=2.0,drtMaxAbsoluteDetourS=900",
+                ",drtMaxDetourAlpha=2.0,drtMaxAbsoluteDetourS=900,drtMaxPickupDelayS=0"}) {
             hagrid.core.simulation.HAGRIDSimulationConfig cfg =
                     hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
                             "concept=drt_baseline,date=2025-05-13,maxIter=3" + extra);
@@ -260,6 +261,10 @@ class DrtScenarioBuilderTest {
                 var pax = (org.matsim.contrib.drt.optimizer.constraints.DrtOptimizationConstraintsSetImpl) sets.get(1);
                 assertThat(pax.maxDetourAlpha).isEqualTo(2.0);
                 assertThat(pax.maxAbsoluteDetour).isEqualTo(900.0);
+                assertThat(pax.maxAllowedPickupDelay).as(extra)
+                        .isEqualTo(extra.contains("drtMaxPickupDelayS") ? 0.0 : Double.POSITIVE_INFINITY);
+                assertThat(((org.matsim.contrib.drt.optimizer.constraints.DrtOptimizationConstraintsSetImpl) sets.get(0))
+                        .maxAllowedPickupDelay).as("parcels' default set untouched").isEqualTo(Double.POSITIVE_INFINITY);
             }
         }
     }

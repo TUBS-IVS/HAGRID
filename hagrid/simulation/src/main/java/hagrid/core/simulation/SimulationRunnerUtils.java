@@ -161,7 +161,33 @@ public final class SimulationRunnerUtils {
             "budgetSmoothing", "budgetHeadroom", "budgetUrgencyLeadS", "overwrite",
             "writeDashboard", "drtThreads", "incomeDependentMoney", "rideCongested",
             "accessEgressNative", "ptBus", "drtFare", "drtFareBSurchargeEur", "drtAscOffset",
-            "parcelFareExempt", "paxStopTimes", "drtMaxDetourAlpha", "drtMaxAbsoluteDetourS");
+            "parcelFareExempt", "paxStopTimes", "drtMaxDetourAlpha", "drtMaxAbsoluteDetourS",
+            "drtMaxPickupDelayS");
+
+    /**
+     * The passenger-side switch modules of a DRT run, added right after
+     * {@code DrtConfigComposer.installModules} (before any arm module such as {@code SharedUseModule}).
+     * Package-private seam so a test can check what {@code runSimulation} adds.
+     * <ul>
+     *   <li>{@code paxStopTimes} (spec 2026-11-17 section 4.4): legacy adds nothing (native 60 s
+     *       stops); 1c takes the setting in {@code SharedUseModule}, which binds its own stop times.</li>
+     *   <li>{@code drtMaxDetourAlpha} / {@code drtMaxAbsoluteDetourS} (section 4.12), every arm: off
+     *       adds nothing (native chooser, default set for every request); on binds the per-person
+     *       chooser ({@code parcel_} -> default set, others -> the 'passenger' set that
+     *       {@code DrtScenarioBuilder} added, which also carries {@code drtMaxPickupDelayS}).
+     *       {@code SharedUseModule} does not bind this key.</li>
+     * </ul>
+     */
+    static void installPassengerSwitchModules(org.matsim.core.config.Config config,
+            java.util.function.Consumer<org.matsim.core.controler.AbstractModule> addOverridingModule,
+            HAGRIDSimulationConfig cfg, boolean sharedUse) {
+        if (!sharedUse) {
+            hagrid.lausitz.drt.DrtConfigComposer.installPaxStopTimes(addOverridingModule,
+                    hagrid.lausitz.drt.PaxStopTimes.fromKey(cfg.getPaxStopTimes()));
+        }
+        hagrid.lausitz.drt.DrtConfigComposer.installPassengerDetourLimit(config, addOverridingModule,
+                cfg.getDrtMaxDetourAlpha(), cfg.getDrtMaxAbsoluteDetourS());
+    }
 
     private static String unknownKeyMessage(String key) {
         for (String known : KNOWN_KEYS) {
@@ -276,6 +302,12 @@ public final class SimulationRunnerUtils {
         double drtMaxAbsoluteDetourS = finiteNonNegDouble(map.getOrDefault("drtMaxAbsoluteDetourS", "0"),
                 "drtMaxAbsoluteDetourS");
         hagrid.lausitz.drt.DrtConfigComposer.checkPassengerDetourLimit(drtMaxDetourAlpha, drtMaxAbsoluteDetourS);
+        // Pickup-delay bound of the passenger set (section 4.12, B5 fix round). Absent = +Infinity =
+        // the native default, the state before the key; a value needs drtMaxDetourAlpha > 0.
+        double drtMaxPickupDelayS = map.containsKey("drtMaxPickupDelayS")
+                ? finiteNonNegDouble(map.get("drtMaxPickupDelayS"), "drtMaxPickupDelayS")
+                : hagrid.lausitz.drt.DrtConfigComposer.PICKUP_DELAY_OFF;
+        hagrid.lausitz.drt.DrtConfigComposer.checkPassengerPickupDelay(drtMaxDetourAlpha, drtMaxPickupDelayS);
         boolean drtWithFreight = bool(map.getOrDefault("freight", "true"), "freight");
         boolean kpiDashboard = bool(map.getOrDefault("kpiDashboard", "true"), "kpiDashboard");
         // chi-gate threshold (seconds): max acceptable DRIVE-only added vehicle time per parcel
@@ -434,7 +466,8 @@ public final class SimulationRunnerUtils {
                     Map.entry("drtAscOffset", drtAscOffset != 0.0),
                     Map.entry("paxStopTimes", !paxStopTimes.equals("legacy")),
                     Map.entry("drtMaxDetourAlpha", drtMaxDetourAlpha != 0.0),
-                    Map.entry("drtMaxAbsoluteDetourS", drtMaxAbsoluteDetourS != 0.0))) {
+                    Map.entry("drtMaxAbsoluteDetourS", drtMaxAbsoluteDetourS != 0.0),
+                    Map.entry("drtMaxPickupDelayS", map.containsKey("drtMaxPickupDelayS")))) {
                 if (sw.getValue()) {
                     throw new IllegalArgumentException(sw.getKey() + "=" + map.get(sw.getKey())
                             + " has no effect on concept '"
@@ -461,14 +494,14 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={}",
+        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
                 budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, overwrite, drtThreads,
                 incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
-                drtMaxDetourAlpha, drtMaxAbsoluteDetourS);
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
@@ -478,7 +511,7 @@ public final class SimulationRunnerUtils {
                 budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, drtThreads,
                 incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
-                drtMaxDetourAlpha, drtMaxAbsoluteDetourS);
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -668,19 +701,9 @@ public final class SimulationRunnerUtils {
                     hagrid.lausitz.drt.DrtConfigComposer.HOMING_START_S, perDepotCapacity,
                     hagrid.lausitz.drt.DrtConfigComposer.DEMAND_ESTIMATION_PERIOD_S,
                     hagrid.lausitz.drt.fare.DrtFareSettings.of(cfg));
-            // paxStopTimes (spec 2026-11-17 section 4.4): legacy adds nothing (native 60 s stops).
-            // 1c takes the setting in SharedUseModule below, which binds its own stop times.
             hagrid.lausitz.drt.PaxStopTimes paxStopTimes =
                     hagrid.lausitz.drt.PaxStopTimes.fromKey(cfg.getPaxStopTimes());
-            if (!sharedUse) {
-                hagrid.lausitz.drt.DrtConfigComposer.installPaxStopTimes(controler, paxStopTimes);
-            }
-            // drtMaxDetourAlpha / drtMaxAbsoluteDetourS (spec 2026-11-17 section 4.12), every arm:
-            // off adds nothing (native chooser, default set for every request); on binds the
-            // per-person chooser (parcel_ -> default set, others -> the 'passenger' set that
-            // DrtScenarioBuilder added). SharedUseModule does not bind this key.
-            hagrid.lausitz.drt.DrtConfigComposer.installPassengerDetourLimit(controler,
-                    cfg.getDrtMaxDetourAlpha(), cfg.getDrtMaxAbsoluteDetourS());
+            installPassengerSwitchModules(controler.getConfig(), controler::addOverridingModule, cfg, sharedUse);
             hagrid.lausitz.simulation.SimEndRecorder simEnd =
                     hagrid.lausitz.simulation.SimEndRecorder.install(controler);
             if (carrierModules) {
@@ -1025,6 +1048,13 @@ public final class SimulationRunnerUtils {
                              the direct ride + this (v2: 900); either key on gives passengers their own
                              constraint set (default set + limit), parcel_ persons (1c) keep the
                              default set, also on retries; rejected (non-zero) on non-DRT concepts
+              drtMaxPickupDelayS  seconds >= 0, absent (default) = off (+Infinity, native) — needs
+                             drtMaxDetourAlpha > 0: maxAllowedPickupDelay of the passenger set only.
+                             Without it an accepted passenger can be stretched above the detour limit
+                             by later insertions (by up to latest pickup - actual pickup, <= 1200 s);
+                             with delta the overshoot is <= delta, but every booked pickup is also
+                             frozen within delta, which changes pooling and rejections. Parcels
+                             untouched; rejected on non-DRT concepts
               freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular
               kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard

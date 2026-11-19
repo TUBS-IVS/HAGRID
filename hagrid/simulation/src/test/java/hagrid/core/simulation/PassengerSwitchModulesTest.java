@@ -1,0 +1,63 @@
+package hagrid.core.simulation;
+
+import hagrid.lausitz.drt.DrtConfigComposer;
+import hagrid.lausitz.drt.PaxStopTimesModule;
+import hagrid.lausitz.drt.PersonTypeConstraintSetChooser;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.matsim.core.config.Config;
+import org.matsim.core.config.ConfigUtils;
+import org.matsim.core.controler.AbstractModule;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * The runner glue of the passenger-side switches: what {@code runSimulation} adds after
+ * {@code DrtConfigComposer.installModules} ({@link SimulationRunnerUtils#installPassengerSwitchModules}),
+ * per arm. A run with the 'passenger' constraint set in the config but without the chooser module
+ * would route passengers with the native chooser and silently drop the detour limit.
+ */
+@DisplayName("runSimulation glue: passenger switch modules per arm")
+class PassengerSwitchModulesTest {
+
+    private static final String BASE = "concept=drt_baseline,date=2025-05-13,maxIter=3";
+    private static final String DETOUR = ",drtMaxDetourAlpha=2.0,drtMaxAbsoluteDetourS=900";
+
+    private static List<AbstractModule> modules(String keys, boolean sharedUse) {
+        HAGRIDSimulationConfig cfg = SimulationRunnerUtils.parseScenario(BASE + keys);
+        Config config = ConfigUtils.createConfig();
+        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 1);
+        DrtConfigComposer.applyPassengerDetourLimit(config, cfg.getDrtMaxDetourAlpha(),
+                cfg.getDrtMaxAbsoluteDetourS(), cfg.getDrtMaxPickupDelayS());
+        List<AbstractModule> added = new ArrayList<>();
+        SimulationRunnerUtils.installPassengerSwitchModules(config, added::add, cfg, sharedUse);
+        return added;
+    }
+
+    @Test
+    @DisplayName("defaults: nothing added (byte-identical), Baseline/1d and 1c")
+    void defaultsAddNothing() {
+        assertThat(modules("", false)).isEmpty();
+        assertThat(modules("", true)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("detour keys on: the chooser module is added in Baseline/1d and in 1c")
+    void detourKeysAddChooserInEveryArm() {
+        assertThat(modules(DETOUR, false)).singleElement().isInstanceOf(PersonTypeConstraintSetChooser.Module.class);
+        assertThat(modules(DETOUR, true)).singleElement().isInstanceOf(PersonTypeConstraintSetChooser.Module.class);
+        assertThat(modules(DETOUR + ",drtMaxPickupDelayS=0", true))
+                .singleElement().isInstanceOf(PersonTypeConstraintSetChooser.Module.class);
+    }
+
+    @Test
+    @DisplayName("paxStopTimes=harmann: PaxStopTimesModule in Baseline/1d only (1c binds its own)")
+    void paxStopTimesOutside1cOnly() {
+        assertThat(modules(",paxStopTimes=harmann", false)).singleElement().isInstanceOf(PaxStopTimesModule.class);
+        assertThat(modules(",paxStopTimes=harmann", true)).isEmpty();
+        assertThat(modules(",paxStopTimes=harmann" + DETOUR, false)).hasSize(2);
+    }
+}
