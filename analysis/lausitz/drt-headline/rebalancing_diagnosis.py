@@ -128,7 +128,8 @@ class SquareGrid:
         self.rows = max(1, int(math.ceil((self.maxy - self.miny) / self.cell)))
         self.cols = max(1, int(math.ceil((self.maxx - self.minx) / self.cell)))
         self.area = area
-        self._kept = {}
+        self._zones = set()   # MATSim's internalZones: only CREATED zones are kept
+        self._geom_ok = {}    # filter result per cell geometry (depends on the plain bins only)
 
     def _bin(self, v, lo):
         return int((v - lo) / self.cell)
@@ -147,14 +148,26 @@ class SquareGrid:
                 self.minx + (c + 1) * self.cell, self.miny + (r + 1) * self.cell)
 
     def zone(self, x, y):
-        """Zone id (str) of a coordinate, or None when its cell is filtered out."""
+        """Zone id (str) of a coordinate, or None when its cell is filtered out.
+
+        Mirrors `getOrCreateZone`: a created zone is kept and answers every later coordinate of its index;
+        a REJECTED one is not kept, so the next coordinate of the same index is tested again with its own
+        geometry (which differs only on the max edge, where the index is clamped but the geometry is not).
+        The result is therefore order-dependent exactly as in MATSim; `Geography` primes the grid in the
+        order MATSim's constructor does (every link's to-node, network order)."""
         idx = self.index(x, y)
         if self.area is None:
             return str(idx)
-        if idx not in self._kept:
+        if idx in self._zones:
+            return str(idx)
+        rc = (self._bin(y, self.miny), self._bin(x, self.minx))
+        if rc not in self._geom_ok:
             import shapely
-            self._kept[idx] = bool(shapely.box(*self.square(x, y)).intersects(self.area))
-        return str(idx) if self._kept[idx] else None
+            self._geom_ok[rc] = bool(shapely.box(*self.square(x, y)).intersects(self.area))
+        if self._geom_ok[rc]:
+            self._zones.add(idx)
+            return str(idx)
+        return None
 
 
 def read_drt_network(path, mode="drt"):
@@ -183,6 +196,8 @@ class Geography:
         self.grid = SquareGrid(xs, ys, cell, area)
         self.nodes, self.links, self.core = nodes, links, core
         self._zone, self._core = {}, {}
+        for link in links:  # SquareGridZoneSystem(filterByNetwork): create the zones in network link order
+            self.grid.zone(*self.to_xy(link))
 
     def to_xy(self, link):
         return self.nodes[self.links[link][1]]
@@ -217,8 +232,9 @@ def read_service_area(shp):
     """(area = union of all polygons, core = the `hoyerswerda` polygon) of the service-area shapefile."""
     import pyogrio
     import shapely
-    _, _, geo, fields = pyogrio.raw.read(shp)
-    names = list(fields[1])
+    meta, _, geo, fields = pyogrio.raw.read(shp)
+    columns = list(meta["fields"])
+    names = list(fields[columns.index("name")]) if "name" in columns else []
     geoms = list(shapely.from_wkb(geo))
     core = geoms[names.index(CORE_NAME)] if CORE_NAME in names else None
     return shapely.union_all(geoms), core
@@ -321,6 +337,101 @@ def idle_by_link(stays, t_from, t_to):
     return out
 
 
+#: RebalancingParams of the Lausitz runs (b120rgs output_config; v2 DrtConfigComposer keeps the defaults).
+MIN_SERVICE_TIME_S = 3600.0
+MAX_TIME_BEFORE_IDLE_S = 900.0
+
+
+def idle_at_ticks(ev, geo, ticks, windows, min_service_time=MIN_SERVICE_TIME_S):
+    """{(tick, zone): {"idle", "rebalancable"}} -- the supply MinCostFlow sees at each rebalancing tick ("Ist").
+
+    Boundary convention (DefaultDrtOptimizer: the tick runs in notifyMobsimBeforeSimStep, after the request
+    insertion and before the agents move; DrtScheduleInquiry.isIdle: current task = last task and a STAY,
+    and time < service end), checked against a ticks file MATSim wrote (test fixture rebal_ticks):
+      * a STAY that starts AT the tick is not yet the current task -> not idle (t0 < t);
+      * a STAY that ends AT the tick is idle only when the vehicle's next task is a RELOCATE starting at the
+        tick (moved by this very tick); otherwise it ended because a request was inserted -> not idle;
+      * t >= the vehicle's service end (fleet t_1) -> not idle.
+    rebalancable = idle and service end > t + minServiceTime (RebalancingUtils.groupRebalancableVehicles).
+    Zone `outside`: links in no cell; MinCostFlow ignores those vehicles (per-vehicle dummy zones)."""
+    reloc_starts = {(veh, t0) for veh, t0, t1, a, b in ev["relocates"]}
+    by_veh = defaultdict(list)
+    for veh, t0, t1, link in ev["stays"]:
+        by_veh[veh].append((t0, t1, link))
+    out = defaultdict(lambda: {"idle": 0, "rebalancable": 0})
+    for t in ticks:
+        for veh, stays in by_veh.items():
+            end = windows.get(veh, (0.0, float("inf")))[1]
+            if t >= end:
+                continue
+            for t0, t1, link in stays:
+                if t0 < t < t1 or (t1 == t and t0 < t and (veh, t) in reloc_starts):
+                    row = out[(t, geo.zone(link))]
+                    row["idle"] += 1
+                    row["rebalancable"] += end > t + min_service_time
+                    break
+    return dict(out)
+
+
+def proxy_surplus(ev, geo, idle, windows, min_service_time=MIN_SERVICE_TIME_S,
+                  max_time_before_idle=MAX_TIME_BEFORE_IDLE_S, tick_s=TICK_S):
+    """PROXY of MinCostFlow's per-cell balance -- NOT the targets (those are "nicht verfügbar" on v1).
+
+    Per tick and cell (never `outside`): target_proxy = passenger requests submitted in the cell in
+    [tick, tick + 1800) of THIS iteration (PreviousIterationDemand uses the PREVIOUS iteration's departures;
+    alpha 1, beta 0 assumed); idle / rebalancable from `idle_at_ticks`; soon_idle_proxy = vehicles not idle at
+    the tick whose next STAY starts within (tick, tick + maxTimeBeforeIdle] in the cell, service end >
+    tick + minServiceTime (MATSim counts the PLANNED last STAY at the tick; later insertions that postpone it
+    are not visible in the events, so this undercounts nothing it can see but can include vehicles MATSim
+    would have seen as busier); surplus_proxy = min(rebalancable + soon_idle_proxy - target_proxy,
+    rebalancable)."""
+    demand = demand_per_zone_bin(ev, geo, tick_s)
+    ticks = sorted({t for t, _ in idle} | {b for _, b in demand})
+    reloc_starts = {(veh, t0) for veh, t0, t1, a, b in ev["relocates"]}
+    idle_now = defaultdict(set)  # idle at the tick, same convention as idle_at_ticks (incl. moved by it)
+    for veh, t0, t1, link in ev["stays"]:
+        for t in ticks:
+            if t0 < t < t1 or (t1 == t and t0 < t and (veh, t) in reloc_starts):
+                idle_now[t].add(veh)
+    soon = defaultdict(int)
+    for veh, t0, t1, link in ev["stays"]:
+        end = windows.get(veh, (0.0, float("inf")))[1]
+        for t in ticks:
+            if t < t0 <= t + max_time_before_idle and veh not in idle_now[t] and end > t + min_service_time:
+                soon[(t, geo.zone(link))] += 1
+    rows = []
+    keys = {k for k in idle} | set(soon) | {(b, z) for z, b in demand}
+    for t, z in sorted(keys, key=lambda k: (k[0], _zk(k[1]))):
+        if z == OUTSIDE:
+            continue
+        i = idle.get((t, z), {"idle": 0, "rebalancable": 0})
+        target = demand.get((z, t), 0)
+        s = soon.get((t, z), 0)
+        rows.append({"tick": t, "zone": z, "target_proxy": target, "idle": i["idle"],
+                     "rebalancable": i["rebalancable"], "soon_idle_proxy": s,
+                     "surplus_proxy": min(i["rebalancable"] + s - target, i["rebalancable"])})
+    return rows
+
+
+def proxy_day_sums(rows, idle, core_share, hours=(8, 18), core_threshold=0.5):
+    """Sums over the ticks in [hours[0], hours[1]) h: ticks, target_proxy, surplus_positive (all cells and
+    periphery cells), core_deficit = sum over core cells of max(0, target - rebalancable - soon_idle), idle
+    vehicle-ticks in cells and in `outside`. Units: vehicle-ticks (one vehicle at one tick)."""
+    lo, hi = hours[0] * 3600.0, hours[1] * 3600.0
+    sel = [r for r in rows if lo <= r["tick"] < hi]
+    core = lambda z: core_share.get(z, 0.0) >= core_threshold  # noqa: E731
+    return {
+        "ticks": len({r["tick"] for r in sel}),
+        "target_proxy": sum(r["target_proxy"] for r in sel),
+        "surplus_positive": sum(max(0, r["surplus_proxy"]) for r in sel),
+        "surplus_positive_periphery": sum(max(0, r["surplus_proxy"]) for r in sel if not core(r["zone"])),
+        "core_deficit": sum(max(0, r["target_proxy"] - r["rebalancable"] - r["soon_idle_proxy"])
+                            for r in sel if core(r["zone"])),
+        "idle_in_cells": sum(v["idle"] for (t, z), v in idle.items() if lo <= t < hi and z != OUTSIDE),
+        "idle_outside": sum(v["idle"] for (t, z), v in idle.items() if lo <= t < hi and z == OUTSIDE),
+    }
+
+
 def _stats(values):
     v = sorted(values)
     if not v:
@@ -391,13 +502,15 @@ def target_rows(ticks):
     return rows
 
 
-def diagnose(run_dir, service_area_shp, events=None, network=None, iteration=None):
+def diagnose(run_dir, service_area_shp, events=None, network=None, iteration=None, fleet=None):
     """All tables of the diagnosis for one run directory (see module docstring)."""
     run_dir = str(run_dir)
     if events is None:
         events = _one(run_dir, "*drt_events_filtered.txt") or _one(run_dir, "*output_events.xml.gz")
     if network is None:
         network = _one(run_dir, "*output_network.xml.gz")
+    if fleet is None:
+        fleet = _one(run_dir, "*drt_vehicles.xml.gz")
     if events is None or network is None:
         raise FileNotFoundError("%s: events or network file missing" % run_dir)
     area, core = read_service_area(service_area_shp) if service_area_shp else (None, None)
@@ -407,6 +520,11 @@ def diagnose(run_dir, service_area_shp, events=None, network=None, iteration=Non
     ticks_path = find_ticks(run_dir, iteration)
     ticks = read_ticks(ticks_path)
     by_zone, by_area = idle_hours(ev["stays"], geo)
+    windows = dst.read_shift_windows(fleet)
+    t_last = max([ev["t_end"]] + [w[1] for w in windows.values() if w[1] != float("inf")])
+    tick_times = [float(t) for t in range(0, int(t_last) + 1, TICK_S)]
+    idle_ticks = idle_at_ticks(ev, geo, tick_times, windows)
+    proxy = proxy_surplus(ev, geo, idle_ticks, windows)
     return {
         "events": events, "ticks_file": ticks_path, "targets": target_rows(ticks),
         "targets_status": "aus " + os.path.basename(ticks_path) if ticks is not None else NOT_AVAILABLE,
@@ -414,6 +532,8 @@ def diagnose(run_dir, service_area_shp, events=None, network=None, iteration=Non
         "idle_by_zone_hour": by_zone, "idle_by_area_hour": by_area,
         "waits": waits_by_area(ev, geo), "boardings": boardings_per_zone(ev, geo),
         "demand": demand_per_zone_bin(ev, geo), "zone_core_share": geo.zone_core_share(),
+        "idle_at_ticks": idle_ticks, "proxy": proxy, "fleet": fleet,
+        "proxy_day": proxy_day_sums(proxy, idle_ticks, geo.zone_core_share()),
         "grid": geo.grid, "geo": geo, "ev": ev,
     }
 
@@ -451,6 +571,14 @@ def write_tables(d, out_dir):
       [(z, share.get(z), n) for z, n in sorted(d["boardings"].items(), key=lambda kv: _zk(kv[0]))])
     w("rebalancing_demand_zone_bin.csv", ["zone", "bin_s", "hhmm", "requests"],
       [(z, b, _hhmm(b), n) for (z, b), n in sorted(d["demand"].items(), key=lambda kv: (_zk(kv[0][0]), kv[0][1]))])
+    w("rebalancing_idle_at_ticks.csv", ["tick_s", "hhmm", "zone", "core_share", "idle", "rebalancable"],
+      [(int(t), _hhmm(t), z, share.get(z), v["idle"], v["rebalancable"])
+       for (t, z), v in sorted(d["idle_at_ticks"].items(), key=lambda kv: (kv[0][0], _zk(kv[0][1])))])
+    w("rebalancing_proxy_surplus.csv", ["tick_s", "hhmm", "zone", "core_share", "target_proxy", "idle",
+                                        "rebalancable", "soon_idle_proxy", "surplus_proxy"],
+      [(int(r["tick"]), _hhmm(r["tick"]), r["zone"], share.get(r["zone"]), r["target_proxy"], r["idle"],
+        r["rebalancable"], r["soon_idle_proxy"], r["surplus_proxy"]) for r in d["proxy"]])
+    w("rebalancing_proxy_day_sums.csv", ["metric", "value"], sorted(d["proxy_day"].items()))
     if d["targets"] is None:
         w("rebalancing_targets.csv", ["status"], [(NOT_AVAILABLE + " (keine " + TICKS_FILE + "; v1-Lauf)",)])
     else:
@@ -485,6 +613,8 @@ def summary(d, day=(8, 18)):
         "wait (min) core mean %.2f / median %.2f (n=%d); periphery mean %.2f / median %.2f (n=%d)"
         % (w["core"]["mean"], w["core"]["median"], w["core"]["n"],
            w["periphery"]["mean"], w["periphery"]["median"], w["periphery"]["n"]),
+        "PROXY %02d-%02d (this iteration's demand as target, not the target): %s"
+        % (a, b, ", ".join("%s=%s" % kv for kv in sorted(d["proxy_day"].items()))),
     ]
     return "\n".join(lines)
 

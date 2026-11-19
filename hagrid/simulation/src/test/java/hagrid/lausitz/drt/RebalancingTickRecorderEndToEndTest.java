@@ -147,6 +147,22 @@ class RebalancingTickRecorderEndToEndTest {
         assertThat(lines).noneMatch(l -> l.startsWith("ZONE;82800;") && !l.split(";", -1)[3].isEmpty());
     }
 
+    /**
+     * Also the generator of the Python fixture {@code analysis/lausitz/kpi/tests/fixtures/rebal_ticks/}
+     * (it.1 ticks file, it.1 events, network, fleet of this run - copied by hand, see task-B8 report).
+     */
+    @Test
+    @DisplayName("serviceAreaBased: a vehicle on a link in no cell is counted in 'outside'; relocation into the area cell")
+    void serviceAreaBasedOutsideBucket() throws Exception {
+        Path out = run(Path.of(utils.getOutputDirectory()), false, true, true);
+        List<String> lines = Files.readAllLines(ticksFile(out, 1));
+        assertThat(lines).as("the depot on dc stands in no cell")
+                .contains("ZONE;1800;outside;;;1;1;0;;;;;;");
+        assertThat(lines).as("MinCostFlow sends the visible vehicle into cell 1 (demand at B)")
+                .anyMatch(l -> l.startsWith("RELOCATION;28800;") && l.endsWith(";1"));
+        assertRowsMatchEvents(lines, relocations(out, 1));
+    }
+
     // ------------------------------------------------------------------ assertions
 
     private static void assertIdentical(Path with, Path without) throws IOException {
@@ -249,12 +265,26 @@ class RebalancingTickRecorderEndToEndTest {
      * @return the scenario directory (MATSim output under {@code matsim/})
      */
     static Path run(Path dir, boolean windowOn, boolean record) throws Exception {
+        return run(dir, windowOn, record, false);
+    }
+
+    /**
+     * @param areaBased true: the serviceAreaBased variant ({@link #AREA_SQUARE_M} square service area from the
+     *                  origin, network {@link #rowInArea()}, a second depot on {@code dc} in the cell outside the
+     *                  area, passengers from {@code cb} to {@code dep} (stops at the to-nodes: access at B, egress at A or S)); false: door2door on {@link #row()}
+     */
+    static Path run(Path dir, boolean windowOn, boolean record, boolean areaBased) throws Exception {
         Files.createDirectories(dir);
-        Network net = row();
+        Network net = areaBased ? rowInArea() : row();
         Path netFile = dir.resolve("drt_network.xml.gz");
         new NetworkWriter(net).write(netFile.toString());
+        Path shp = dir.resolve("service_area.shp");
+        if (areaBased) {
+            DrtE2eFixtures.writeSquareShapefile(shp, AREA_SQUARE_M);
+        }
 
-        List<Coord> depots = List.of(net.getLinks().get(Id.createLinkId("dep")).getCoord());
+        List<Coord> depots = (areaBased ? List.of("dep", "dc") : List.of("dep")).stream()
+                .map(l -> net.getLinks().get(Id.createLinkId(l)).getCoord()).toList();
         List<Id<Link>> depotLinks = DrtFleetGenerator.depotLinks(net, depots);
         Map<Id<Link>, Id<Link>> own = new java.util.LinkedHashMap<>();
         depotLinks.forEach(l -> own.put(l, l));
@@ -285,16 +315,20 @@ class RebalancingTickRecorderEndToEndTest {
         keep.setStrategyName("ChangeExpBeta");
         keep.setWeight(1.0);
         config.replanning().addStrategySettings(keep);
-        DrtConfigComposer.composeConfig(config, "UNUSED_for_door2door.shp", fleet.toString(), 1);
+        DrtConfigComposer.composeConfig(config, areaBased ? shp.toString() : "UNUSED_for_door2door.shp",
+                fleet.toString(), 1);
         DrtConfigGroup drtCfg = MultiModeDrtConfigGroup.get(config).getModalElements().iterator().next();
-        drtCfg.setOperationalScheme(DrtConfigGroup.OperationalScheme.door2door);
-        drtCfg.setDrtServiceAreaShapeFile(null);
+        if (!areaBased) {
+            drtCfg.setOperationalScheme(DrtConfigGroup.OperationalScheme.door2door);
+            drtCfg.setDrtServiceAreaShapeFile(null);
+        }
 
         Scenario scenario = ScenarioUtils.createScenario(config);
         scenario.getPopulation().getFactory().getRouteFactories().setRouteFactory(DrtRoute.class, new DrtRouteFactory());
         ScenarioUtils.loadScenario(scenario);
         for (int i = 0; i < 3; i++) {
-            addPassenger(scenario, "p" + i, 8 * 3600 + 20 * 60 + i * 180.0);
+            addPassenger(scenario, "p" + i, 8 * 3600 + 20 * 60 + i * 180.0,
+                    areaBased ? "cb" : "cd", areaBased ? "dep" : "ab");
         }
 
         Controler controler = new Controler(scenario);
@@ -305,31 +339,52 @@ class RebalancingTickRecorderEndToEndTest {
         return dir;
     }
 
-    private static void addPassenger(Scenario scenario, String id, double departure) {
+    private static void addPassenger(Scenario scenario, String id, double departure, String from, String to) {
         PopulationFactory pf = scenario.getPopulation().getFactory();
         Person p = pf.createPerson(Id.createPersonId(id));
         Plan plan = pf.createPlan();
-        Activity home = pf.createActivityFromLinkId("home", Id.createLinkId("cd"));
+        Activity home = pf.createActivityFromLinkId("home", Id.createLinkId(from));
         home.setEndTime(departure);
         plan.addActivity(home);
         Leg leg = pf.createLeg(TransportMode.drt);
         TripStructureUtils.setRoutingMode(leg, TransportMode.drt);
         plan.addLeg(leg);
-        plan.addActivity(pf.createActivityFromLinkId("work", Id.createLinkId("ab")));
+        plan.addActivity(pf.createActivityFromLinkId("work", Id.createLinkId(to)));
         p.addPlan(plan);
         p.setSelectedPlan(plan);
         scenario.getPopulation().addPerson(p);
     }
 
+    /** Side of the square service area of the serviceAreaBased variant (DrtE2eFixtures: 0..side, 0..side). */
+    static final double AREA_SQUARE_M = 3000.0;
+
     /** S(-100) - A(0) - B(2500) - C(5000) - D(5100) on y=0: bounds -100..5100 -> three 2 km cells. */
     private static Network row() {
+        return row(new double[]{-100, 0, 2500, 5000, 5100}, 0);
+    }
+
+    /**
+     * S(100) - A(300) - B(2500) - C(5000) - D(5100) on y=500, B raised to y=1500 (the serviceAreaBased stop finder
+     * is a QuadTree over the stop coordinates, which finds nothing on a zero-height extent): one row of cells
+     * [100, 2100), [2100, 4100), [4100, 6100); the third does not intersect the 3 km square, so links ending at C
+     * or D lie in no rebalancing zone.
+     */
+    private static Network rowInArea() {
+        return row(new double[]{100, 300, 2500, 5000, 5100}, new double[]{500, 500, 1500, 500, 500});
+    }
+
+    private static Network row(double[] x, double y) {
+        return row(x, new double[]{y, y, y, y, y});
+    }
+
+    private static Network row(double[] x, double[] y) {
         Network n = NetworkUtils.createNetwork();
         NetworkFactory f = n.getFactory();
-        Node s = node(n, f, "S", -100);
-        Node a = node(n, f, "A", 0);
-        Node b = node(n, f, "B", 2500);
-        Node c = node(n, f, "C", 5000);
-        Node d = node(n, f, "D", 5100);
+        Node s = node(n, f, "S", x[0], y[0]);
+        Node a = node(n, f, "A", x[1], y[1]);
+        Node b = node(n, f, "B", x[2], y[2]);
+        Node c = node(n, f, "C", x[3], y[3]);
+        Node d = node(n, f, "D", x[4], y[4]);
         link(n, f, "dep", s, a, 100);
         link(n, f, "dep_r", a, s, 100);
         link(n, f, "ab", a, b, 2500);
@@ -341,8 +396,8 @@ class RebalancingTickRecorderEndToEndTest {
         return n;
     }
 
-    private static Node node(Network n, NetworkFactory f, String id, double x) {
-        Node node = f.createNode(Id.createNodeId(id), new Coord(x, 0));
+    private static Node node(Network n, NetworkFactory f, String id, double x, double y) {
+        Node node = f.createNode(Id.createNodeId(id), new Coord(x, y));
         n.addNode(node);
         return node;
     }
