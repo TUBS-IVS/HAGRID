@@ -70,26 +70,31 @@ final class VirtualStopsScenario {
      * {@code drtStops} switch altogether: the code path before the key, for the off-state comparison.
      */
     record Setup(DrtStops drtStops, double paxRadius, boolean sharedUse, ServiceWindow window,
-                 boolean windowBeforeStops, boolean switchCalls) {
+                 boolean windowBeforeStops, boolean switchCalls, double detourAlpha, double detourAbsS) {
         static Setup virtual(double paxRadius) {
-            return new Setup(DrtStops.VIRTUAL, paxRadius, false, ServiceWindow.OFF, false, true);
+            return new Setup(DrtStops.VIRTUAL, paxRadius, false, ServiceWindow.OFF, false, true, 0.0, 0.0);
         }
 
         static Setup door() {
-            return new Setup(DrtStops.DOOR, DrtStops.PAX_MAX_WALK_UNSET, false, ServiceWindow.OFF, false, true);
+            return new Setup(DrtStops.DOOR, DrtStops.PAX_MAX_WALK_UNSET, false, ServiceWindow.OFF, false, true, 0.0, 0.0);
         }
 
         /** Before the key: neither applyDrtStops nor installDrtStops is called. */
         static Setup beforeTheKey() {
-            return new Setup(DrtStops.DOOR, DrtStops.PAX_MAX_WALK_UNSET, false, ServiceWindow.OFF, false, false);
+            return new Setup(DrtStops.DOOR, DrtStops.PAX_MAX_WALK_UNSET, false, ServiceWindow.OFF, false, false, 0.0, 0.0);
         }
 
         Setup withSharedUse() {
-            return new Setup(drtStops, paxRadius, true, window, windowBeforeStops, switchCalls);
+            return new Setup(drtStops, paxRadius, true, window, windowBeforeStops, switchCalls, detourAlpha, detourAbsS);
         }
 
         Setup withWindow(ServiceWindow w, boolean before) {
-            return new Setup(drtStops, paxRadius, sharedUse, w, before, switchCalls);
+            return new Setup(drtStops, paxRadius, sharedUse, w, before, switchCalls, detourAlpha, detourAbsS);
+        }
+
+        /** The B5 detour keys ({@code drtMaxDetourAlpha} / {@code drtMaxAbsoluteDetourS}), in production order. */
+        Setup withDetour(double alpha, double absS) {
+            return new Setup(drtStops, paxRadius, sharedUse, window, windowBeforeStops, switchCalls, alpha, absS);
         }
     }
 
@@ -156,6 +161,8 @@ final class VirtualStopsScenario {
         if (s.switchCalls()) {
             DrtConfigComposer.applyDrtStops(config, s.drtStops(), stopFile.toString(), s.paxRadius());
         }
+        // B5 config half after the stops (DrtScenarioBuilder order: the passenger set copies the default set)
+        DrtConfigComposer.applyPassengerDetourLimit(config, s.detourAlpha(), s.detourAbsS());
         if (s.sharedUse()) {
             DrtConfigComposer.composeSharedUse(config);
         }
@@ -167,6 +174,9 @@ final class VirtualStopsScenario {
 
         Controler controler = new Controler(scenario);
         DrtConfigComposer.installModules(controler);
+        // B5 binding half first, as installPassengerSwitchModules does (no-op with both keys 0)
+        DrtConfigComposer.installPassengerDetourLimit(config, controler::addOverridingModule, s.detourAlpha(),
+                s.detourAbsS());
         if (s.window().isOn() && s.windowBeforeStops()) {
             DrtConfigComposer.installServiceWindow(config, controler::addOverridingModule, s.window());
         }

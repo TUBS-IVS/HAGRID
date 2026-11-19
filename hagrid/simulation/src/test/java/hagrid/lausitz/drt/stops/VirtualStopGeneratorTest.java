@@ -107,6 +107,7 @@ class VirtualStopGeneratorTest {
         assertThat(adopted.getAttributes().getAttribute(VirtualStopGenerator.ATTR_SOURCE)).isEqualTo("busStop");
         assertThat(r.busStopsNew()).isEqualTo(1);
         assertThat(r.busStopsMerged()).isZero();
+        assertThat(r.busStopsSkippedIneligible()).as("outside the area is not 'ineligible'").isZero();
         assertThat(r.stops()).noneMatch(s -> "bus_far".equals(s.getAttributes().getAttribute(VirtualStopGenerator.ATTR_BUS_STOP)));
         assertThat(r.stops().stream().map(TransitStopFacility::getLinkId).distinct().count()).isEqualTo(r.stops().size());
     }
@@ -253,6 +254,57 @@ class VirtualStopGeneratorTest {
                 .anySatisfy(l -> assertThat(l).startsWith("p_far;").endsWith(";true"))
                 .anySatisfy(l -> assertThat(l).startsWith("p_mid;").endsWith(";false"));
         assertThat(Files.readAllLines(StopCoverageReport.gapsPath(out))).hasSize(3);  // header + ab + ba
+    }
+
+    @Test
+    @DisplayName("bus stop in the area whose nearest DRT link ends outside it: skipped and counted, also in the report")
+    void busStopOnAnIneligibleLinkIsCounted(@TempDir Path dir) throws Exception {
+        Network net = org.matsim.core.network.NetworkUtils.createNetwork();
+        var a = net.getFactory().createNode(Id.createNodeId("a"), new Coord(100, 500));
+        var b = net.getFactory().createNode(Id.createNodeId("b"), new Coord(1100, 500));
+        var x = net.getFactory().createNode(Id.createNodeId("x"), new Coord(100, 100));
+        net.addNode(a);
+        net.addNode(b);
+        net.addNode(x);
+        StopFixtures.addLink(net, "ab", a, b);   // ends at b, outside the 600-m square: not a stop link
+        StopFixtures.addLink(net, "xa", x, a);   // ends at a, inside
+        TransitSchedule sched = StopFixtures.schedule(Map.of("bus_on_ab", new Coord(500, 505)));
+
+        VirtualStopGenerator.Result r = VirtualStopGenerator.run(net, StopFixtures.square(600), sched,
+                DrtStops.MAX_SPACING_M);
+
+        assertThat(r.busStopsNew()).isZero();
+        assertThat(r.busStopsMerged()).isZero();
+        assertThat(r.busStopsSkippedIneligible()).isEqualTo(1);
+        Path out = dir.resolve("run_drt_stop_coverage.csv");
+        StopCoverageReport.write(PopulationUtils.createPopulation(ConfigUtils.createConfig()), r,
+                StopFixtures.square(600), 500.0, out);
+        assertThat(Files.readAllLines(out)).contains("bus_stops_skipped_ineligible_link;1");
+    }
+
+    @Test
+    @DisplayName("coverage report: out-of-area activities of the clipped persons, and how many reach a stop within R")
+    void coverageReportCountsOutOfAreaActivities(@TempDir Path dir) throws Exception {
+        Network net = StopFixtures.longStreet(1000.0);
+        VirtualStopGenerator.Result r = VirtualStopGenerator.run(net, StopFixtures.square(5000), null,
+                DrtStops.MAX_SPACING_M);
+        // stops at (100,500) and (1100,500); the area is 0..5000
+        Population pop = PopulationUtils.createPopulation(ConfigUtils.createConfig());
+        PopulationFactory pf = pop.getFactory();
+        addPerson(pop, pf, "p_edge", new Coord(-100, 500), new Coord(100, 500));     // out 200 m, in 0 m
+        addPerson(pop, pf, "p_out", new Coord(99_999, 0), new Coord(1100, 500));    // out ~98.9 km, in 0 m
+        addPerson(pop, pf, "parcel_d_1", new Coord(-50, 500), new Coord(600, 3000)); // parcels: skipped
+
+        Path out = dir.resolve("run_drt_stop_coverage.csv");
+        StopCoverageReport.Summary s = StopCoverageReport.write(pop, r, StopFixtures.square(5000), 500.0, out);
+
+        assertThat(s.activitiesInArea()).isEqualTo(2);
+        assertThat(s.activitiesOutOfArea()).isEqualTo(2);
+        assertThat(s.outOfAreaWithinRouterRadius()).isEqualTo(1);
+        assertThat(s.requiredPaxMaxWalkM()).as("the in-area rule stays: required R from in-area activities only")
+                .isEqualTo(50.0);
+        assertThat(Files.readAllLines(out)).contains("activities_out_of_area;2",
+                "out_of_area_within_router_radius;1", "share_out_of_area_within_router_radius;0.5000");
     }
 
     // ------------------------------------------------------------------------------------------

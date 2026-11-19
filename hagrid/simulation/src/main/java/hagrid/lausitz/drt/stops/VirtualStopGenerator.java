@@ -81,9 +81,11 @@ public final class VirtualStopGenerator {
      * @param busStopsNew       bus stops that got a stop of their own
      * @param busStopsMerged    bus stops whose nearest DRT link already had a stop (tagged, no new stop)
      * @param gapStreets        gap links counted once per street (unordered node pair)
+     * @param busStopsSkippedIneligible bus stops inside the area whose nearest DRT link ends outside it (no stop)
      */
     public record Result(List<TransitStopFacility> stops, List<Gap> gaps, int intersectionStops,
-                         int busStopsNew, int busStopsMerged, int fillStops, int gapStreets) {
+                         int busStopsNew, int busStopsMerged, int fillStops, int gapStreets,
+                         int busStopsSkippedIneligible) {
     }
 
     private VirtualStopGenerator() {
@@ -96,7 +98,8 @@ public final class VirtualStopGenerator {
     public static String parameters() {
         return "maxSpacingM=" + DrtStops.MAX_SPACING_M + ";placementTargetM=" + DrtStops.PLACEMENT_TARGET_M
                 + ";pointStepM=" + POINT_STEP_M + ";doorShiftMaxM=" + DrtStops.DOOR_SHIFT_MAX_M
-                + ";rules=intersection3,busStopNearestLink,fillNearestNode,stopAtToNode,oneStopPerLink";
+                + ";rules=intersection3,busStopNearestLink,fillNearestNode,stopAtToNode,oneStopPerLink"
+                + ";parcelLinkSnap=" + ParcelLinkSnap.RULE;
     }
 
     /** The stops of {@link #run}. */
@@ -155,6 +158,7 @@ public final class VirtualStopGenerator {
         // (2) bus stops of the filtered schedule, by stop id
         int busNew = 0;
         int busMerged = 0;
+        int busIneligible = 0;
         if (filteredSchedule != null) {
             List<TransitStopFacility> busStops = new ArrayList<>(filteredSchedule.getFacilities().values());
             busStops.sort(Comparator.comparing(s -> s.getId().toString()));
@@ -164,6 +168,7 @@ public final class VirtualStopGenerator {
                 }
                 Link nearest = NetworkUtils.getNearestLinkExactly(drtNet, bus.getCoord());
                 if (nearest == null || !eligible.containsKey(nearest.getId())) {
+                    busIneligible++;   // in the area, but its nearest DRT link ends outside it (review M3)
                     continue;
                 }
                 TransitStopFacility stop = byLink.get(nearest.getId());
@@ -237,10 +242,12 @@ public final class VirtualStopGenerator {
         }
         List<TransitStopFacility> stops = List.copyOf(byLink.values());
         LOG.info("VirtualStopGenerator: {} stops ({} intersections, {} bus stops own + {} merged, {} fill) over {}"
-                        + " eligible DRT links; {} gap links ({} streets) beyond {} m that only a link split could close",
-                stops.size(), intersections, busNew, busMerged, fill, eligible.size(), gaps.size(),
+                        + " eligible DRT links; {} bus stops in the area skipped (nearest DRT link ends outside it);"
+                        + " {} gap links ({} streets) beyond {} m that only a link split could close",
+                stops.size(), intersections, busNew, busMerged, fill, eligible.size(), busIneligible, gaps.size(),
                 gapStreets.size(), radius);
-        return new Result(stops, List.copyOf(gaps), intersections, busNew, busMerged, fill, gapStreets.size());
+        return new Result(stops, List.copyOf(gaps), intersections, busNew, busMerged, fill, gapStreets.size(),
+                busIneligible);
     }
 
     /** Writes the stops as a transit schedule holding stop facilities only (the native {@code transitStopFile} format). */

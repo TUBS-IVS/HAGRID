@@ -74,6 +74,35 @@ class PassengerSwitchModulesTest {
     }
 
     @Test
+    @DisplayName("drtStops=virtual: the stops module in Baseline/1d and 1c, after the chooser and before the window")
+    void drtStopsVirtualInEveryArm() {
+        String stops = ",drtStops=virtual,drtPaxMaxWalkM=500";
+        for (boolean sharedUse : new boolean[]{false, true}) {
+            assertThat(modules(stops, sharedUse)).singleElement()
+                    .isInstanceOf(hagrid.lausitz.drt.stops.PersonTypeDrtRoutingModule.Module.class);
+            assertThat(modules(stops + DETOUR, sharedUse)).extracting(m -> (Class) m.getClass())
+                    .containsExactly(PersonTypeConstraintSetChooser.Module.class,
+                            hagrid.lausitz.drt.stops.PersonTypeDrtRoutingModule.Module.class);
+
+            String keys = stops + DETOUR + ",drtRequestOpen=18000,drtLastPickup=82800";
+            HAGRIDSimulationConfig cfg = SimulationRunnerUtils.parseScenario(BASE + keys);
+            Config config = ConfigUtils.createConfig();
+            DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 1);
+            DrtConfigComposer.applyPassengerDetourLimit(config, cfg.getDrtMaxDetourAlpha(),
+                    cfg.getDrtMaxAbsoluteDetourS(), cfg.getDrtMaxPickupDelayS());
+            List<AbstractModule> added = new ArrayList<>();
+            SimulationRunnerUtils.installPassengerSwitchModules(config, added::add, cfg, sharedUse,
+                    hagrid.lausitz.drt.ServiceWindow.of(cfg, 3000.0, 2500.0));
+            assertThat(added).extracting(m -> (Class) m.getClass())
+                    .containsExactly(PersonTypeConstraintSetChooser.Module.class,
+                            hagrid.lausitz.drt.stops.PersonTypeDrtRoutingModule.Module.class,
+                            hagrid.lausitz.drt.ServiceWindowModule.class);
+        }
+        assertThat(modules(",drtStops=door", false)).isEmpty();
+        assertThat(modules(",drtStops=door", true)).isEmpty();
+    }
+
+    @Test
     @DisplayName("paxStopTimes=harmann: PaxStopTimesModule in Baseline/1d only (1c binds its own)")
     void paxStopTimesOutside1cOnly() {
         assertThat(modules(",paxStopTimes=harmann", false)).singleElement().isInstanceOf(PaxStopTimesModule.class);

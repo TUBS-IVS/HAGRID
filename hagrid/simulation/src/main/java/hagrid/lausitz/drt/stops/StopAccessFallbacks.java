@@ -17,14 +17,19 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Run-side count of the passenger walk fallback under {@code drtStops=virtual} (spec 2026-11-17 Review
- * Focus 4): a main-mode drt trip whose start or end lies beyond {@code drtPaxMaxWalkM} from every
- * virtual stop gets no route from the native {@code DvrpRoutingModule}, and MATSim's {@code TripRouter}
- * then puts a walk leg with routing mode drt in its place - silently, the trip statistics count it as a
- * drt trip. {@link PersonTypeDrtRoutingModule} reports every such call here; the count is written per
- * iteration to {@value #FILE_NAME} ({@code iteration;passenger_walk_fallbacks}, the calls since the
- * previous iteration end, i.e. the routing of this iteration's replanning and PrepareForSim) and
- * logged as a warning when above 0. Rail-feeder calls (Raptor intermodal access/egress) are not
- * counted: there a missing route just means drt is not offered at that rail stop.
+ * Focus 4). The native {@code DvrpRoutingModule} returns no route in two cases, and MATSim's
+ * {@code TripRouter} then silently puts a walk leg with routing mode drt in its place (the trip statistics
+ * count it as a drt trip):
+ * <ul>
+ *   <li>{@link Reason#BEYOND_RADIUS}: start or end lies beyond {@code drtPaxMaxWalkM} from every virtual
+ *       stop (the finder finds nothing);</li>
+ *   <li>{@link Reason#SAME_STOP}: start and end share their nearest stop (access link == egress link).</li>
+ * </ul>
+ * {@link PersonTypeDrtRoutingModule} reports every such call here; the counts are written per iteration
+ * to {@value #FILE_NAME} ({@code iteration;beyond_radius;same_stop}, the calls since the previous
+ * iteration end, i.e. the routing of this iteration's replanning and PrepareForSim) and logged as a
+ * warning when above 0. Rail-feeder calls (Raptor intermodal access/egress) are not counted: there a
+ * missing route just means drt is not offered at that rail stop.
  */
 public final class StopAccessFallbacks implements IterationEndsListener {
 
@@ -32,46 +37,73 @@ public final class StopAccessFallbacks implements IterationEndsListener {
 
     /** Output file in the run's output directory. */
     public static final String FILE_NAME = "drt_stop_access_fallbacks.csv";
+    private static final String HEADER = "iteration;beyond_radius;same_stop";
     private static final int LOGGED_EXAMPLES = 10;
 
-    private final AtomicInteger sinceLastIteration = new AtomicInteger();
+    /** Why the native module returned no route. */
+    public enum Reason {
+        /** No virtual stop within {@code drtPaxMaxWalkM} of the start or the end. */
+        BEYOND_RADIUS,
+        /** Start and end share their nearest virtual stop (access link == egress link). */
+        SAME_STOP
+    }
+
+    private final AtomicInteger beyondSinceLastIteration = new AtomicInteger();
+    private final AtomicInteger sameStopSinceLastIteration = new AtomicInteger();
     private final AtomicInteger examplesLogged = new AtomicInteger();
-    private volatile int lastIterationCount = 0;
+    private volatile int lastBeyondRadius = 0;
+    private volatile int lastSameStop = 0;
 
     /** One main-mode passenger request without a route (thread-safe: routing runs in parallel). */
-    void record(RoutingRequest request) {
-        sinceLastIteration.incrementAndGet();
+    void record(RoutingRequest request, Reason reason) {
+        (reason == Reason.BEYOND_RADIUS ? beyondSinceLastIteration : sameStopSinceLastIteration).incrementAndGet();
         if (examplesLogged.getAndIncrement() < LOGGED_EXAMPLES) {
             Person p = request.getPerson();
-            LOG.warn("drtStops=virtual: no virtual stop within drtPaxMaxWalkM for person {} ({} -> {}): MATSim's walk"
-                            + " fallback (counted in {}; only the first {} are logged)",
+            LOG.warn("drtStops=virtual: no drt route for person {} ({} -> {}): {} - MATSim's walk fallback"
+                            + " (counted in {}; only the first {} are logged)",
                     p == null ? "?" : p.getId(), request.getFromFacility().getCoord(),
-                    request.getToFacility().getCoord(), FILE_NAME, LOGGED_EXAMPLES);
+                    request.getToFacility().getCoord(),
+                    reason == Reason.BEYOND_RADIUS ? "no virtual stop within drtPaxMaxWalkM"
+                            : "start and end share their nearest virtual stop",
+                    FILE_NAME, LOGGED_EXAMPLES);
         }
     }
 
-    /** The count written at the last iteration end. */
+    /** Both counts written at the last iteration end. */
     public int lastIterationCount() {
-        return lastIterationCount;
+        return lastBeyondRadius + lastSameStop;
+    }
+
+    /** {@link Reason#BEYOND_RADIUS} count written at the last iteration end. */
+    public int lastIterationBeyondRadius() {
+        return lastBeyondRadius;
+    }
+
+    /** {@link Reason#SAME_STOP} count written at the last iteration end. */
+    public int lastIterationSameStop() {
+        return lastSameStop;
     }
 
     @Override
     public void notifyIterationEnds(IterationEndsEvent event) {
-        int n = sinceLastIteration.getAndSet(0);
-        lastIterationCount = n;
+        int beyond = beyondSinceLastIteration.getAndSet(0);
+        int same = sameStopSinceLastIteration.getAndSet(0);
+        lastBeyondRadius = beyond;
+        lastSameStop = same;
         Path file = Path.of(event.getServices().getControlerIO().getOutputFilename(FILE_NAME));
         try {
             if (!Files.exists(file)) {
-                Files.writeString(file, "iteration;passenger_walk_fallbacks\n", StandardCharsets.UTF_8);
+                Files.writeString(file, HEADER + "\n", StandardCharsets.UTF_8);
             }
-            Files.writeString(file, event.getIteration() + ";" + n + "\n", StandardCharsets.UTF_8,
+            Files.writeString(file, event.getIteration() + ";" + beyond + ";" + same + "\n", StandardCharsets.UTF_8,
                     StandardOpenOption.APPEND);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot write " + file, e);
         }
-        if (n > 0) {
-            LOG.warn("drtStops=virtual: {} passenger drt requests in iteration {} had no virtual stop within"
-                    + " drtPaxMaxWalkM and got the walk fallback", n, event.getIteration());
+        if (beyond + same > 0) {
+            LOG.warn("drtStops=virtual: iteration {}: {} passenger drt requests without a virtual stop within"
+                    + " drtPaxMaxWalkM, {} with the same stop at both ends - both got the walk fallback",
+                    event.getIteration(), beyond, same);
         }
     }
 }

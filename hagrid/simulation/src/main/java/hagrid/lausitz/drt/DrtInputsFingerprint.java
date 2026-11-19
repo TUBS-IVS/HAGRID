@@ -68,7 +68,6 @@ public final class DrtInputsFingerprint {
     private static final String K_LAST_PICKUP = "drtLastPickupS";
     private static final String K_WINDOW_FORMULA = "serviceWindow.formula";
     private static final String K_DRT_STOPS = "drtStops";
-    private static final String K_PAX_MAX_WALK = "drtPaxMaxWalkM";
     private static final String K_STOP_GENERATOR = "virtualStops.generator";
     private static final String K_STOP_FILE_HASH = "virtualStops.fileSha256";
     private static final String SOURCE_PREFIX = "source.";
@@ -76,6 +75,13 @@ public final class DrtInputsFingerprint {
     static final String DERIVED_PREFIX = "derived.";
     private static final String K_DERIVED_JOURNEY_BOUND = DERIVED_PREFIX + "maxJourneyBoundS";
     private static final String K_DERIVED_RETURN_RESERVE = DERIVED_PREFIX + "returnReserveS";
+    /**
+     * {@code drtPaxMaxWalkM} the coverage report's shares were computed with. Derived, not compared: the radius
+     * changes no prepared artifact (stop file, population, network, fleet are independent of it; the run reads
+     * it from its own config), and the report's required radius does not depend on it - so one Prepare pass
+     * serves every radius (B7 fix round 1, M5).
+     */
+    private static final String K_DERIVED_COVERAGE_RADIUS = DERIVED_PREFIX + "coverageReport.drtPaxMaxWalkM";
 
     private DrtInputsFingerprint() {}
 
@@ -118,6 +124,9 @@ public final class DrtInputsFingerprint {
         if (bounds != null) {
             p.setProperty(K_DERIVED_JOURNEY_BOUND, Double.toString(bounds.maxJourneyBoundS()));
             p.setProperty(K_DERIVED_RETURN_RESERVE, Double.toString(bounds.returnReserveS()));
+        }
+        if (cfg.isVirtualStops()) {
+            p.setProperty(K_DERIVED_COVERAGE_RADIUS, Double.toString(cfg.getDrtPaxMaxWalkM()));
         }
         try (Writer w = Files.newBufferedWriter(out, StandardCharsets.UTF_8)) {
             p.store(w, "HAGRID DRT prepared-input fingerprint - regenerate via PrepareLausitzDrtInputs");
@@ -211,12 +220,12 @@ public final class DrtInputsFingerprint {
                     + ";margin=" + ReturnReserveCalculator.MARGIN_S
                     + ";travelTime=" + ReturnReserveCalculator.V2_CONSERVATIVE.label());
         }
-        // B7 (spec 4.3/4.7): drtStops=virtual writes drt-stops.xml + the coverage report (whose shares use
-        // drtPaxMaxWalkM) and shifts yard-gate parcel doors. Only with the switch on, so a door fingerprint
-        // carries no new key: the stop file's content hash and the generator's parameters.
+        // B7 (spec 4.3/4.7): drtStops=virtual writes drt-stops.xml + the coverage report, snaps the parcel
+        // links by their drop-off node and shifts yard-gate parcel doors. Only with the switch on, so a door
+        // fingerprint carries no new key: the stop file's content hash and the generator's parameters (the
+        // parcel snap rule included). drtPaxMaxWalkM is a derived entry (write), not compared.
         if (cfg.isVirtualStops()) {
             m.put(K_DRT_STOPS, cfg.getDrtStops());
-            m.put(K_PAX_MAX_WALK, Double.toString(cfg.getDrtPaxMaxWalkM()));
             m.put(K_STOP_GENERATOR, hagrid.lausitz.drt.stops.VirtualStopGenerator.parameters());
             m.put(K_STOP_FILE_HASH, sha256(Path.of(cfg.getDrtStopsFile())));
         }

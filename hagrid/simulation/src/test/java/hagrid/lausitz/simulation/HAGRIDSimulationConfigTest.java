@@ -998,7 +998,7 @@ class HAGRIDSimulationConfigTest {
     }
 
     @Test
-    @DisplayName("drtStops drift: stops switched, radius changed or stop file replaced -> abort naming the key")
+    @DisplayName("drtStops drift: stops switched or stop file replaced -> abort naming the key; radius alone is no drift")
     void detectsDrtStopsDrift(@TempDir Path tempDir) throws Exception {
         System.setProperty("hagrid.pipeline.root", tempDir.toAbsolutePath().toString());
         try {
@@ -1020,9 +1020,14 @@ class HAGRIDSimulationConfigTest {
             DrtInputsFingerprint.write(on, fp);
             assertThat(DrtInputsFingerprint.mismatches(on, fp)).isEmpty();
             assertThat(DrtInputsFingerprint.mismatches(off, fp)).anyMatch(m -> m.contains("drtStops"));
-            assertThat(DrtInputsFingerprint.mismatches(wider, fp))
-                    .anyMatch(m -> m.contains("drtPaxMaxWalkM") && m.contains("run wants=600.0"));
-            assertThat(String.join("\n", Files.readAllLines(fp))).contains("virtualStops.generator=maxSpacingM\\=300.0");
+            // the radius changes no prepared artifact (only the shares of the coverage report): stored as a
+            // derived value, never compared, so one Prepare pass serves every radius (B7 fix round 1, M5)
+            assertThat(DrtInputsFingerprint.mismatches(wider, fp)).isEmpty();
+            assertThat(String.join("\n", Files.readAllLines(fp)))
+                    .contains("derived.coverageReport.drtPaxMaxWalkM=450.0")
+                    .doesNotContainPattern("(?m)^drtPaxMaxWalkM=");
+            assertThat(String.join("\n", Files.readAllLines(fp))).contains("virtualStops.generator=maxSpacingM\\=300.0")
+                    .contains("parcelLinkSnap\\=toNodeNearest");
 
             Files.writeString(stops, "<transitSchedule><!-- replaced --></transitSchedule>");
             assertThat(DrtInputsFingerprint.mismatches(on, fp)).anyMatch(m -> m.contains("virtualStops.fileSha256"));

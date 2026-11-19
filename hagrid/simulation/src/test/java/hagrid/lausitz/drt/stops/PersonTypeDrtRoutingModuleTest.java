@@ -119,8 +119,48 @@ class PersonTypeDrtRoutingModuleTest {
         StopAccessFallbacks fallbacks = run.controler().getInjector()
                 .getInstance(Key.get(StopAccessFallbacks.class, DvrpModes.mode(TransportMode.drt)));
         assertThat(fallbacks.lastIterationCount()).isEqualTo(1);
+        assertThat(fallbacks.lastIterationBeyondRadius()).isEqualTo(1);
+        assertThat(fallbacks.lastIterationSameStop()).isZero();
         Path csv = Path.of(run.controler().getControlerIO().getOutputFilename(StopAccessFallbacks.FILE_NAME));
-        assertThat(Files.readAllLines(csv)).containsExactly("iteration;passenger_walk_fallbacks", "0;1");
+        assertThat(Files.readAllLines(csv)).containsExactly("iteration;beyond_radius;same_stop", "0;1;0");
+    }
+
+    @Test
+    @DisplayName("passenger whose start and end share the nearest stop: walk fallback counted as same_stop, not beyond_radius")
+    void passengerWithTheSameStopAtBothEndsIsCountedApart() throws Exception {
+        // both ends nearest to the stop at (300,300): 95 m and 51 m, well inside the radius
+        VirtualStopsScenario.Run run = VirtualStopsScenario.run(dir(), VirtualStopsScenario.Setup.virtual(300.0),
+                sc -> VirtualStopsScenario.addPassenger(sc, "short_pax", new Coord(210, 330), new Coord(250, 310),
+                        8 * 3600.0), null);
+
+        assertThat(nearestStop(run.stops(), new Coord(210, 330)).getLinkId())
+                .as("fixture: one stop serves both ends").isEqualTo(nearestStop(run.stops(), new Coord(250, 310)).getLinkId());
+        assertThat(TripStructureUtils.getLegs(selected(run, "short_pax"))).extracting(Leg::getMode)
+                .containsExactly(TransportMode.walk);
+        StopAccessFallbacks fallbacks = run.controler().getInjector()
+                .getInstance(Key.get(StopAccessFallbacks.class, DvrpModes.mode(TransportMode.drt)));
+        assertThat(fallbacks.lastIterationSameStop()).isEqualTo(1);
+        assertThat(fallbacks.lastIterationBeyondRadius()).isZero();
+        Path csv = Path.of(run.controler().getControlerIO().getOutputFilename(StopAccessFallbacks.FILE_NAME));
+        assertThat(Files.readAllLines(csv)).containsExactly("iteration;beyond_radius;same_stop", "0;0;1");
+    }
+
+    @Test
+    @DisplayName("detour keys + virtual stops: the parcel route carries the default set, the passenger route the passenger set (B5)")
+    void constraintSetsPerPersonTypeUnderVirtualStops() throws Exception {
+        VirtualStopsScenario.Run run = VirtualStopsScenario.run(dir(),
+                VirtualStopsScenario.Setup.virtual(300.0).withSharedUse().withDetour(2.0, 900.0),
+                sc -> {
+                    VirtualStopsScenario.addPassenger(sc, "pax", new Coord(210, 330), new Coord(690, 770), 8 * 3600.0);
+                    VirtualStopsScenario.addParcel(sc, "parcel_d_1", depot(), DEPOT_COORD, VirtualStopsScenario.longLink(), DOOR_COORD, 8 * 3600.0);
+                }, null);
+
+        DrtRoute parcel = (DrtRoute) ((Leg) selected(run, "parcel_d_1").get(1)).getRoute();
+        DrtRoute pax = (DrtRoute) TripStructureUtils.getLegs(selected(run, "pax")).get(1).getRoute();
+        // default set: no ride-time bound (as before the detour keys); passenger set: alpha 2 / +900 s
+        assertThat(parcel.getConstraints().maxRideTime()).isEqualTo(Double.POSITIVE_INFINITY);
+        assertThat(pax.getConstraints().maxRideTime()).isFinite()
+                .isEqualTo(Math.min(2.0 * pax.getDirectRideTime(), pax.getDirectRideTime() + 900.0));
     }
 
     @Test

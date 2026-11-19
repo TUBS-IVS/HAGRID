@@ -136,13 +136,18 @@ public final class ParcelAgentGenerator {
 
     /**
      * @param doorAccess {@code drtStops=virtual} (spec 2026-11-17 section 4.7): the router then uses exactly
-     *                   the depot and door links written here, so the yard-gate guard checks the pair the
-     *                   router uses. A stop whose door link IS the depot link is shifted to
+     *                   the depot and door links written here, so (B7 fix round 1) both are snapped by
+     *                   their drop-off point ({@link ParcelLinkSnap}: shortest in-link of the nearest
+     *                   eligible to-node) instead of by the nearest link, and the yard-gate guard checks
+     *                   the pair the router uses. A stop whose door link IS the depot link is shifted to
      *                   {@link #shiftedDoorLink} (counted in {@link Result#shiftedFromDepotLink()}) instead
-     *                   of being dropped; only when no neighbour link lies within
-     *                   {@code DrtStops.DOOR_SHIFT_MAX_M} is it dropped, with an error naming person and
-     *                   links. {@code false} = the behaviour before the key (drop every yard-gate stop; the
-     *                   native finder ignored these links anyway).
+     *                   of being dropped; only when no neighbour link's to-node lies within
+     *                   {@code DrtStops.DOOR_SHIFT_MAX_M} of the address is it dropped, with an error naming
+     *                   person and links. The submit times of the stops the door arm keeps are the door
+     *                   arm's (same draws of {@code seed}); a stop only door access keeps draws from its
+     *                   own stream ({@link #ownStream}). {@code false} = the behaviour before the key
+     *                   (nearest-link snap, drop every yard-gate stop; the native finder ignored these
+     *                   links anyway).
      */
     public static Result generate(List<DeliveryDistrictBuilder.District> districts,
                                   Geometry serviceArea, Network drtNetwork,
@@ -150,11 +155,15 @@ public final class ParcelAgentGenerator {
         DeliveryChannelResolver resolver = new DeliveryChannelResolver(List.of(), 500.0); // Phase 1: no lockers
         Random rnd = new Random(seed);
         PopulationFactory pf = population.getFactory();
+        hagrid.lausitz.drt.stops.ParcelLinkSnap snap = doorAccess
+                ? new hagrid.lausitz.drt.stops.ParcelLinkSnap(drtNetwork, serviceArea) : null;
 
         int persons = 0, parcels = 0, skipped = 0, outside = 0, index = 0;
         int skippedParcels = 0, outsideParcels = 0, shifted = 0, shiftedParcels = 0;
         for (DeliveryDistrictBuilder.District district : districts) {
-            Link depotLink = NetworkUtils.getNearestLinkExactly(drtNetwork, district.depot().coord());
+            // the door arm's snap: also under door access, to keep the door arm's submit-time draws (M2)
+            Link nearestDepotLink = NetworkUtils.getNearestLinkExactly(drtNetwork, district.depot().coord());
+            Link depotLink = doorAccess ? snap.snap(district.depot().coord()) : nearestDepotLink;
             for (DeliveryDistrictBuilder.PooledStop stop : district.stops()) {
                 index++;                     // DBF has no id column, and a pooled stop doesn't
                                               // get one either -> index is the identity
@@ -164,38 +173,47 @@ public final class ParcelAgentGenerator {
                     outsideParcels += stop.totalParcels();
                     continue;
                 }
-                Link segmentLink = NetworkUtils.getNearestLinkExactly(drtNetwork, stop.coord());
+                Link nearestSegmentLink = NetworkUtils.getNearestLinkExactly(drtNetwork, stop.coord());
+                // whether the door arm keeps this stop and so draws its submit times from rnd
+                boolean doorArmKeeps = !nearestDepotLink.getId().equals(nearestSegmentLink.getId());
+                Link segmentLink = doorAccess ? snap.snap(stop.coord()) : nearestSegmentLink;
                 if (depotLink.getId().equals(segmentLink.getId()) && doorAccess) {
                     String person = SharedUse.PARCEL_PERSON_PREFIX + district.id() + "_" + index;
                     java.util.Optional<Link> shift = shiftedDoorLink(drtNetwork, depotLink, stop.coord());
                     if (shift.isPresent()) {
                         shifted++;
                         shiftedParcels += stop.totalParcels();
-                        LOG.info("parcel stop {} ({}): door link {} is the depot link - shifted to {} ({} m from"
-                                        + " the address)", index, person, segmentLink.getId(), shift.get().getId(),
-                                String.format(java.util.Locale.ROOT, "%.1f", distance(shift.get(), stop.coord())));
+                        LOG.info("parcel stop {} ({}): door link {} is the depot link - shifted to {} (drop-off node"
+                                        + " {} m from the address)", index, person, segmentLink.getId(), shift.get().getId(),
+                                String.format(java.util.Locale.ROOT, "%.1f", toNodeDistance(shift.get(), stop.coord())));
                         segmentLink = shift.get();
                     } else {
                         LOG.error("parcel stop {} ({}): door link {} is the depot link and no routable neighbour link"
-                                        + " lies within {} m of the address {} - dropped ({} parcels)", index, person,
+                                        + " drops off within {} m of the address {} - dropped ({} parcels)", index, person,
                                 segmentLink.getId(), hagrid.lausitz.drt.stops.DrtStops.DOOR_SHIFT_MAX_M, stop.coord(),
                                 stop.totalParcels());
                     }
                 }
+                List<Integer> subLoads = splitLoad(stop.totalParcels());
                 if (depotLink.getId().equals(segmentLink.getId())) {
                     skipped++;                       // DefaultPassengerRequestValidator rejects from==to
                     skippedParcels += stop.totalParcels();
                     LOG.warn("parcel stop {} snaps to its depot link {} - skipped", index,
                             depotLink.getId());
+                    if (doorAccess && doorArmKeeps) {
+                        subLoads.forEach(s -> rnd.nextDouble());   // the door arm's draws for this stop (M2)
+                    }
                     continue;
                 }
+                // door arm, and door access on the stops the door arm keeps: the shared stream; a stop only
+                // door access keeps: its own stream, so it moves no later stop's draw (M2)
+                Random draws = !doorAccess || doorArmKeeps ? rnd : ownStream(seed, index);
 
                 // M2 (segment-split): a pooled stop can carry more parcels than a Shared-Use
                 // vehicle has slots (PARCEL_SLOTS=20) - such a 2D load could never fit and would
                 // be undeliverable-by-construction. Split into >=1 sub-loads of <=20 parcels
                 // each, all visiting the same physical depot/stop point (dense point -> multiple
-                // visits).
-                List<Integer> subLoads = splitLoad(stop.totalParcels());
+                // visits). (subLoads: split above.)
                 // A pooled stop can mix channels; resolve from a B2B part when one is present
                 // (channelRepresentative) so B2B's mandatory door delivery is not silently
                 // overridden by an earlier B2C part - inert today under the Phase-1 (locker-free)
@@ -222,7 +240,7 @@ public final class ParcelAgentGenerator {
                     Activity depot = pf.createActivityFromLinkId(SharedUse.ACT_DEPOT, depotLink.getId());
                     depot.setCoord(district.depot().coord());
                     depot.setEndTime(SharedUse.SUBMIT_FROM_S
-                            + rnd.nextDouble() * (SharedUse.SUBMIT_TO_S - SharedUse.SUBMIT_FROM_S));
+                            + draws.nextDouble() * (SharedUse.SUBMIT_TO_S - SharedUse.SUBMIT_FROM_S));
                     plan.addActivity(depot);
                     plan.addLeg(pf.createLeg("drt"));
                     Activity delivery = pf.createActivityFromLinkId(SharedUse.ACT_DELIVERY,
@@ -250,9 +268,10 @@ public final class ParcelAgentGenerator {
     /**
      * The yard-gate shift (spec 2026-11-17 section 4.7): among the links of {@code drtNetwork} that share a
      * node with {@code depotLink} (in- and out-links of both its nodes, the depot link excluded - all of them
-     * routable, the DRT network is strongly connected after {@code MultimodalNetworkCleaner}), the one nearest
-     * to the address {@code address} (ties: smallest link id), if it lies within
-     * {@code DrtStops.DOOR_SHIFT_MAX_M}. Deterministic.
+     * routable, the DRT network is strongly connected after {@code MultimodalNetworkCleaner}), the one whose
+     * drop-off point (its TO-NODE, where DVRP serves the request) is nearest to the address {@code address}
+     * (ties: smallest link id), if that node lies within {@code DrtStops.DOOR_SHIFT_MAX_M} of it.
+     * Deterministic.
      */
     static java.util.Optional<Link> shiftedDoorLink(Network drtNetwork, Link depotLink, org.matsim.api.core.v01.Coord address) {
         java.util.Set<Link> candidates = new java.util.LinkedHashSet<>();
@@ -262,13 +281,22 @@ public final class ParcelAgentGenerator {
         }
         candidates.removeIf(l -> l.getId().equals(depotLink.getId()) || !drtNetwork.getLinks().containsKey(l.getId()));
         return candidates.stream()
-                .filter(l -> distance(l, address) <= hagrid.lausitz.drt.stops.DrtStops.DOOR_SHIFT_MAX_M)
-                .min(java.util.Comparator.comparingDouble((Link l) -> distance(l, address))
+                .filter(l -> toNodeDistance(l, address) <= hagrid.lausitz.drt.stops.DrtStops.DOOR_SHIFT_MAX_M)
+                .min(java.util.Comparator.comparingDouble((Link l) -> toNodeDistance(l, address))
                         .thenComparing(l -> l.getId().toString()));
     }
 
-    private static double distance(Link l, org.matsim.api.core.v01.Coord c) {
-        return org.matsim.core.utils.geometry.CoordUtils.distancePointLinesegment(
-                l.getFromNode().getCoord(), l.getToNode().getCoord(), c);
+    /** Distance from {@code c} to the drop-off point of {@code l} (its to-node). */
+    private static double toNodeDistance(Link l, org.matsim.api.core.v01.Coord c) {
+        return org.matsim.core.utils.geometry.CoordUtils.calcEuclideanDistance(l.getToNode().getCoord(), c);
+    }
+
+    /**
+     * Submit-time stream of a stop that only door access keeps (M2): seeded by {@code seed} and the stop
+     * index, so it draws nothing from the shared stream and every stop the door arm keeps gets the door
+     * arm's submit times.
+     */
+    static Random ownStream(long seed, int index) {
+        return new Random(seed ^ (0x9E3779B97F4A7C15L * index));
     }
 }

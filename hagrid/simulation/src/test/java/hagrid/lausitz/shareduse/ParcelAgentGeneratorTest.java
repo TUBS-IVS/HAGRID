@@ -460,23 +460,23 @@ class ParcelAgentGeneratorTest {
     // ------------------------------------------------------------------ yard gate (B7, spec 4.7)
     //
     // With door access (drtStops=virtual) the router uses exactly the generator's pair (depot link,
-    // door link), so the guard checks the pair the router uses. A door that snaps onto its own depot
-    // link is shifted to the nearest routable neighbour link within 200 m (ties: smallest link id)
-    // instead of being dropped; every shift is counted for ParcelDemandProvenance.
+    // door link), so the guard checks the pair the router uses. Both links are snapped by the drop-off
+    // point (B7 fix round 1): DRT serves a request at the TO-NODE of its link, so the pickup and the
+    // drop-off link are the shortest in-link (ties: smallest id) of the eligible to-node (to-node in the
+    // service area, the native serviceAreaBased stop set) nearest to the depot / the address. A door
+    // that lands on its own depot link is shifted to the neighbour link whose to-node is nearest to the
+    // address, within 200 m (ties: smallest link id), instead of being dropped; every shift is counted
+    // for ParcelDemandProvenance.
 
     @Test
-    @DisplayName("door access: a yard-gate stop is shifted to the nearest neighbour link and counted")
+    @DisplayName("door access: a yard-gate stop is shifted to the neighbour link with the nearest drop-off node, counted")
     void doorAccessShiftsTheYardGateStop() {
         Network net = hagrid.lausitz.drt.DrtE2eFixtures.buildGrid();
         Population pop = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
-        // depot and door both 10-20 m from the bottom street l0/l0r: they snap onto the same link
+        // depot and door both nearest to node n1 (1000,100): both snap onto l0 (n0->n1; l1r ties at 1000 m)
         var districts = DeliveryDistrictBuilder.build(
-                List.of(deliveryAt(520, 110, "dhl", 3), deliveryAt(800, 800, "dhl", 2)),
+                List.of(deliveryAt(900, 150, "dhl", 3), deliveryAt(800, 800, "dhl", 2)),
                 List.of(new DepotNetwork.Depot("hoy_sued", new Coord(600, 120))), Integer.MAX_VALUE);
-        var depotLink = org.matsim.core.network.NetworkUtils.getNearestLinkExactly(net, new Coord(600, 120));
-        assertEquals(depotLink.getId(),
-                org.matsim.core.network.NetworkUtils.getNearestLinkExactly(net, new Coord(520, 110)).getId(),
-                "fixture: the door snaps onto the depot link");
 
         var r = ParcelAgentGenerator.generate(districts, square(2000), net, pop, 4711L, true);
 
@@ -485,16 +485,191 @@ class ParcelAgentGeneratorTest {
         assertEquals(3, r.shiftedFromDepotLinkParcels());
         assertEquals(5, r.parcels());
         assertTrue(r.doorAccess());
-        Person shifted = pop.getPersons().values().stream()
-                .filter(p -> ((Activity) p.getSelectedPlan().getPlanElements().get(2)).getCoord().equals(new Coord(520, 110)))
+        Person shifted = personDeliveringAt(pop, new Coord(900, 150));
+        assertEquals("l0", depotLinkOf(shifted));
+        // l1r (n2->n1) ends at n1, 112 m from the address; every other neighbour ends 800+ m away
+        assertEquals("l1r", doorLinkOf(shifted), "the router pair is no longer from == to");
+    }
+
+    @Test
+    @DisplayName("door access: depot near the from-node of a 5-km link -> pickup on the short in-link of the nearest node; door likewise")
+    void doorAccessSnapsLongLinksByTheDropOffNode() {
+        Network net = longLinkNetwork();
+        Population pop = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
+        Coord depotAt = new Coord(150, 110);
+        Coord doorAt = new Coord(5050, 110);
+        var legacyDepot = org.matsim.core.network.NetworkUtils.getNearestLinkExactly(net, depotAt);
+        assertTrue(legacyDepot.getId().toString().startsWith("long"),
+                "fixture: the nearest link of the depot is the 5-km street, ending 4,950 m away or at a");
+        var districts = DeliveryDistrictBuilder.build(List.of(deliveryAt(doorAt.getX(), doorAt.getY(), "dhl", 2)),
+                List.of(new DepotNetwork.Depot("elsterheide", depotAt)), Integer.MAX_VALUE);
+
+        var r = ParcelAgentGenerator.generate(districts, square(6000), net, pop, 4711L, true);
+
+        assertEquals(1, r.personsAdded());
+        Person p = pop.getPersons().values().iterator().next();
+        // node a (100,100) is the drop-off point nearest to the depot; its in-links: long_r (5,000 m), short (200 m)
+        assertEquals("short", depotLinkOf(p));
+        // node b (5100,100) is nearest to the address; its in-links: long (5,000 m), short2 (200 m)
+        assertEquals("short2", doorLinkOf(p));
+        // the activity coordinates stay the yard and the address
+        assertEquals(depotAt, ((Activity) p.getSelectedPlan().getPlanElements().get(0)).getCoord());
+        assertEquals(doorAt, ((Activity) p.getSelectedPlan().getPlanElements().get(2)).getCoord());
+    }
+
+    @Test
+    @DisplayName("door access off (drtStops=door): the long-link fixture keeps the nearest-link snap of today")
+    void withoutDoorAccessTheNearestLinkSnapIsKept() {
+        Network net = longLinkNetwork();
+        Population pop = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
+        Coord depotAt = new Coord(150, 110);
+        Coord doorAt = new Coord(5110, 250);   // 10 m from the side street d-b, 150 m from the 5-km street
+        var districts = DeliveryDistrictBuilder.build(List.of(deliveryAt(doorAt.getX(), doorAt.getY(), "dhl", 2)),
+                List.of(new DepotNetwork.Depot("elsterheide", depotAt)), Integer.MAX_VALUE);
+
+        var r = ParcelAgentGenerator.generate(districts, square(6000), net, pop, 4711L, false);
+
+        assertEquals(1, r.personsAdded());
+        Person p = pop.getPersons().values().iterator().next();
+        assertTrue(depotLinkOf(p).startsWith("long"), "door arm: the depot stays on the 5-km street");
+        assertEquals(org.matsim.core.network.NetworkUtils.getNearestLinkExactly(net, depotAt).getId().toString(),
+                depotLinkOf(p));
+        assertEquals(org.matsim.core.network.NetworkUtils.getNearestLinkExactly(net, doorAt).getId().toString(),
+                doorLinkOf(p));
+    }
+
+    @Test
+    @DisplayName("door access: snap tie (two shortest in-links) -> smallest id; yard-gate shift tie -> smallest id")
+    void doorAccessTiesTakeTheSmallestLinkId() {
+        Network net = starNetwork();
+        Population pop = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
+        // depot and door both nearest to c (1000,1000): in-links w_c, n_c (500 m) tie, a_c (1000 m) is longer
+        var districts = DeliveryDistrictBuilder.build(List.of(deliveryAt(1010, 990, "dhl", 4)),
+                List.of(new DepotNetwork.Depot("hoy_nord", new Coord(990, 1010))), Integer.MAX_VALUE);
+
+        var r = ParcelAgentGenerator.generate(districts, square(2000), net, pop, 4711L, true);
+
+        Person p = pop.getPersons().values().iterator().next();
+        assertEquals("n_c", depotLinkOf(p), "snap tie between w_c and n_c: smallest id, not the first added");
+        assertEquals(1, r.shiftedFromDepotLink());
+        // shift: w_c and a_c both end at c, 14 m from the address -> smallest id, not the shorter link
+        assertEquals("a_c", doorLinkOf(p));
+    }
+
+    @Test
+    @DisplayName("door access: the yard-gate shift's 200 m is measured to the drop-off node, not to the link")
+    void doorAccessShiftMeasuresToTheDropOffNode() {
+        Network net = org.matsim.core.network.NetworkUtils.createNetwork();
+        var c = node(net, "c", 1000, 1000);
+        var n = node(net, "n", 1000, 1600);
+        var e = node(net, "e", 1600, 1000);
+        link(net, "n_c", n, c, 600);
+        link(net, "c_e", c, e, 600);
+        Population pop = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
+        // address 10 m beside c_e, but its drop-off node e is 350 m away; c (250 m) is the nearest node
+        var districts = DeliveryDistrictBuilder.build(List.of(deliveryAt(1250, 1010, "dhl", 4)),
+                List.of(new DepotNetwork.Depot("hoy_nord", new Coord(1000, 1010))), Integer.MAX_VALUE);
+
+        var r = ParcelAgentGenerator.generate(districts, square(2000), net, pop, 4711L, true);
+
+        assertEquals(0, r.shiftedFromDepotLink(), "c_e passes 10 m from the address but drops off 350 m away");
+        assertEquals(1, r.skippedSameLink());
+        assertEquals(4, r.skippedSameLinkParcels());
+    }
+
+    @Test
+    @DisplayName("door access: a stop the door arm drops does not shift the submit times of the stops both arms keep")
+    void doorAccessKeepsTheDoorArmsSubmitTimes() {
+        Network net = hagrid.lausitz.drt.DrtE2eFixtures.buildGrid();
+        // (520,110) shares its nearest link with the depot (door arm: dropped); door access keeps it
+        var districts = DeliveryDistrictBuilder.build(
+                List.of(deliveryAt(520, 110, "dhl", 3), deliveryAt(800, 800, "dhl", 2)),
+                List.of(new DepotNetwork.Depot("hoy_sued", new Coord(600, 120))), Integer.MAX_VALUE);
+        Population door = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
+        Population virtual = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
+
+        ParcelAgentGenerator.generate(districts, square(2000), net, door, 4711L, false);
+        ParcelAgentGenerator.generate(districts, square(2000), net, virtual, 4711L, true);
+
+        assertEquals(1, door.getPersons().size());
+        assertEquals(2, virtual.getPersons().size());
+        Person kept = door.getPersons().values().iterator().next();
+        Person extra = personDeliveringAt(virtual, new Coord(520, 110));
+        assertTrue(indexOf(extra) < indexOf(kept), "fixture: the stop only door access keeps comes first");
+        Person keptVirtual = virtual.getPersons().get(kept.getId());
+        assertNotNull(keptVirtual);
+        assertEquals(((Activity) kept.getSelectedPlan().getPlanElements().get(0)).getEndTime().seconds(),
+                ((Activity) keptVirtual.getSelectedPlan().getPlanElements().get(0)).getEndTime().seconds(), 0.0);
+    }
+
+    // --- fixtures of the door-access tests
+
+    /** a (100,100) - b (5100,100): 5-km street both ways; c (100,300) -> a and d (5100,300) -> b: 200-m side streets. */
+    private static Network longLinkNetwork() {
+        Network net = org.matsim.core.network.NetworkUtils.createNetwork();
+        var a = node(net, "a", 100, 100);
+        var b = node(net, "b", 5100, 100);
+        var c = node(net, "c", 100, 300);
+        var d = node(net, "d", 5100, 300);
+        link(net, "long", a, b, 5000);
+        link(net, "long_r", b, a, 5000);
+        link(net, "short", c, a, 200);
+        link(net, "a_c", a, c, 200);
+        link(net, "short2", d, b, 200);
+        link(net, "b_d", b, d, 200);
+        return net;
+    }
+
+    /** c (1000,1000) with in-links w_c (500 m, added first), n_c (500 m), a_c (1000 m) and out-links c_w, c_n. */
+    private static Network starNetwork() {
+        Network net = org.matsim.core.network.NetworkUtils.createNetwork();
+        var c = node(net, "c", 1000, 1000);
+        var w = node(net, "w", 500, 1000);
+        var n = node(net, "n", 1000, 1500);
+        var a = node(net, "a", 1900, 1000);
+        link(net, "w_c", w, c, 500);
+        link(net, "n_c", n, c, 500);
+        link(net, "a_c", a, c, 1000);
+        link(net, "c_w", c, w, 500);
+        link(net, "c_n", c, n, 500);
+        return net;
+    }
+
+    private static org.matsim.api.core.v01.network.Node node(Network net, String id, double x, double y) {
+        var node = net.getFactory().createNode(org.matsim.api.core.v01.Id.createNodeId(id), new Coord(x, y));
+        net.addNode(node);
+        return node;
+    }
+
+    private static void link(Network net, String id, org.matsim.api.core.v01.network.Node from,
+                             org.matsim.api.core.v01.network.Node to, double length) {
+        var l = net.getFactory().createLink(org.matsim.api.core.v01.Id.createLinkId(id), from, to);
+        l.setLength(length);
+        l.setFreespeed(13.9);
+        l.setCapacity(1800);
+        l.setNumberOfLanes(1);
+        l.setAllowedModes(Set.of("car", "drt"));
+        net.addLink(l);
+    }
+
+    private static Person personDeliveringAt(Population pop, Coord address) {
+        return pop.getPersons().values().stream()
+                .filter(p -> ((Activity) p.getSelectedPlan().getPlanElements().get(2)).getCoord().equals(address))
                 .findFirst().orElseThrow();
-        Activity depot = (Activity) shifted.getSelectedPlan().getPlanElements().get(0);
-        Activity door = (Activity) shifted.getSelectedPlan().getPlanElements().get(2);
-        assertEquals(depotLink.getId(), depot.getLinkId());
-        assertNotEquals(depot.getLinkId(), door.getLinkId(), "the router pair is no longer from == to");
-        // the reverse direction of the same street: 10 m from the door, sharing both nodes
-        assertEquals(depotLink.getToNode(), net.getLinks().get(door.getLinkId()).getFromNode());
-        assertEquals(depotLink.getFromNode(), net.getLinks().get(door.getLinkId()).getToNode());
+    }
+
+    private static String depotLinkOf(Person p) {
+        return ((Activity) p.getSelectedPlan().getPlanElements().get(0)).getLinkId().toString();
+    }
+
+    private static String doorLinkOf(Person p) {
+        return ((Activity) p.getSelectedPlan().getPlanElements().get(2)).getLinkId().toString();
+    }
+
+    /** The stop index in {@code parcel_<district>_<index>[_p<k>]}. */
+    private static int indexOf(Person p) {
+        String[] parts = p.getId().toString().split("_");
+        return Integer.parseInt(parts[parts.length - 1].startsWith("p") ? parts[parts.length - 2] : parts[parts.length - 1]);
     }
 
     @Test

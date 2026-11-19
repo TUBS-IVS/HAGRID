@@ -58,17 +58,22 @@ public final class PersonTypeDrtRoutingModule implements RoutingModule {
 
     private final RoutingModule passengerRouter;
     private final RoutingModule parcelLegRouter;
+    private final DvrpRoutingModule.AccessEgressFacilityFinder stopFinder;
     private final StopAccessFallbacks fallbacks;
 
     /**
      * @param passengerRouter the native {@link DvrpRoutingModule} over the virtual stops
      * @param parcelLegRouter the native main-leg router of the mode (the one inside {@code passengerRouter})
+     * @param stopFinder      the finder inside {@code passengerRouter}, asked again to tell the two
+     *                        no-route cases apart
      * @param fallbacks       the run's counter of passenger walk fallbacks
      */
     public PersonTypeDrtRoutingModule(RoutingModule passengerRouter, RoutingModule parcelLegRouter,
+                                      DvrpRoutingModule.AccessEgressFacilityFinder stopFinder,
                                       StopAccessFallbacks fallbacks) {
         this.passengerRouter = Objects.requireNonNull(passengerRouter, "passengerRouter");
         this.parcelLegRouter = Objects.requireNonNull(parcelLegRouter, "parcelLegRouter");
+        this.stopFinder = Objects.requireNonNull(stopFinder, "stopFinder");
         this.fallbacks = Objects.requireNonNull(fallbacks, "fallbacks");
     }
 
@@ -80,9 +85,19 @@ public final class PersonTypeDrtRoutingModule implements RoutingModule {
         }
         List<? extends PlanElement> trip = passengerRouter.calcRoute(request);
         if (trip == null && !ServiceWindowRoutingModule.isFeederCall(request)) {
-            fallbacks.record(request);
+            fallbacks.record(request, fallbackReason(request));
         }
         return trip;
+    }
+
+    /**
+     * The native module returns null in exactly two places ({@code DvrpRoutingModule.calcRoute}): the
+     * finder finds nothing (beyond the radius), or access and egress stop share a link. The finder is
+     * deterministic, so asking it again gives the case of the call just made.
+     */
+    private StopAccessFallbacks.Reason fallbackReason(RoutingRequest request) {
+        return stopFinder.findFacilities(request.getFromFacility(), request.getToFacility(), request.getAttributes())
+                .isEmpty() ? StopAccessFallbacks.Reason.BEYOND_RADIUS : StopAccessFallbacks.Reason.SAME_STOP;
     }
 
     private List<? extends PlanElement> parcelLeg(RoutingRequest request) {
@@ -111,12 +126,13 @@ public final class PersonTypeDrtRoutingModule implements RoutingModule {
         RoutingModule walk = injector.getInstance(Key.get(RoutingModule.class, Names.named(TransportMode.walk)));
         RoutingModule main = Objects.requireNonNull(stages.get(DvrpRoutingModuleProvider.Stage.MAIN),
                 "Main mode router must be explicitly bound");
+        DvrpRoutingModule.AccessEgressFacilityFinder finder = injector.getInstance(
+                Key.get(DvrpRoutingModule.AccessEgressFacilityFinder.class, DvrpModes.mode(mode)));
         DvrpRoutingModule passenger = new DvrpRoutingModule(main,
                 stages.getOrDefault(DvrpRoutingModuleProvider.Stage.ACCESS, walk),
                 stages.getOrDefault(DvrpRoutingModuleProvider.Stage.EGRESS, walk),
-                injector.getInstance(Key.get(DvrpRoutingModule.AccessEgressFacilityFinder.class, DvrpModes.mode(mode))),
-                mode, injector.getInstance(TimeInterpretation.class));
-        return new PersonTypeDrtRoutingModule(passenger, main,
+                finder, mode, injector.getInstance(TimeInterpretation.class));
+        return new PersonTypeDrtRoutingModule(passenger, main, finder,
                 injector.getInstance(Key.get(StopAccessFallbacks.class, DvrpModes.mode(mode))));
     }
 

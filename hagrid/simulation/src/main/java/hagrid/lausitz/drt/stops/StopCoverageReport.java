@@ -50,11 +50,14 @@ public final class StopCoverageReport {
     public static final double RADIUS_MARGIN_M = 50.0;
 
     /**
-     * @param requiredPaxMaxWalkM ceil(largest distance) + {@link #RADIUS_MARGIN_M}
+     * @param requiredPaxMaxWalkM ceil(largest in-area distance) + {@link #RADIUS_MARGIN_M}, independent of the
+     *                            configured radius (one Prepare pass gives the v2 radius, review M5)
+     * @param activitiesOutOfArea activities of the reported persons outside the area (not in the rule for R)
+     * @param outOfAreaWithinRouterRadius of those, within the configured radius of a stop
      */
     public record Summary(int activitiesInArea, int withinPlacementTarget, int withinRouterRadius,
                           int beyondRouterRadius, double maxDistanceM, double requiredPaxMaxWalkM,
-                          int gapLinks, int gapStreets) {
+                          int gapLinks, int gapStreets, int activitiesOutOfArea, int outOfAreaWithinRouterRadius) {
     }
 
     private record Row(String person, int actIndex, String type, Coord coord, double distance, String stop) {
@@ -90,6 +93,10 @@ public final class StopCoverageReport {
 
         List<Row> rows = new ArrayList<>();
         int withoutCoord = 0;
+        // activities of the clipped persons outside the area: R applies to them too (review M4); not part
+        // of the in-area rule for R
+        int outOfArea = 0;
+        int outOfAreaWithinRadius = 0;
         List<Person> persons = new ArrayList<>(population.getPersons().values());
         persons.sort(Comparator.comparing(p -> p.getId().toString()));
         for (Person person : persons) {
@@ -110,10 +117,14 @@ public final class StopCoverageReport {
                     withoutCoord++;
                     continue;
                 }
+                TransitStopFacility nearest = tree.getClosest(c.getX(), c.getY());
                 if (!inArea.contains(gf.createPoint(new Coordinate(c.getX(), c.getY())))) {
+                    outOfArea++;
+                    if (CoordUtils.calcEuclideanDistance(c, nearest.getCoord()) <= paxMaxWalkM) {
+                        outOfAreaWithinRadius++;
+                    }
                     continue;
                 }
-                TransitStopFacility nearest = tree.getClosest(c.getX(), c.getY());
                 rows.add(new Row(person.getId().toString(), index, act.getType(), c,
                         CoordUtils.calcEuclideanDistance(c, nearest.getCoord()), nearest.getId().toString()));
             }
@@ -127,7 +138,7 @@ public final class StopCoverageReport {
         double required = Math.ceil(max) + RADIUS_MARGIN_M;
         int gapLinks = stops.gaps().size();
         Summary s = new Summary(rows.size(), within150, withinRadius, rows.size() - withinRadius, max, required,
-                gapLinks, stops.gapStreets());
+                gapLinks, stops.gapStreets(), outOfArea, outOfAreaWithinRadius);
 
         List<String> summary = new ArrayList<>();
         summary.add("metric;value");
@@ -140,6 +151,9 @@ public final class StopCoverageReport {
         summary.add("within_router_radius;" + withinRadius);
         summary.add("share_within_router_radius;" + fmt(share(withinRadius, rows.size())));
         summary.add("beyond_router_radius;" + s.beyondRouterRadius());
+        summary.add("activities_out_of_area;" + outOfArea);
+        summary.add("out_of_area_within_router_radius;" + outOfAreaWithinRadius);
+        summary.add("share_out_of_area_within_router_radius;" + fmt(share(outOfAreaWithinRadius, outOfArea)));
         summary.add("distance_p50_m;" + fmt(quantile(d, 0.50)));
         summary.add("distance_p95_m;" + fmt(quantile(d, 0.95)));
         summary.add("distance_p99_m;" + fmt(quantile(d, 0.99)));
@@ -149,6 +163,7 @@ public final class StopCoverageReport {
         summary.add("stops_intersection;" + stops.intersectionStops());
         summary.add("stops_bus_own;" + stops.busStopsNew());
         summary.add("bus_stops_merged;" + stops.busStopsMerged());
+        summary.add("bus_stops_skipped_ineligible_link;" + stops.busStopsSkippedIneligible());
         summary.add("stops_fill;" + stops.fillStops());
         summary.add("gap_links;" + gapLinks);
         summary.add("gap_streets;" + stops.gapStreets());
@@ -180,9 +195,11 @@ public final class StopCoverageReport {
             throw new UncheckedIOException("Cannot write the stop coverage report " + out, e);
         }
         LOG.info("Stop coverage: {} activities in the area, {} within {} m ({}), {} within drtPaxMaxWalkM={} m ({}),"
-                        + " max {} m -> required drtPaxMaxWalkM {} m; {} gap links ({} streets) -> {}",
+                        + " max {} m -> required drtPaxMaxWalkM {} m; out of the area {} activities, {} of them within"
+                        + " drtPaxMaxWalkM; {} gap links ({} streets) -> {}",
                 rows.size(), within150, target, fmt(share(within150, rows.size())), withinRadius, paxMaxWalkM,
-                fmt(share(withinRadius, rows.size())), fmt(max), required, gapLinks, stops.gapStreets(), out);
+                fmt(share(withinRadius, rows.size())), fmt(max), required, outOfArea, outOfAreaWithinRadius,
+                gapLinks, stops.gapStreets(), out);
         if (s.beyondRouterRadius() > 0) {
             LOG.warn("Stop coverage: {} activities in the area lie beyond drtPaxMaxWalkM={} m (largest {} m): a drt trip"
                             + " from or to them gets the walk fallback (counted per iteration in"
