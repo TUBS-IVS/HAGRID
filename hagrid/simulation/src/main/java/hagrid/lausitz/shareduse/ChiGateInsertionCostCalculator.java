@@ -2,14 +2,20 @@ package hagrid.lausitz.shareduse;
 
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.population.Person;
+import org.matsim.contrib.drt.optimizer.VehicleEntry;
 import org.matsim.contrib.drt.optimizer.insertion.InsertionCostCalculator;
 import org.matsim.contrib.drt.optimizer.insertion.InsertionGenerator.Insertion;
+import org.matsim.contrib.drt.optimizer.insertion.InsertionGenerator.InsertionPoint;
 import org.matsim.contrib.drt.optimizer.insertion.InsertionDetourTimeCalculator.DetourTimeInfo;
 import org.matsim.contrib.drt.passenger.DrtRequest;
+import org.matsim.contrib.drt.schedule.DrtStopTask;
+import org.matsim.contrib.drt.stops.StopTimeCalculator;
 import org.matsim.contrib.dvrp.load.DvrpLoad;
 import org.matsim.contrib.dvrp.load.DvrpLoadType;
 
 import java.util.Objects;
+
+import static org.matsim.contrib.drt.schedule.DrtTaskBaseType.STOP;
 
 /**
  * Step-C static acceptance gate (spec §4.2): a PARCEL insertion whose DETOUR-ONLY
@@ -65,6 +71,17 @@ import java.util.Objects;
  * 2026-08-13 ({@code chid600w21}, {@code chid600det}) admitted parcels under the summed
  * form and are not comparable with later ones.
  *
+ * <p><b>{@code chiGateForm} (rev. 2026-11-19, spec 2026-11-17 section 4.13 SU-01).</b> The per-leg form
+ * above is {@code chiGateForm=legs}, the default and the state before the key. Two defects remain in it:
+ * it subtracts the NOMINAL own dwell, although a docked stop grows only by the actual increment (with
+ * parallel loading often 0 s, so up to 60 s of driving read as dwell), and in the "dropoff directly after
+ * pickup" branch MATSim books the whole replaced drive on the pickup leg, so the per-leg clamp reads a
+ * true 60 s detour as 660 s. {@code chiGateForm=marginal} gates on {@link #marginalSeconds} instead: the
+ * whole insertion's added time minus the ACTUAL dwell change of the touched stops, from the simulation's
+ * own stop-time calculator. Under {@code marginal} the recorded detour ({@link ChiGateStats}) is that
+ * value, and evaluations where the two forms differ by more than 60 s are counted
+ * ({@code chi_form_divergence_over_60s}).
+ *
  * <p><b>Hard-closed mode: χ &lt; 0.</b> Under detour-only semantics χ=0 no longer
  * guarantees zero deliveries (a zero-detour piggyback insertion passes), so the
  * Task-10 leakage probe needs an explicit closed mode: any negative χ (canonically
@@ -102,6 +119,10 @@ public final class ChiGateInsertionCostCalculator implements InsertionCostCalcul
     private final int parcelDimensionIndex;
     private final double minStopDurationSeconds;
     private final ChiGateStats stats;
+    /** Runner key {@code chiGateForm}: which time loss is compared with χ (see {@link #marginalSeconds}). */
+    private final ChiGateForm form;
+    /** {@code marginal} only: the simulation's own stop-time calculator; null under {@code legs}. */
+    private final StopTimeCalculator stopTimes;
 
     /**
      * @param stats where this gate records its evaluations: the shared controller-scope
@@ -118,6 +139,24 @@ public final class ChiGateInsertionCostCalculator implements InsertionCostCalcul
     public ChiGateInsertionCostCalculator(InsertionCostCalculator delegate, double chiThreshold,
                                           DvrpLoadType loadType, double minStopDurationSeconds,
                                           ChiGateStats stats) {
+        this(delegate, chiThreshold, loadType, minStopDurationSeconds, stats, ChiGateForm.LEGS, null);
+    }
+
+    /**
+     * @param form      runner key {@code chiGateForm}; {@link ChiGateForm#LEGS} is the state before it
+     * @param stopTimes {@code marginal}: the modal {@link StopTimeCalculator} the simulation itself uses
+     *                  (the one MATSim's {@code InsertionDetourTimeCalculator} priced this candidate
+     *                  with), so the subtracted dwell change is the one the schedule will contain;
+     *                  ignored (may be null) under {@code legs}
+     */
+    public ChiGateInsertionCostCalculator(InsertionCostCalculator delegate, double chiThreshold,
+                                          DvrpLoadType loadType, double minStopDurationSeconds,
+                                          ChiGateStats stats, ChiGateForm form, StopTimeCalculator stopTimes) {
+        this.form = Objects.requireNonNull(form, "form");
+        if (form == ChiGateForm.MARGINAL) {
+            Objects.requireNonNull(stopTimes, "chiGateForm=marginal needs the simulation's StopTimeCalculator");
+        }
+        this.stopTimes = stopTimes;
         this.delegate = delegate;
         this.chiThreshold = chiThreshold;
         this.minStopDurationSeconds = minStopDurationSeconds;
@@ -177,6 +216,13 @@ public final class ChiGateInsertionCostCalculator implements InsertionCostCalcul
         // boards, so the vehicle trajectory is the pure pax one).
         // See ChiGateStats#recordEvaluation for what this does and does not prove.
         double detourOnly = detourOnlySeconds(detourTimeInfo, parcels);
+        if (form == ChiGateForm.MARGINAL) {
+            double marginal = marginalSeconds(drtRequest, insertion, detourTimeInfo);
+            if (Math.abs(marginal - detourOnly) > ChiGateStats.FORM_DIVERGENCE_THRESHOLD_S) {
+                stats.recordFormDivergence();
+            }
+            detourOnly = marginal;
+        }
         stats.recordEvaluation(parcelPerson, parcels, detourOnly);
         if (chiThreshold < 0) {
             stats.recordBlocked(parcelPerson);
@@ -248,5 +294,76 @@ public final class ChiGateInsertionCostCalculator implements InsertionCostCalcul
     private double ownDropoffSeconds(int parcels) {
         return parcels <= 0 ? 0.0
                 : Math.max(SharedUse.segmentDwellSeconds(parcels), minStopDurationSeconds);
+    }
+
+    // ---- chiGateForm=marginal (spec 2026-11-17 section 4.13 SU-01) ------------------------------
+
+    /**
+     * The {@code marginal} form: the added time of the WHOLE insertion
+     * ({@link DetourTimeInfo#getTotalTimeLoss()}) minus the ACTUAL change of the stop durations of the
+     * stops it touches, clamped once at 0 - i.e. the drive time the insertion adds.
+     *
+     * <p>The dwell change is recomputed with the simulation's own stop-time calculator, branch by branch
+     * exactly as MATSim's {@code InsertionDetourTimeCalculator} (drt 2025.0) priced the candidate, from the
+     * stop contents BEFORE the insertion (nothing is written; the calculator is stateless):
+     * <ul>
+     *   <li>docked at a planned stop (same link, index &gt; 0): {@code updateEndTime(stop, stop.begin) -
+     *       stop.end};</li>
+     *   <li>docked at the running stop (index 0, start task a stop): {@code updateEndTime(stop, createTime)
+     *       - stop.end};</li>
+     *   <li>new stop: its own duration {@code initEndTime(t) - t} - for the pickup at an arrival time the
+     *       cost calculator does not see, which is exact because every 1c calculator's
+     *       {@code initEndTime} is {@code t + duration(request)} (MATSim's parallel/minimum-duration
+     *       rules, {@link ParcelFloorStopTimeCalculator}, {@link SharedUseStopTimeCalculator}); for the
+     *       dropoff at MATSim's arrival time {@code dropoffDetourInfo.arrivalTime};</li>
+     *   <li>dropoff docked at a planned stop: MATSim's own {@code additionalStopDuration}, the change of
+     *       that stop's duration after the pickup loss has shifted it;</li>
+     *   <li>"dropoff directly after pickup" (pickup index == dropoff index): the dropoff is always a new
+     *       stop. This is the branch the per-leg form gets wrong: MATSim books the whole replaced drive
+     *       on the pickup leg, which the per-leg clamp then throws away.</li>
+     * </ul>
+     * What is left of the total is the drive terms only ({@code toPickup + fromPickup - replaced} and
+     * the dropoff analogue), so a piggyback credit can neither hide driving (the nominal-dwell defect of
+     * the summed form, METHODS-LOG 2.35) nor inflate it (the per-leg clamp).
+     */
+    double marginalSeconds(DrtRequest request, Insertion insertion, DetourTimeInfo info) {
+        Objects.requireNonNull(insertion, "chiGateForm=marginal needs the insertion");
+        double dwellChange = pickupDwellChange(request, insertion, info) + dropoffDwellChange(request, insertion, info);
+        return Math.max(0.0, info.getTotalTimeLoss() - dwellChange);
+    }
+
+    private double pickupDwellChange(DrtRequest request, Insertion insertion, DetourTimeInfo info) {
+        VehicleEntry entry = insertion.vehicleEntry;
+        InsertionPoint pickup = insertion.pickup;
+        if (pickup.newWaypoint.getLink() == pickup.previousWaypoint.getLink()) {
+            DrtStopTask stop = stopIfSameLinkAsPrevious(entry, pickup.index);
+            if (stop != null) {
+                double insertionTime = pickup.index > 0 ? stop.getBeginTime() : entry.createTime;
+                return stopTimes.updateEndTimeForPickup(entry.vehicle, stop, insertionTime, request) - stop.getEndTime();
+            }
+        }
+        double begin = pickup.previousWaypoint.getDepartureTime();
+        return stopTimes.initEndTimeForPickup(entry.vehicle, begin, request) - begin;
+    }
+
+    private double dropoffDwellChange(DrtRequest request, Insertion insertion, DetourTimeInfo info) {
+        VehicleEntry entry = insertion.vehicleEntry;
+        InsertionPoint dropoff = insertion.dropoff;
+        double arrival = info.dropoffDetourInfo.arrivalTime;
+        boolean followsPickup = insertion.pickup.index == dropoff.index;
+        if (!followsPickup && dropoff.newWaypoint.getLink() == dropoff.previousWaypoint.getLink()) {
+            DrtStopTask stop = stopIfSameLinkAsPrevious(entry, dropoff.index);
+            double departure = stopTimes.updateEndTimeForDropoff(entry.vehicle, stop, arrival, request);
+            return departure - arrival - (stop.getEndTime() - stop.getBeginTime());
+        }
+        return stopTimes.initEndTimeForDropoff(entry.vehicle, arrival, request) - arrival;
+    }
+
+    /** MATSim's {@code findStopTaskIfSameLinkAsPrevious}: the running or planned stop before index, or null. */
+    private static DrtStopTask stopIfSameLinkAsPrevious(VehicleEntry entry, int index) {
+        if (index == 0) {
+            return entry.start.task.filter(STOP::isBaseTypeOf).map(DrtStopTask.class::cast).orElse(null);
+        }
+        return entry.stops.get(index - 1).task;
     }
 }

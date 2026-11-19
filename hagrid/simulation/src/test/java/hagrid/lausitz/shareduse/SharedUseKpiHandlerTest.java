@@ -540,6 +540,37 @@ class SharedUseKpiHandlerTest {
         assertThat(rowByName.get("segments_window_expired_chi_blocked")).isEqualTo("1");
     }
 
+    @Test
+    @DisplayName("SU-01: chi_form_divergence_over_60s is written under chiGateForm=marginal only")
+    void formDivergenceColumnOnlyUnderMarginal() throws Exception {
+        Population population = PopulationUtils.createPopulation(ConfigUtils.createConfig());
+        Person parcel = personWithWindow(population, "parcel_dhl_1_B2C", 2, "DOOR", 45000.0);
+        Path dir = Path.of(utils.getOutputDirectory());
+
+        ChiGateStats marginal = ChiGateStats.withFormDivergence();
+        SharedUseKpiHandler on = new SharedUseKpiHandler(population, controlerIO(), marginal);
+        on.handleEvent(submitted(1000.0, Id.create("e", Request.class), parcel.getId()));
+        marginal.recordFormDivergence();
+        marginal.recordFormDivergence();
+        on.writeCsv(dir.resolve("on.csv"));
+        on.appendIterationRow(3, dir.resolve("on_iters.csv"));
+        assertThat(readCsv(dir.resolve("on.csv")).get("chi_form_divergence_over_60s")).isEqualTo("2");
+        List<String> onLines = Files.readAllLines(dir.resolve("on_iters.csv"), StandardCharsets.UTF_8);
+        assertThat(onLines.get(0)).isEqualTo(SharedUseKpiHandler.ITERATIONS_HEADER + ";chi_form_divergence_over_60s");
+        assertThat(onLines.get(1)).endsWith(";2");
+        assertThat(onLines.get(1).split(";")).hasSameSizeAs(onLines.get(0).split(";"));
+
+        // legs (default): byte-identical to before the key - no metric row, no column
+        ChiGateStats legs = new ChiGateStats();
+        SharedUseKpiHandler off = new SharedUseKpiHandler(population, controlerIO(), legs);
+        off.handleEvent(submitted(1000.0, Id.create("e", Request.class), parcel.getId()));
+        off.writeCsv(dir.resolve("off.csv"));
+        off.appendIterationRow(3, dir.resolve("off_iters.csv"));
+        assertThat(readCsv(dir.resolve("off.csv"))).doesNotContainKey("chi_form_divergence_over_60s");
+        assertThat(Files.readAllLines(dir.resolve("off_iters.csv"), StandardCharsets.UTF_8).get(0))
+                .isEqualTo(SharedUseKpiHandler.ITERATIONS_HEADER);
+    }
+
     // ---- detour distribution (2026-08-10, METHODS-LOG 2.31) -----------------
 
     @Test

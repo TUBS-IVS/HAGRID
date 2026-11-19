@@ -48,7 +48,8 @@ import java.util.Map;
  *       {@link SharedUse#PARCEL_STOP_FLOOR_S}: on every stop ({@link MinimumStopDurationAdapter},
  *       mirroring the native prebooking branch of {@code DrtModeModule}) under
  *       {@code paxStopTimes=legacy}, on parcel stops only ({@link ParcelFloorStopTimeCalculator})
- *       under {@code harmann};</li>
+ *       under {@code harmann}; with {@code depotLoading=additive} the parallel calculator is replaced by
+ *       {@link SharedUseStopTimeCalculator} (segments at one depot stop load one after the other);</li>
  *   <li>{@link DvrpLoadFromFleet} — gives every vehicle {@link SharedUse#PARCEL_SLOTS}
  *       parcel slots in addition to the fleet-XML seat scalar (the default fleet
  *       loader would leave {@code "parcels"} at 0);</li>
@@ -73,17 +74,44 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
     private final double chiThreshold;
     /** Runner key {@code paxStopTimes} (spec 2026-11-17 section 4.4): the passenger side of the stop times. */
     private final PaxStopTimes paxStopTimes;
+    /** Runner key {@code chiGateForm} (spec 2026-11-17 section 4.13 SU-01): per leg or marginal. */
+    private final ChiGateForm chiGateForm;
+    /** Runner key {@code depotLoading} (spec 2026-11-17 section 4.13 SU-03): parallel or additive. */
+    private final DepotLoading depotLoading;
 
     /** {@code paxStopTimes=legacy}: the state before the key. */
     public SharedUseModule(DrtConfigGroup drtCfg, double chiThreshold) {
         this(drtCfg, chiThreshold, PaxStopTimes.LEGACY);
     }
 
+    /** {@code chiGateForm=legs}, {@code depotLoading=parallel}: the state before those keys. */
     public SharedUseModule(DrtConfigGroup drtCfg, double chiThreshold, PaxStopTimes paxStopTimes) {
+        this(drtCfg, chiThreshold, paxStopTimes, ChiGateForm.LEGS, DepotLoading.PARALLEL);
+    }
+
+    public SharedUseModule(DrtConfigGroup drtCfg, double chiThreshold, PaxStopTimes paxStopTimes,
+                           ChiGateForm chiGateForm, DepotLoading depotLoading) {
         super(drtCfg.getMode());
         this.drtCfg = drtCfg;
         this.chiThreshold = chiThreshold;
         this.paxStopTimes = java.util.Objects.requireNonNull(paxStopTimes, "paxStopTimes");
+        this.chiGateForm = java.util.Objects.requireNonNull(chiGateForm, "chiGateForm");
+        this.depotLoading = java.util.Objects.requireNonNull(depotLoading, "depotLoading");
+    }
+
+    /** Runner key {@code paxStopTimes} this module was built with. */
+    public PaxStopTimes paxStopTimes() {
+        return paxStopTimes;
+    }
+
+    /** Runner key {@code chiGateForm} this module was built with. */
+    public ChiGateForm chiGateForm() {
+        return chiGateForm;
+    }
+
+    /** Runner key {@code depotLoading} this module was built with. */
+    public DepotLoading depotLoading() {
+        return depotLoading;
     }
 
     @Override
@@ -118,7 +146,13 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
         // the QSim child injector every iteration: counters living on the gate would be thrown
         // away before the KPI handler could read them. The gate writes, the handler reads and
         // resets — so both MUST receive this same instance.
-        bind(ChiGateStats.class).asEagerSingleton();
+        // chiGateForm=marginal additionally counts chi_form_divergence_over_60s; under legs the binding is
+        // the one from before the key, so a legs run writes exactly the files it wrote before.
+        if (chiGateForm == ChiGateForm.MARGINAL) {
+            bind(ChiGateStats.class).toInstance(ChiGateStats.withFormDivergence());
+        } else {
+            bind(ChiGateStats.class).asEagerSingleton();
+        }
 
         bind(SharedUseKpiHandler.class).asEagerSingleton();
         addEventHandlerBinding().to(SharedUseKpiHandler.class);
@@ -250,6 +284,17 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
      * keeps its 28 s / 18 s. The χ-gate ({@link #chiGate}) nets out the same floor.
      */
     StopTimeCalculator stopTimeCalculator(PassengerStopDurationProvider provider) {
+        if (depotLoading == DepotLoading.ADDITIVE) {
+            // SU-03: segments at one stop load one after the other (SharedUseStopTimeCalculator); the
+            // floor rules per paxStopTimes are the same as below.
+            SharedUseStopTimeCalculator additive = new SharedUseStopTimeCalculator(provider,
+                    SharedUse.PARCEL_STOP_FLOOR_S, true);
+            return switch (paxStopTimes) {
+                case LEGACY -> new MinimumStopDurationAdapter(additive, SharedUse.PARCEL_STOP_FLOOR_S);
+                case HARMANN -> additive;
+            };
+        }
+        // depotLoading=parallel: the B4 chain, object for object (byte-identical off state).
         ParallelStopTimeCalculator parallel = new ParallelStopTimeCalculator(provider);
         return switch (paxStopTimes) {
             case LEGACY -> new MinimumStopDurationAdapter(parallel, SharedUse.PARCEL_STOP_FLOOR_S);
@@ -267,17 +312,29 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
                         getter.getModal(CostCalculationStrategy.class),
                         drtCfg.addOrGetDrtOptimizationConstraintsParams()
                                 .addOrGetDefaultDrtOptimizationConstraintsSet()),
-                getter.getModal(DvrpLoadType.class), stats);
+                getter.getModal(DvrpLoadType.class), stats,
+                // marginal: the modal StopTimeCalculator bound above - the one MATSim's insertion search
+                // prices the candidates with - so the netted dwell change is the schedule's own
+                chiGateForm == ChiGateForm.MARGINAL ? getter.getModal(StopTimeCalculator.class) : null);
     }
 
-    /** The χ-gate around {@code delegate}; package-private so a test can check its floor per setting. */
+    /** The χ-gate around {@code delegate} under {@code chiGateForm=legs} (no stop-time calculator needed). */
     ChiGateInsertionCostCalculator chiGate(InsertionCostCalculator delegate, DvrpLoadType loadType,
                                            ChiGateStats stats) {
+        return chiGate(delegate, loadType, stats, null);
+    }
+
+    /**
+     * The χ-gate around {@code delegate}; package-private so a test can check its floor per setting.
+     * {@code stopTimes} is required under {@code chiGateForm=marginal}, ignored under {@code legs}.
+     */
+    ChiGateInsertionCostCalculator chiGate(InsertionCostCalculator delegate, DvrpLoadType loadType,
+                                           ChiGateStats stats, StopTimeCalculator stopTimes) {
         // The SAME floor the stop-time calculator above applies to parcel stops, from the one
         // constant. NOT drtCfg.getStopDuration(): under paxStopTimes=harmann that is the 28 s
         // passenger boarding time, and the gate would silently net a dwell the schedule never
         // contained (spec 2026-11-17 section 4.4).
         return new ChiGateInsertionCostCalculator(delegate, chiThreshold, loadType,
-                SharedUse.PARCEL_STOP_FLOOR_S, stats);
+                SharedUse.PARCEL_STOP_FLOOR_S, stats, chiGateForm, stopTimes);
     }
 }

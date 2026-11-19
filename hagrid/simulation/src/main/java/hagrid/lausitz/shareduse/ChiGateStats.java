@@ -42,6 +42,10 @@ import java.util.concurrent.atomic.AtomicLong;
  *       {@code segments_window_expired}, χ is implicated (necessary, not sufficient — a
  *       segment can be blocked once early and later fail for an unrelated reason).</li>
  * </ul>
+ * Under {@code chiGateForm=marginal} only (spec 2026-11-17 section 4.13 SU-01; instance from
+ * {@link #withFormDivergence()}) a fourth: {@code chi_form_divergence_over_60s}, the exact-stage
+ * evaluations whose per-leg and marginal values differ by more than 60 s - an evaluation counter like
+ * the attempts. Under {@code legs} it is neither kept nor written.
  *
  * <p><b>Keyed by parcel-person, not request id.</b> A parcel segment is a single-person
  * request and its request id is stable across retries, so either key works within an
@@ -90,7 +94,13 @@ public final class ChiGateStats {
      * A recorder that discards everything. For tests and for a gate whose record nobody reads;
      * production wiring uses {@link #prefilterRecorder()} for the pre-filter, not this.
      */
-    static final ChiGateStats NO_OP = new ChiGateStats(Role.NO_OP, null);
+    static final ChiGateStats NO_OP = new ChiGateStats(Role.NO_OP, null, false);
+
+    /**
+     * Spec 2026-11-17 section 4.13 SU-01: the gap between the per-leg form ({@code chiGateForm=legs}) and
+     * the marginal form ({@code marginal}) above which an evaluation counts as divergent.
+     */
+    static final double FORM_DIVERGENCE_THRESHOLD_S = 60.0;
 
     /** Which stage this instance records for; see the class doc, "Which stage feeds which counter". */
     private enum Role { RECORDING, PREFILTER, NO_OP }
@@ -100,19 +110,34 @@ public final class ChiGateStats {
     private final ChiGateStats target;
     /** For RECORDING: its pre-filter view, created once so every QSim reuses it. */
     private final ChiGateStats prefilter;
+    /**
+     * Whether {@code chi_form_divergence_over_60s} is kept and written ({@code chiGateForm=marginal}
+     * only, so a {@code legs} run writes exactly the files it wrote before the key).
+     */
+    private final boolean tracksFormDivergence;
     private final AtomicLong blockedAttempts = new AtomicLong();
+    private final AtomicLong formDivergence = new AtomicLong();
     private final Set<Id<Person>> blockedSegments = ConcurrentHashMap.newKeySet();
     private final Map<Id<Person>, SegmentDetour> detourBySegment = new ConcurrentHashMap<>();
 
-    /** The recording instance; Guice builds the controller-scope singleton through this. */
+    /** The recording instance; Guice builds the controller-scope singleton through this ({@code legs}). */
     public ChiGateStats() {
-        this(Role.RECORDING, null);
+        this(Role.RECORDING, null, false);
     }
 
-    private ChiGateStats(Role role, ChiGateStats target) {
+    /**
+     * The recording instance under {@code chiGateForm=marginal}: additionally counts
+     * {@code chi_form_divergence_over_60s} (see {@link #recordFormDivergence()}).
+     */
+    static ChiGateStats withFormDivergence() {
+        return new ChiGateStats(Role.RECORDING, null, true);
+    }
+
+    private ChiGateStats(Role role, ChiGateStats target, boolean tracksFormDivergence) {
         this.role = role;
         this.target = target;
-        this.prefilter = role == Role.RECORDING ? new ChiGateStats(Role.PREFILTER, this) : null;
+        this.tracksFormDivergence = tracksFormDivergence;
+        this.prefilter = role == Role.RECORDING ? new ChiGateStats(Role.PREFILTER, this, false) : null;
     }
 
     /**
@@ -245,6 +270,28 @@ public final class ChiGateStats {
         return blockedAttempts.get();
     }
 
+    /**
+     * Called by the {@code marginal} gate on an evaluation whose per-leg value and marginal value differ
+     * by more than {@link #FORM_DIVERGENCE_THRESHOLD_S} (spec 2026-11-17 section 4.13 SU-01: names the
+     * effect of the form change on the v1 numbers). An EVALUATION counter like
+     * {@code chi_blocked_insertion_attempts}, exact stage only: the pre-filter and {@link #NO_OP} drop it.
+     */
+    void recordFormDivergence() {
+        if (role == Role.RECORDING) {
+            formDivergence.incrementAndGet();
+        }
+    }
+
+    /** {@code chi_form_divergence_over_60s} of this iteration. */
+    long formDivergenceOver60s() {
+        return formDivergence.get();
+    }
+
+    /** Whether {@code chi_form_divergence_over_60s} is written ({@code chiGateForm=marginal}). */
+    boolean tracksFormDivergence() {
+        return tracksFormDivergence;
+    }
+
     int blockedSegmentCount() {
         return blockedSegments.size();
     }
@@ -262,6 +309,7 @@ public final class ChiGateStats {
      */
     void reset() {
         blockedAttempts.set(0);
+        formDivergence.set(0);
         blockedSegments.clear();
         detourBySegment.clear();
     }

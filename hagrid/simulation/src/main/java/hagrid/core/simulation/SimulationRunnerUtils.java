@@ -162,7 +162,8 @@ public final class SimulationRunnerUtils {
             "writeDashboard", "drtThreads", "incomeDependentMoney", "rideCongested",
             "accessEgressNative", "ptBus", "drtFare", "drtFareBSurchargeEur", "drtAscOffset",
             "parcelFareExempt", "paxStopTimes", "drtMaxDetourAlpha", "drtMaxAbsoluteDetourS",
-            "drtMaxPickupDelayS", "drtRequestOpen", "drtLastPickup", "drtStops", "drtPaxMaxWalkM");
+            "drtMaxPickupDelayS", "drtRequestOpen", "drtLastPickup", "drtStops", "drtPaxMaxWalkM",
+            "chiGateForm", "depotLoading");
 
     /**
      * The passenger-side switch modules of a DRT run, added right after
@@ -209,6 +210,19 @@ public final class SimulationRunnerUtils {
             java.util.function.Consumer<org.matsim.core.controler.AbstractModule> addOverridingModule,
             HAGRIDSimulationConfig cfg, boolean sharedUse) {
         installPassengerSwitchModules(config, addOverridingModule, cfg, sharedUse, hagrid.lausitz.drt.ServiceWindow.OFF);
+    }
+
+    /**
+     * The 1c {@code SharedUseModule} of a drt_shareduse run with its runner keys: {@code chiThreshold},
+     * {@code paxStopTimes}, {@code chiGateForm} and {@code depotLoading} (spec 2026-11-17 sections 4.4,
+     * 4.13). A seam so a test can check that every key reaches the module.
+     */
+    static hagrid.lausitz.shareduse.SharedUseModule sharedUseModule(
+            org.matsim.contrib.drt.run.DrtConfigGroup drtCfg, HAGRIDSimulationConfig cfg) {
+        return new hagrid.lausitz.shareduse.SharedUseModule(drtCfg, cfg.getChiThreshold(),
+                hagrid.lausitz.drt.PaxStopTimes.fromKey(cfg.getPaxStopTimes()),
+                hagrid.lausitz.shareduse.ChiGateForm.fromKey(cfg.getChiGateForm()),
+                hagrid.lausitz.shareduse.DepotLoading.fromKey(cfg.getDepotLoading()));
     }
 
     private static String unknownKeyMessage(String key) {
@@ -343,6 +357,12 @@ public final class SimulationRunnerUtils {
                 ? finiteNonNegDouble(map.get("drtPaxMaxWalkM"), "drtPaxMaxWalkM")
                 : hagrid.lausitz.drt.stops.DrtStops.PAX_MAX_WALK_UNSET;
         hagrid.lausitz.drt.stops.DrtStops.checkKeys(drtStops, drtPaxMaxWalkM);
+        // 1c chi gate and depot loading (spec 2026-11-17 section 4.13 SU-01, SU-03). Defaults legs / parallel
+        // = the state before the keys; drt_shareduse only (checked below).
+        String chiGateForm = hagrid.lausitz.shareduse.ChiGateForm.fromKey(
+                map.getOrDefault("chiGateForm", "legs")).key();
+        String depotLoading = hagrid.lausitz.shareduse.DepotLoading.fromKey(
+                map.getOrDefault("depotLoading", "parallel")).key();
         boolean drtWithFreight = bool(map.getOrDefault("freight", "true"), "freight");
         boolean kpiDashboard = bool(map.getOrDefault("kpiDashboard", "true"), "kpiDashboard");
         // chi-gate threshold (seconds): max acceptable DRIVE-only added vehicle time per parcel
@@ -451,6 +471,21 @@ public final class SimulationRunnerUtils {
                             + " in the tag, e.g. tag=chi600, tag=chi0noparcels or tag=depot3.");
         }
 
+        // chiGateForm / depotLoading act on the 1c chi gate and stop-time calculator (SharedUseModule) only;
+        // set to a non-default elsewhere they would be recorded without any effect, so they are rejected
+        // (the defaults stay accepted, as for the passenger switches below).
+        if (!isSharedUse) {
+            for (Map.Entry<String, Boolean> sw : List.of(
+                    Map.entry("chiGateForm", !chiGateForm.equals("legs")),
+                    Map.entry("depotLoading", !depotLoading.equals("parallel")))) {
+                if (sw.getValue()) {
+                    throw new IllegalArgumentException(sw.getKey() + "=" + map.get(sw.getKey())
+                            + " has no effect on concept '" + concept + "': it acts on the 1c parcel"
+                            + " insertion of drt_sharedUse only. Remove the key.");
+                }
+            }
+        }
+
         // Lausitz-bound concepts (all DRT scenarios + LMD_BASELINE) require LAUSITZ_HOYERSWERDA.
         boolean requiresLausitz;
         try {
@@ -533,7 +568,7 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={}",
+        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
@@ -541,7 +576,7 @@ public final class SimulationRunnerUtils {
                 incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
-                drtStops, Double.isNaN(drtPaxMaxWalkM) ? "(unset)" : drtPaxMaxWalkM);
+                drtStops, Double.isNaN(drtPaxMaxWalkM) ? "(unset)" : drtPaxMaxWalkM, chiGateForm, depotLoading);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
@@ -552,7 +587,7 @@ public final class SimulationRunnerUtils {
                 incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
-                drtStops, drtPaxMaxWalkM);
+                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -748,8 +783,6 @@ public final class SimulationRunnerUtils {
                     window.homingStart(), perDepotCapacity,
                     hagrid.lausitz.drt.DrtConfigComposer.DEMAND_ESTIMATION_PERIOD_S,
                     hagrid.lausitz.drt.fare.DrtFareSettings.of(cfg), window);
-            hagrid.lausitz.drt.PaxStopTimes paxStopTimes =
-                    hagrid.lausitz.drt.PaxStopTimes.fromKey(cfg.getPaxStopTimes());
             installPassengerSwitchModules(controler.getConfig(), controler::addOverridingModule, cfg, sharedUse,
                     window);
             hagrid.lausitz.simulation.SimEndRecorder simEnd =
@@ -766,8 +799,7 @@ public final class SimulationRunnerUtils {
                 org.matsim.contrib.drt.run.DrtConfigGroup drtCfg =
                         org.matsim.contrib.drt.run.MultiModeDrtConfigGroup.get(scenario.getConfig())
                                 .getModalElements().iterator().next();
-                controler.addOverridingModule(
-                        new hagrid.lausitz.shareduse.SharedUseModule(drtCfg, cfg.getChiThreshold(), paxStopTimes));
+                controler.addOverridingModule(sharedUseModule(drtCfg, cfg));
                 if (cfg.isNoParcels()) {
                     LOG.info("SHARED-USE run '{}' (DRT fleet {}, noParcels=true - 8-seat leakage "
                             + "control, module stack inert, chiThreshold={}s ignored).",
@@ -1142,6 +1174,15 @@ public final class SimulationRunnerUtils {
               chiThreshold   max added drive time per parcel insertion in seconds (default 600.0;
                              negative = gate closed, rejects every parcel)
               noParcels      true/false (default false) \u2014 reference run without parcel agents
+              chiGateForm    legs (default) / marginal \u2014 which parcel time loss is held against
+                             chiThreshold: legs = each leg minus the parcel's nominal own dwell,
+                             clamped per leg (the state before the key); marginal = the whole
+                             insertion's added time minus the ACTUAL change of the touched stops'
+                             durations (v2); marginal also writes chi_form_divergence_over_60s
+              depotLoading   parallel (default) / additive \u2014 depot loading of several parcel
+                             segments at one stop: parallel = the longest segment (the state before
+                             the key); additive = the segments one after the other, 30 s per parcel,
+                             at most 600 s per segment (v2); passenger times unchanged
 
             drt_modular (1d) only:
               idleThreshold        idle share of the fleet above which freight may be dispatched,

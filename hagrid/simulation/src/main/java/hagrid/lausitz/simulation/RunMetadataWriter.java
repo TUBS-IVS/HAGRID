@@ -120,6 +120,10 @@ public final class RunMetadataWriter {
         // finished run directory and its sweep coordinates (harmless defaults otherwise).
         m.put("chi_threshold", cfg.getChiThreshold());
         m.put("no_parcels", cfg.isNoParcels());
+        // 1c chi-gate form and depot loading (spec 2026-11-17 section 4.13 SU-01, SU-03): legs/parallel =
+        // the state before the keys; written for every scenario like chi_threshold (defaults elsewhere)
+        m.put("chi_gate_form", cfg.getChiGateForm());
+        m.put("depot_loading", cfg.getDepotLoading());
         // F3: the MATSim seed is a runner key (error-band replicates differ ONLY in it and
         // the tag) — persisting it lets sweep/error-band assembly bind replicates to seeds.
         m.put("matsim_seed", cfg.getSeed());

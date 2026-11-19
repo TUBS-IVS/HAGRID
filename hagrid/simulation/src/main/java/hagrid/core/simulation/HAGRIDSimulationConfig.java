@@ -201,6 +201,15 @@ public class HAGRIDSimulationConfig {
     private final double drtPaxMaxWalkM;
 
     /**
+     * Keys {@code chiGateForm} / {@code depotLoading} (spec 2026-11-17 section 4.13 SU-01, SU-03; see
+     * {@code hagrid.lausitz.shareduse.ChiGateForm} / {@code DepotLoading}), drt_shareduse only: {@code legs}
+     * / {@code parallel} (default, the state before the keys) or {@code marginal} / {@code additive}
+     * (canonical spelling).
+     */
+    private final String chiGateForm;
+    private final String depotLoading;
+
+    /**
      * The preprocessed bound and reserve of the operating window this run uses (window on only), set by
      * the runner from the inputs fingerprint ({@code ServiceWindow.boundsForRun}) and read by
      * {@code RunMetadataWriter}; null when off or not resolved yet.
@@ -871,8 +880,8 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the stop keys {@code drtStops} / {@code drtPaxMaxWalkM} (spec 2026-11-17 sections
-     * 4.3, 4.7, Teilplan B task B7).
+     * Adds the stop keys {@code drtStops} / {@code drtPaxMaxWalkM} (spec 2026-11-17 sections 4.3, 4.7,
+     * Teilplan B task B7); {@code chiGateForm=legs}, {@code depotLoading=parallel}.
      *
      * @param drtStops       {@code drtStops}: {@code door} (default) or {@code virtual}
      * @param drtPaxMaxWalkM {@code drtPaxMaxWalkM}: passenger router radius in m, required with
@@ -893,6 +902,43 @@ public class HAGRIDSimulationConfig {
                           double drtMaxDetourAlpha, double drtMaxAbsoluteDetourS, double drtMaxPickupDelayS,
                           double drtRequestOpenS, double drtLastPickupS,
                           String drtStops, double drtPaxMaxWalkM) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpenS, drtLastPickupS,
+                drtStops, drtPaxMaxWalkM,
+                hagrid.lausitz.shareduse.ChiGateForm.LEGS.key(), hagrid.lausitz.shareduse.DepotLoading.PARALLEL.key());
+    }
+
+    /**
+     * Fullest form: adds the 1c keys {@code chiGateForm} / {@code depotLoading} (spec 2026-11-17 section
+     * 4.13 SU-01, SU-03, Teilplan B task B9).
+     *
+     * @param chiGateForm  {@code chiGateForm}: {@code legs} (default) or {@code marginal}
+     * @param depotLoading {@code depotLoading}: {@code parallel} (default) or {@code additive}
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
+                          boolean rideCongested, boolean accessEgressNative, boolean ptBus,
+                          String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
+                          boolean parcelFareExempt, String paxStopTimes,
+                          double drtMaxDetourAlpha, double drtMaxAbsoluteDetourS, double drtMaxPickupDelayS,
+                          double drtRequestOpenS, double drtLastPickupS,
+                          String drtStops, double drtPaxMaxWalkM,
+                          String chiGateForm, String depotLoading) {
+        this.chiGateForm = hagrid.lausitz.shareduse.ChiGateForm.fromKey(chiGateForm).key();
+        this.depotLoading = hagrid.lausitz.shareduse.DepotLoading.fromKey(depotLoading).key();
         hagrid.lausitz.drt.stops.DrtStops.checkKeys(drtStops, drtPaxMaxWalkM);
         this.drtStops = hagrid.lausitz.drt.stops.DrtStops.fromKey(drtStops).key();
         this.drtPaxMaxWalkM = drtPaxMaxWalkM;
@@ -1315,6 +1361,16 @@ public class HAGRIDSimulationConfig {
     /** Key {@code drtLastPickup}: last admissible DRT departure / latest planned pickup; 86400 = default (off). */
     public double getDrtLastPickupS() {
         return drtLastPickupS;
+    }
+
+    /** Key {@code chiGateForm}: {@code legs} (default) or {@code marginal} (canonical spelling). */
+    public String getChiGateForm() {
+        return chiGateForm;
+    }
+
+    /** Key {@code depotLoading}: {@code parallel} (default) or {@code additive} (canonical spelling). */
+    public String getDepotLoading() {
+        return depotLoading;
     }
 
     /** Key {@code drtStops}: {@code door} (default) or {@code virtual} (canonical spelling). */
