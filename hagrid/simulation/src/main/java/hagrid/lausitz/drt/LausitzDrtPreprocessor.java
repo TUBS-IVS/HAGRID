@@ -140,6 +140,21 @@ public final class LausitzDrtPreprocessor {
                            String rawSchedule, String rawTransitVehicles,
                            String railScheduleOut, String railVehiclesOut,
                            int fleetSize, int capacity, double serviceBegin, double serviceEnd) {
+        run(rawNetwork, rawPlans, serviceAreaShp, depotCsv, drtNetworkOut, plansOut, fleetOut,
+                rawSchedule, rawTransitVehicles, railScheduleOut, railVehiclesOut,
+                fleetSize, capacity, serviceBegin, serviceEnd, false);
+    }
+
+    /**
+     * As the 15-arg overload; {@code ptBus} additionally keeps bus routes with a stop inside the
+     * service area in the filtered schedule (switch {@code ptBus}, spec 2026-11-17 section 4.1).
+     */
+    public static void run(String rawNetwork, String rawPlans, String serviceAreaShp, String depotCsv,
+                           String drtNetworkOut, String plansOut, String fleetOut,
+                           String rawSchedule, String rawTransitVehicles,
+                           String railScheduleOut, String railVehiclesOut,
+                           int fleetSize, int capacity, double serviceBegin, double serviceEnd,
+                           boolean ptBus) {
 
         // network + population + fleet exactly as before
         run(rawNetwork, rawPlans, serviceAreaShp, depotCsv, drtNetworkOut, plansOut, fleetOut,
@@ -147,7 +162,8 @@ public final class LausitzDrtPreprocessor {
 
         // rail-only transit artifacts (skip if no schedule supplied — DRT-only path)
         if (rawSchedule != null && !rawSchedule.isBlank()) {
-            RailScheduleFilter.run(rawSchedule, rawTransitVehicles, railScheduleOut, railVehiclesOut);
+            RailScheduleFilter.run(rawSchedule, rawTransitVehicles, railScheduleOut, railVehiclesOut,
+                    ptBus ? serviceAreaShp : null);
         }
     }
 
@@ -193,7 +209,8 @@ public final class LausitzDrtPreprocessor {
                 cfg.getFleetSize(),
                 capacity,
                 0.0,
-                86400.0
+                86400.0,
+                cfg.isPtBus()
         );
 
         // Shared-Use only: inject the parcel subpopulation into the just-written, person-only

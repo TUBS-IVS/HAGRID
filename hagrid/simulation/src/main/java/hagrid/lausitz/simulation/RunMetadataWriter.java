@@ -92,6 +92,7 @@ public final class RunMetadataWriter {
         m.put("income_reference", cfg.getIncomeReference());
         m.put("ride_congested", cfg.isDrtScenario() ? cfg.isRideCongested() : null);
         m.put("access_egress_native", cfg.isDrtScenario() ? cfg.isAccessEgressNative() : null);
+        m.put("pt_bus", cfg.isDrtScenario() ? cfg.isPtBus() : null);
         m.put("drt_with_freight", cfg.isDrtWithFreight());
         // I2/M5: chiThreshold/noParcels define the DRT_SHAREDUSE sweep point but are NOT part
         // of the runId — persisting them here is the only machine-readable binding between a

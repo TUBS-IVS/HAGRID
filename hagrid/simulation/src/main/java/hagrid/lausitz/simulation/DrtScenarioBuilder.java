@@ -85,6 +85,12 @@ public final class DrtScenarioBuilder {
                 cfg.getSeed(),
                 cfg.getDrtThreads());
         AccessEgressNative.apply(scenario.getConfig(), cfg);
+        // ptBus: the coordinate-only intermodal tagging inside pathBuild tagged every stop in the
+        // service area, bus stops included; DRT keeps feeding rail stops only.
+        if (cfg.isPtBus()) {
+            hagrid.lausitz.drt.RailScheduleFilter.untagNonRailStops(
+                    scenario.getTransitSchedule(), "allowDrtAccessEgress");
+        }
         return scenario;
     }
 

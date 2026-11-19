@@ -621,6 +621,68 @@ class HAGRIDSimulationConfigTest {
         return cfg;
     }
 
+    // ---- ptBus (Lausitz v2 B1): bus routes in the area, DRT feeder to rail stops only
+
+    private static final String PT_BUS_BASE = "concept=drt_baseline,date=2025-05-13,maxIter=3";
+
+    @Test
+    @DisplayName("ptBus: parser default false, true/false carried, garbage and non-DRT true rejected, usage text")
+    void ptBusKey() {
+        assertThat(hagrid.core.simulation.SimulationRunnerUtils.parseScenario(PT_BUS_BASE).isPtBus()).isFalse();
+        assertThat(hagrid.core.simulation.SimulationRunnerUtils.parseScenario(PT_BUS_BASE + ",ptBus=true")
+                .isPtBus()).isTrue();
+        assertThat(hagrid.core.simulation.SimulationRunnerUtils.parseScenario(PT_BUS_BASE + ",ptBus=false")
+                .isPtBus()).isFalse();
+        assertThatThrownBy(() -> hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                PT_BUS_BASE + ",ptBus=maybe")).hasMessageContaining("ptBus");
+        assertThatThrownBy(() -> hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                "concept=lmd_baseline,date=2025-05-13,maxIter=3,ptBus=true")).hasMessageContaining("ptBus");
+    }
+
+    @Test
+    @DisplayName("ptBus: run_metadata.json records pt_bus true/false on DRT, null on non-DRT")
+    void ptBusMetadata(@TempDir Path dir) throws Exception {
+        String off = Files.readString(RunMetadataWriter.write(
+                hagrid.core.simulation.SimulationRunnerUtils.parseScenario(PT_BUS_BASE),
+                Files.createDirectories(dir.resolve("off")), null));
+        assertThat(off).containsPattern("\"pt_bus\"\\s*:\\s*false");
+        String on = Files.readString(RunMetadataWriter.write(
+                hagrid.core.simulation.SimulationRunnerUtils.parseScenario(PT_BUS_BASE + ",ptBus=true"),
+                Files.createDirectories(dir.resolve("on")), null));
+        assertThat(on).containsPattern("\"pt_bus\"\\s*:\\s*true");
+        String lmd = Files.readString(RunMetadataWriter.write(
+                hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                        "concept=lmd_baseline,date=2025-05-13,maxIter=3"),
+                Files.createDirectories(dir.resolve("lmd")), null));
+        assertThat(lmd).containsPattern("\"pt_bus\"\\s*:\\s*null");
+    }
+
+    @Test
+    @DisplayName("ptBus drift: prepared with bus off, run wants on (and vice versa) -> abort naming ptBus")
+    void detectsPtBusDrift(@TempDir Path tempDir) throws Exception {
+        System.setProperty("hagrid.pipeline.root", tempDir.toAbsolutePath().toString());
+        try {
+            HAGRIDSimulationConfig off = hagrid.core.simulation.SimulationRunnerUtils.parseScenario(PT_BUS_BASE);
+            HAGRIDSimulationConfig on = hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                    PT_BUS_BASE + ",ptBus=true");
+            Path fp = Path.of(off.getDrtInputsFingerprint());
+            Files.createDirectories(fp.getParent());
+
+            DrtInputsFingerprint.write(off, fp);
+            assertThat(DrtInputsFingerprint.mismatches(off, fp)).isEmpty();
+            assertThat(DrtInputsFingerprint.mismatches(on, fp))
+                    .anyMatch(m -> m.contains("ptBus") && m.contains("prepared=false")
+                            && m.contains("run wants=true"));
+
+            DrtInputsFingerprint.write(on, fp);
+            assertThat(DrtInputsFingerprint.mismatches(on, fp)).isEmpty();
+            assertThat(DrtInputsFingerprint.mismatches(off, fp))
+                    .anyMatch(m -> m.contains("ptBus") && m.contains("prepared=true"));
+        } finally {
+            System.clearProperty("hagrid.pipeline.root");
+        }
+    }
+
     /** Passenger-only DRT config at the temp root; only fleetSize varies across tests. */
     private static HAGRIDSimulationConfig drtConfig(int fleetSize) {
         return new HAGRIDSimulationConfig(

@@ -50,7 +50,7 @@ public final class DrtInputsFingerprint {
     public static final String FILE_SUFFIX = "drt_inputs.properties";
 
     /** Version of the prepared-artifact format/logic; bump on any preprocessing change. */
-    static final String ARTIFACT_VERSION = "v2-1";
+    static final String ARTIFACT_VERSION = "v2-2";
 
     private static final String K_ARTIFACT_VERSION = "artifactVersion";
     private static final String K_RUN_ID = "runId";
@@ -63,6 +63,7 @@ public final class DrtInputsFingerprint {
     private static final String K_PARCEL_SLOTS = "sharedUse.PARCEL_SLOTS";
     private static final String K_OPEN_DEPOTS = "openDepots";
     private static final String K_INCOME_REFERENCE = "incomeReference";
+    private static final String K_PT_BUS = "ptBus";
     private static final String SOURCE_PREFIX = "source.";
 
     private DrtInputsFingerprint() {}
@@ -138,6 +139,8 @@ public final class DrtInputsFingerprint {
         m.put(K_FLEET_SIZE, Integer.toString(cfg.getFleetSize()));
         m.put(K_CAPACITY, Integer.toString(expectedCapacity(cfg)));
         m.put(K_NO_PARCELS, Boolean.toString(cfg.isNoParcels()));
+        // PT-01 (ptBus): the transit schedule is filtered with or without bus routes.
+        m.put(K_PT_BUS, Boolean.toString(cfg.isPtBus()));
         // Seat/slot constants are baked into the artifacts, so a code-side revision (e.g.
         // BASE_SEATS 8 -> 10) must invalidate previously prepared inputs.
         m.put(K_BASE_SEATS, Integer.toString(SharedUse.BASE_SEATS));
