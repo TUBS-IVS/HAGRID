@@ -768,6 +768,39 @@ class HAGRIDSimulationConfigTest {
                 .containsPattern("\"parcel_fare_exempt\"\\s*:\\s*null");
     }
 
+    // ---- paxStopTimes (Lausitz v2 B4, spec 2026-11-17 section 4.4)
+
+    @Test
+    @DisplayName("paxStopTimes: default legacy, harmann carried (canonical), garbage and non-DRT use rejected")
+    void paxStopTimesKey() {
+        assertThat(parse("").getPaxStopTimes()).isEqualTo("legacy");
+        assertThat(parse(",paxStopTimes=harmann").getPaxStopTimes()).isEqualTo("harmann");
+        assertThat(parse(",paxStopTimes=HARMANN").getPaxStopTimes()).isEqualTo("harmann");
+        assertThat(parse(",paxStopTimes=legacy").getPaxStopTimes()).isEqualTo("legacy");
+        assertThatThrownBy(() -> parse(",paxStopTimes=fast")).hasMessageContaining("paxStopTimes");
+        String lmd = "concept=lmd_baseline,date=2025-05-13,maxIter=3";
+        assertThatThrownBy(() -> hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                lmd + ",paxStopTimes=harmann")).hasMessageContaining("paxStopTimes");
+        assertThatCode(() -> hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                lmd + ",paxStopTimes=legacy")).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("paxStopTimes: run_metadata.json records it on DRT, null on non-DRT")
+    void paxStopTimesMetadata(@TempDir Path dir) throws Exception {
+        String off = Files.readString(RunMetadataWriter.write(parse(""),
+                Files.createDirectories(dir.resolve("off")), null));
+        assertThat(off).containsPattern("\"pax_stop_times\"\\s*:\\s*\"legacy\"");
+        String on = Files.readString(RunMetadataWriter.write(parse(",paxStopTimes=harmann"),
+                Files.createDirectories(dir.resolve("on")), null));
+        assertThat(on).containsPattern("\"pax_stop_times\"\\s*:\\s*\"harmann\"");
+        String lmd = Files.readString(RunMetadataWriter.write(
+                hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                        "concept=lmd_baseline,date=2025-05-13,maxIter=3"),
+                Files.createDirectories(dir.resolve("lmd")), null));
+        assertThat(lmd).containsPattern("\"pax_stop_times\"\\s*:\\s*null");
+    }
+
     /** Passenger-only DRT config at the temp root; only fleetSize varies across tests. */
     private static HAGRIDSimulationConfig drtConfig(int fleetSize) {
         return new HAGRIDSimulationConfig(

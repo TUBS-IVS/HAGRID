@@ -35,10 +35,11 @@ import java.util.Objects;
  *              + max(0, dropoffTimeLoss − max(segmentDwellSeconds(n), stopDurationFloor))
  * </pre>
  * with n read from the request's {@link DvrpLoad} "parcels" dimension and
- * {@code stopDurationFloor} the same {@code drtCfg.getStopDuration()} that
- * {@link SharedUseModule} hands {@code MinimumStopDurationAdapter} — no stop in the schedule
+ * {@code stopDurationFloor} the parcel stop floor {@link SharedUse#PARCEL_STOP_FLOOR_S} that
+ * {@link SharedUseModule} also hands its stop-time calculator — no parcel stop in the schedule
  * is shorter than that, so subtracting the unfloored 30 s of a single-parcel depot load would
- * leave 30 s of the request's OWN dwell in the residual.
+ * leave 30 s of the request's OWN dwell in the residual. (Until {@code paxStopTimes} this was
+ * {@code drtCfg.getStopDuration()}, also 60 s; under {@code harmann} that is a passenger time.)
  *
  * <p><b>Why per leg and not on the sum (rev. 2026-08-13, METHODS-LOG 2.35).</b> The
  * previous form {@code max(0, totalTimeLoss − ownDwell)} subtracted the dwell of BOTH
@@ -108,11 +109,11 @@ public final class ChiGateInsertionCostCalculator implements InsertionCostCalcul
      *        {@code prefilterRecorder()} for the extensive search's pre-filter (see
      *        {@link SharedUseModule}). Recording never changes
      *        the verdict or the returned cost.
-     * @param minStopDurationSeconds the floor {@code MinimumStopDurationAdapter} applies to every
-     *        stop — MUST be the value {@link SharedUseModule} hands that adapter
-     *        ({@code drtCfg.getStopDuration()}), or the gate subtracts a dwell the schedule never
-     *        contained. It matters only where a request's own duration is BELOW the floor, i.e.
-     *        the depot pickup of a single-parcel segment (30 s against a 60 s floor).
+     * @param minStopDurationSeconds the floor the stop-time calculator applies to parcel stops —
+     *        MUST be the value {@link SharedUseModule} hands that calculator
+     *        ({@link SharedUse#PARCEL_STOP_FLOOR_S}), or the gate subtracts a dwell the schedule
+     *        never contained. It matters only where a request's own duration is BELOW the floor,
+     *        i.e. the depot pickup of a single-parcel segment (30 s against a 60 s floor).
      */
     public ChiGateInsertionCostCalculator(InsertionCostCalculator delegate, double chiThreshold,
                                           DvrpLoadType loadType, double minStopDurationSeconds,
@@ -223,8 +224,8 @@ public final class ChiGateInsertionCostCalculator implements InsertionCostCalcul
     /**
      * Depot bulk-load time this request adds on the PICKUP leg, mirroring
      * {@link SharedUseStopDurationProvider#calcPickupDuration} — but floored like the schedule
-     * itself, because {@code MinimumStopDurationAdapter} wraps the stop-time calculator and no
-     * stop is ever shorter than {@code minStopDurationSeconds}. Without the floor a single-parcel
+     * itself, because the stop-time calculator floors every parcel stop and no such stop is ever
+     * shorter than {@code minStopDurationSeconds}. Without the floor a single-parcel
      * segment (30 s own load, 60 s in the schedule) would carry 30 s of its own dwell into the
      * residual and read it as detour — irrelevant at χ=600, half the threshold at χ=60. n=0 (no
      * load, cannot happen in production) subtracts nothing at all, floor included, which keeps

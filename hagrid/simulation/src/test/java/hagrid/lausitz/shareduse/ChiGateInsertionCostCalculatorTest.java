@@ -340,6 +340,67 @@ class ChiGateInsertionCostCalculatorTest {
         assertFalse(stats.wasBlocked(Id.createPersonId("parcel_dhl_1_B2C")));
     }
 
+    // ---- paxStopTimes (spec 2026-11-17 section 4.4) ----------------------------------
+
+    /**
+     * The gate {@link SharedUseModule} builds for {@code variant}, on the drt config the runner
+     * composes for it ({@code applyPaxStopTimes}: harmann sets the configured stop duration to the
+     * 28 s boarding time).
+     */
+    private static ChiGateInsertionCostCalculator moduleGate(hagrid.lausitz.drt.PaxStopTimes variant,
+                                                             double chi) {
+        org.matsim.core.config.Config config = org.matsim.core.config.ConfigUtils.createConfig();
+        hagrid.lausitz.drt.DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 1);
+        hagrid.lausitz.drt.DrtConfigComposer.applyPaxStopTimes(config, variant);
+        org.matsim.contrib.drt.run.DrtConfigGroup drtCfg = org.matsim.contrib.drt.run.MultiModeDrtConfigGroup
+                .get(config).getModalElements().iterator().next();
+        return new SharedUseModule(drtCfg, chi, variant)
+                .chiGate((req, ins, detour) -> 7.0, LOAD_TYPE, new ChiGateStats());
+    }
+
+    @Test
+    @DisplayName("paxStopTimes: chi residuals and verdicts of a fixed fixture set are the same under harmann and legacy")
+    void chiUnchangedByPassengerStopTimes() {
+        // Precondition: harmann really moves the configured stop duration, else this test could
+        // not see a gate that reads it again.
+        org.matsim.core.config.Config h = org.matsim.core.config.ConfigUtils.createConfig();
+        hagrid.lausitz.drt.DrtConfigComposer.composeConfig(h, "a.shp", "f.xml", 1);
+        hagrid.lausitz.drt.DrtConfigComposer.applyPaxStopTimes(h, hagrid.lausitz.drt.PaxStopTimes.HARMANN);
+        assertEquals(28.0, org.matsim.contrib.drt.run.MultiModeDrtConfigGroup.get(h).getModalElements()
+                .iterator().next().getStopDuration());
+
+        int[] parcels = {1, 1, 1, 2, 5, 13};
+        DetourTimeInfo[] fixtures = {
+                detour(60.0, 120.0),          // n=1 solo, zero drive: the floor case
+                detour(100.0, 120.0),         // n=1, 40 s depot detour against the 60 s floor
+                detour(0.0, 220.0),           // n=1 piggybacked pickup, 100 s delivery detour
+                solo(2, 250.0),
+                solo(5, 420.0),
+                detour(0.0, 1200.0)};
+        double[] chis = {-1.0, 0.0, 30.0, 60.0, 600.0};
+        for (double chi : chis) {   // verdicts (kept: delegate cost 7, blocked: INFEASIBLE)
+            ChiGateInsertionCostCalculator legacy = moduleGate(hagrid.lausitz.drt.PaxStopTimes.LEGACY, chi);
+            ChiGateInsertionCostCalculator harmann = moduleGate(hagrid.lausitz.drt.PaxStopTimes.HARMANN, chi);
+            for (int i = 0; i < fixtures.length; i++) {
+                assertEquals(legacy.calculate(parcelRequest(parcels[i]), null, fixtures[i]),
+                        harmann.calculate(parcelRequest(parcels[i]), null, fixtures[i]), "verdict chi=" + chi + " #" + i);
+            }
+        }
+        for (double chi : chis) {   // residuals
+            ChiGateInsertionCostCalculator legacy = moduleGate(hagrid.lausitz.drt.PaxStopTimes.LEGACY, chi);
+            ChiGateInsertionCostCalculator harmann = moduleGate(hagrid.lausitz.drt.PaxStopTimes.HARMANN, chi);
+            for (int i = 0; i < fixtures.length; i++) {
+                assertEquals(legacy.detourOnlySeconds(fixtures[i], parcels[i]),
+                        harmann.detourOnlySeconds(fixtures[i], parcels[i]), "residual chi=" + chi + " #" + i);
+            }
+        }
+        // The fixture set is not blind: fixture #1 reads 40 s with the 60 s parcel floor, but 70 s
+        // with a gate that nets max(30 s raw load, 28 s configured stop duration) = 30 s - so at
+        // chi=60 the verdict flips. Pinned absolutely, not only relative to legacy.
+        assertEquals(40.0, moduleGate(hagrid.lausitz.drt.PaxStopTimes.HARMANN, 30.0)
+                .detourOnlySeconds(detour(100.0, 120.0), 1));
+    }
+
     @Test
     @DisplayName("load type without a 'parcels' dimension is a wiring bug -> constructor throws")
     void missingParcelsDimensionThrows() {

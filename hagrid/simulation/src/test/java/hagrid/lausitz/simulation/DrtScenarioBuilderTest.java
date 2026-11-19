@@ -220,6 +220,24 @@ class DrtScenarioBuilderTest {
         }
     }
 
+    @Test
+    @DisplayName("build(cfg) applies paxStopTimes: harmann -> configured stop duration 28 s, legacy keeps 60 s")
+    void scenarioBuilderAppliesPaxStopTimes() {
+        for (String key : new String[]{"legacy", "harmann"}) {
+            hagrid.core.simulation.HAGRIDSimulationConfig cfg =
+                    hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                            "concept=drt_baseline,date=2025-05-13,maxIter=3,paxStopTimes=" + key);
+            Scenario scenario = DrtScenarioBuilder.build(cfg, (a, b, c, d, e, f, g, h, i, j, k, l, m) -> {
+                org.matsim.core.config.Config config = ConfigUtils.createConfig();
+                hagrid.lausitz.drt.DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
+                return org.matsim.core.scenario.ScenarioUtils.createScenario(config);
+            });
+            assertThat(org.matsim.contrib.drt.run.MultiModeDrtConfigGroup.get(scenario.getConfig())
+                    .getModalElements().iterator().next().getStopDuration())
+                    .as(key).isEqualTo(key.equals("harmann") ? 28.0 : 60.0);
+        }
+    }
+
     private Population buildDemand(Network net) {
         Population pop = PopulationUtils.createPopulation(ConfigUtils.createConfig());
         PopulationFactory pf = pop.getFactory();

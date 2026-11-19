@@ -161,7 +161,7 @@ public final class SimulationRunnerUtils {
             "budgetSmoothing", "budgetHeadroom", "budgetUrgencyLeadS", "overwrite",
             "writeDashboard", "drtThreads", "incomeDependentMoney", "rideCongested",
             "accessEgressNative", "ptBus", "drtFare", "drtFareBSurchargeEur", "drtAscOffset",
-            "parcelFareExempt");
+            "parcelFareExempt", "paxStopTimes");
 
     private static String unknownKeyMessage(String key) {
         for (String known : KNOWN_KEYS) {
@@ -265,6 +265,10 @@ public final class SimulationRunnerUtils {
             throw new IllegalArgumentException("drtAscOffset must be finite: " + drtAscOffset);
         }
         boolean parcelFareExempt = bool(map.getOrDefault("parcelFareExempt", "false"), "parcelFareExempt");
+        // Passenger stop times (spec 2026-11-17 section 4.4). Default legacy = the state before the
+        // key: one native stop duration of 60 s, 1c floors every stop at 60 s.
+        String paxStopTimes = hagrid.lausitz.drt.PaxStopTimes.fromKey(
+                map.getOrDefault("paxStopTimes", "legacy")).key();
         boolean drtWithFreight = bool(map.getOrDefault("freight", "true"), "freight");
         boolean kpiDashboard = bool(map.getOrDefault("kpiDashboard", "true"), "kpiDashboard");
         // chi-gate threshold (seconds): max acceptable DRIVE-only added vehicle time per parcel
@@ -420,7 +424,8 @@ public final class SimulationRunnerUtils {
                     Map.entry("parcelFareExempt", parcelFareExempt),
                     Map.entry("drtFare", !drtFare.equals("pt")),
                     Map.entry("drtFareBSurchargeEur", map.containsKey("drtFareBSurchargeEur")),
-                    Map.entry("drtAscOffset", drtAscOffset != 0.0))) {
+                    Map.entry("drtAscOffset", drtAscOffset != 0.0),
+                    Map.entry("paxStopTimes", !paxStopTimes.equals("legacy")))) {
                 if (sw.getValue()) {
                     throw new IllegalArgumentException(sw.getKey() + "=" + map.get(sw.getKey())
                             + " has no effect on concept '"
@@ -447,13 +452,13 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={}",
+        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
                 budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, overwrite, drtThreads,
                 incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
-                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt);
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
@@ -462,7 +467,7 @@ public final class SimulationRunnerUtils {
                 maxConcurrentFreight, freightWindows,
                 budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, drtThreads,
                 incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
-                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt);
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -652,6 +657,13 @@ public final class SimulationRunnerUtils {
                     hagrid.lausitz.drt.DrtConfigComposer.HOMING_START_S, perDepotCapacity,
                     hagrid.lausitz.drt.DrtConfigComposer.DEMAND_ESTIMATION_PERIOD_S,
                     hagrid.lausitz.drt.fare.DrtFareSettings.of(cfg));
+            // paxStopTimes (spec 2026-11-17 section 4.4): legacy adds nothing (native 60 s stops).
+            // 1c takes the setting in SharedUseModule below, which binds its own stop times.
+            hagrid.lausitz.drt.PaxStopTimes paxStopTimes =
+                    hagrid.lausitz.drt.PaxStopTimes.fromKey(cfg.getPaxStopTimes());
+            if (!sharedUse) {
+                hagrid.lausitz.drt.DrtConfigComposer.installPaxStopTimes(controler, paxStopTimes);
+            }
             hagrid.lausitz.simulation.SimEndRecorder simEnd =
                     hagrid.lausitz.simulation.SimEndRecorder.install(controler);
             if (carrierModules) {
@@ -667,7 +679,7 @@ public final class SimulationRunnerUtils {
                         org.matsim.contrib.drt.run.MultiModeDrtConfigGroup.get(scenario.getConfig())
                                 .getModalElements().iterator().next();
                 controler.addOverridingModule(
-                        new hagrid.lausitz.shareduse.SharedUseModule(drtCfg, cfg.getChiThreshold()));
+                        new hagrid.lausitz.shareduse.SharedUseModule(drtCfg, cfg.getChiThreshold(), paxStopTimes));
                 if (cfg.isNoParcels()) {
                     LOG.info("SHARED-USE run '{}' (DRT fleet {}, noParcels=true - 8-seat leakage "
                             + "control, module stack inert, chiThreshold={}s ignored).",
@@ -985,6 +997,11 @@ public final class SimulationRunnerUtils {
               parcelFareExempt true/false (default false) — DRT concepts: persons with the id
                              prefix parcel_ (1c parcel agents) pay no fare under any tariff;
                              off = they pay like passengers; rejected (true) on non-DRT concepts
+              paxStopTimes   legacy or harmann (default legacy) — DRT concepts: passenger stop
+                             times. legacy = one stop duration of 60 s (1c: every stop floored at
+                             60 s); harmann = 28 s boarding / 18 s alighting in parallel (Harmann
+                             et al. 2025); parcel stops keep their times and the one 60 s parcel
+                             floor (1c, also the chi-gate's); rejected (harmann) on non-DRT concepts
               freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular
               kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard

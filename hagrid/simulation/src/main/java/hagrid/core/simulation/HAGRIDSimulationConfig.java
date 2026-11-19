@@ -168,6 +168,12 @@ public class HAGRIDSimulationConfig {
     private final boolean parcelFareExempt;
 
     /**
+     * Key {@code paxStopTimes} (spec 2026-11-17 section 4.4; see {@code hagrid.lausitz.drt.PaxStopTimes})
+     * in {legacy, harmann} (canonical spelling), default legacy = 60 s per stop.
+     */
+    private final String paxStopTimes;
+
+    /**
      * Whether a DRT run also carries the offline-routed LMD carriers in the SAME Controler
      * (the "married" Baseline). Only meaningful when {@link #isDrtScenario()} is true.
      */
@@ -682,7 +688,7 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the Lausitz v2 fare keys (spec 2026-11-17 section 4.2, KPI-04).
+     * Adds the Lausitz v2 fare keys (spec 2026-11-17 section 4.2, KPI-04); passenger stop times legacy.
      *
      * @param drtFare              {@code drtFare}: pt, A or B (case-insensitive, stored canonical)
      * @param drtFareBSurchargeEur {@code drtFareBSurchargeEur}: finite, >= 0
@@ -701,6 +707,34 @@ public class HAGRIDSimulationConfig {
                           boolean rideCongested, boolean accessEgressNative, boolean ptBus,
                           String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
                           boolean parcelFareExempt) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt,
+                hagrid.lausitz.drt.PaxStopTimes.LEGACY.key());
+    }
+
+    /**
+     * Fullest form: adds the Lausitz v2 passenger stop times (spec 2026-11-17 section 4.4).
+     *
+     * @param paxStopTimes {@code paxStopTimes}: legacy or harmann (case-insensitive, stored canonical)
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
+                          boolean rideCongested, boolean accessEgressNative, boolean ptBus,
+                          String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
+                          boolean parcelFareExempt, String paxStopTimes) {
+        this.paxStopTimes = hagrid.lausitz.drt.PaxStopTimes.fromKey(paxStopTimes).key();
         if (drtThreads < 1) {
             throw new IllegalArgumentException("drtThreads must be >= 1: " + drtThreads);
         }
@@ -1081,6 +1115,11 @@ public class HAGRIDSimulationConfig {
     /** Fare key {@code parcelFareExempt} (default false). */
     public boolean isParcelFareExempt() {
         return parcelFareExempt;
+    }
+
+    /** Key {@code paxStopTimes}: "legacy" (default) or "harmann". */
+    public String getPaxStopTimes() {
+        return paxStopTimes;
     }
 
     /**

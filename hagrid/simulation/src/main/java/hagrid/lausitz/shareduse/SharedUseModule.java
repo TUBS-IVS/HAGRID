@@ -2,6 +2,7 @@ package hagrid.lausitz.shareduse;
 
 import com.google.inject.Provider;
 import com.google.inject.TypeLiteral;
+import hagrid.lausitz.drt.PaxStopTimes;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.population.Person;
 import org.matsim.api.core.v01.population.Population;
@@ -43,9 +44,11 @@ import java.util.Map;
  *   <li>{@link PassengerStopDurationProvider} — replaced by a
  *       {@link SharedUseStopDurationProvider} snapshotting parcel load + dwell;</li>
  *   <li>{@link StopTimeCalculator} — a {@link ParallelStopTimeCalculator} (prices a
- *       shared pax+parcel stop as {@code max(durations)}) wrapped by a
- *       {@link MinimumStopDurationAdapter} floor, mirroring the native prebooking
- *       branch of {@code DrtModeModule};</li>
+ *       shared pax+parcel stop as {@code max(durations)}) under the parcel floor
+ *       {@link SharedUse#PARCEL_STOP_FLOOR_S}: on every stop ({@link MinimumStopDurationAdapter},
+ *       mirroring the native prebooking branch of {@code DrtModeModule}) under
+ *       {@code paxStopTimes=legacy}, on parcel stops only ({@link ParcelFloorStopTimeCalculator})
+ *       under {@code harmann};</li>
  *   <li>{@link DvrpLoadFromFleet} — gives every vehicle {@link SharedUse#PARCEL_SLOTS}
  *       parcel slots in addition to the fleet-XML seat scalar (the default fleet
  *       loader would leave {@code "parcels"} at 0);</li>
@@ -68,11 +71,19 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
      *  &lt; 0 = gate hard-closed, rejects all parcels); consumed by the QSim-half
      *  {@link ChiGateInsertionCostCalculator}. */
     private final double chiThreshold;
+    /** Runner key {@code paxStopTimes} (spec 2026-11-17 section 4.4): the passenger side of the stop times. */
+    private final PaxStopTimes paxStopTimes;
 
+    /** {@code paxStopTimes=legacy}: the state before the key. */
     public SharedUseModule(DrtConfigGroup drtCfg, double chiThreshold) {
+        this(drtCfg, chiThreshold, PaxStopTimes.LEGACY);
+    }
+
+    public SharedUseModule(DrtConfigGroup drtCfg, double chiThreshold, PaxStopTimes paxStopTimes) {
         super(drtCfg.getMode());
         this.drtCfg = drtCfg;
         this.chiThreshold = chiThreshold;
+        this.paxStopTimes = java.util.Objects.requireNonNull(paxStopTimes, "paxStopTimes");
     }
 
     @Override
@@ -85,14 +96,11 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
             // (eager singleton -> at startup). The previous lenient snapshot let such a person
             // through and the provider then dwelled it as a single parcel, quietly understating
             // both depot pickup and door service. See ParcelAttributes.
-            return new SharedUseStopDurationProvider(drtCfg.getStopDuration(),
-                    ParcelAttributes.loads(population), ParcelAttributes.dwells(population));
+            return stopDurationProvider(ParcelAttributes.loads(population), ParcelAttributes.dwells(population));
         })).asEagerSingleton();
 
         bindModal(StopTimeCalculator.class).toProvider(modalProvider(getter ->
-                new MinimumStopDurationAdapter(
-                        new ParallelStopTimeCalculator(getter.getModal(PassengerStopDurationProvider.class)),
-                        drtCfg.getStopDuration()))).asEagerSingleton();
+                stopTimeCalculator(getter.getModal(PassengerStopDurationProvider.class)))).asEagerSingleton();
 
         // 2D fleet capacity: fleet XML scalar -> seats ("passengers"), plus fixed parcel slots.
         bindModal(DvrpLoadFromFleet.class).toProvider(modalProvider(getter -> {
@@ -220,22 +228,56 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
     }
 
     /**
+     * The passenger/parcel stop durations (spec 2026-11-17 section 4.4). Parcels: depot load and
+     * door dwell from the snapshots under both settings. Passengers: {@code legacy} = the configured
+     * stop duration (60 s) to board and 0 s to alight, as before the key; {@code harmann} = 28 s /
+     * 18 s.
+     */
+    SharedUseStopDurationProvider stopDurationProvider(Map<Id<Person>, Integer> parcelLoadById,
+                                                       Map<Id<Person>, Double> parcelDwellById) {
+        return switch (paxStopTimes) {
+            case LEGACY -> new SharedUseStopDurationProvider(drtCfg.getStopDuration(),
+                    parcelLoadById, parcelDwellById);
+            case HARMANN -> new SharedUseStopDurationProvider(PaxStopTimes.BOARDING_S, PaxStopTimes.ALIGHTING_S,
+                    parcelLoadById, parcelDwellById);
+        };
+    }
+
+    /**
+     * Pickups and dropoffs at one stop in parallel ({@code max(durations)}), under the parcel floor
+     * {@link SharedUse#PARCEL_STOP_FLOOR_S}: {@code legacy} floors EVERY stop (the native adapter,
+     * as before the key), {@code harmann} only stops that serve a parcel, so a passenger-only stop
+     * keeps its 28 s / 18 s. The χ-gate ({@link #chiGate}) nets out the same floor.
+     */
+    StopTimeCalculator stopTimeCalculator(PassengerStopDurationProvider provider) {
+        ParallelStopTimeCalculator parallel = new ParallelStopTimeCalculator(provider);
+        return switch (paxStopTimes) {
+            case LEGACY -> new MinimumStopDurationAdapter(parallel, SharedUse.PARCEL_STOP_FLOOR_S);
+            case HARMANN -> new ParcelFloorStopTimeCalculator(parallel, SharedUse.PARCEL_STOP_FLOOR_S);
+        };
+    }
+
+    /**
      * The χ-gate around the native {@link DefaultInsertionCostCalculator} (constructed exactly as
      * {@code DrtModeOptimizerQSimModule} does), recording into {@code stats}.
      */
     private ChiGateInsertionCostCalculator chiGate(ModalProviders.InstanceGetter<DvrpMode> getter,
                                                    ChiGateStats stats) {
-        return new ChiGateInsertionCostCalculator(
-                new DefaultInsertionCostCalculator(
+        return chiGate(new DefaultInsertionCostCalculator(
                         getter.getModal(CostCalculationStrategy.class),
                         drtCfg.addOrGetDrtOptimizationConstraintsParams()
                                 .addOrGetDefaultDrtOptimizationConstraintsSet()),
-                chiThreshold,
-                getter.getModal(DvrpLoadType.class),
-                // The SAME floor the MinimumStopDurationAdapter above got. Read from drtCfg both
-                // times on purpose: two literals would let the gate subtract a dwell the schedule
-                // never contained.
-                drtCfg.getStopDuration(),
-                stats);
+                getter.getModal(DvrpLoadType.class), stats);
+    }
+
+    /** The χ-gate around {@code delegate}; package-private so a test can check its floor per setting. */
+    ChiGateInsertionCostCalculator chiGate(InsertionCostCalculator delegate, DvrpLoadType loadType,
+                                           ChiGateStats stats) {
+        // The SAME floor the stop-time calculator above applies to parcel stops, from the one
+        // constant. NOT drtCfg.getStopDuration(): under paxStopTimes=harmann that is the 28 s
+        // passenger boarding time, and the gate would silently net a dwell the schedule never
+        // contained (spec 2026-11-17 section 4.4).
+        return new ChiGateInsertionCostCalculator(delegate, chiThreshold, loadType,
+                SharedUse.PARCEL_STOP_FLOOR_S, stats);
     }
 }

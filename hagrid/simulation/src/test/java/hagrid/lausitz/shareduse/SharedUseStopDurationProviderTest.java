@@ -46,6 +46,18 @@ class SharedUseStopDurationProviderTest {
         assertEquals(0.0, provider.dropoffDurationFor(Id.createPersonId("p42")), 1e-9);
     }
 
+    /** paxStopTimes=harmann (spec 2026-11-17 section 4.4): boarding 28 s, alighting 18 s; parcels unchanged. */
+    @Test
+    void harmannPaxTimesLeaveParcelTimesAlone() {
+        SharedUseStopDurationProvider harmann = new SharedUseStopDurationProvider(28.0, 18.0,
+                Map.of(Id.createPersonId("parcel_dhl_1_B2C"), 3),
+                Map.of(Id.createPersonId("parcel_dhl_1_B2C"), 360.0));
+        assertEquals(28.0, harmann.pickupDurationFor(Id.createPersonId("p42")), 1e-9);
+        assertEquals(18.0, harmann.dropoffDurationFor(Id.createPersonId("p42")), 1e-9);
+        assertEquals(90.0, harmann.pickupDurationFor(Id.createPersonId("parcel_dhl_1_B2C")), 1e-9);
+        assertEquals(360.0, harmann.dropoffDurationFor(Id.createPersonId("parcel_dhl_1_B2C")), 1e-9);
+    }
+
     /**
      * A parcel missing from the snapshot must NOT be priced as the cheapest possible request.
      * The old fallbacks were "1 parcel" -> 30 s depot pickup (instead of up to 600 s) and

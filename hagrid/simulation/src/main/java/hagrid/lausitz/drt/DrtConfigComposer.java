@@ -199,6 +199,50 @@ public final class DrtConfigComposer {
     }
 
     /**
+     * Runner key {@code paxStopTimes} (spec 2026-11-17 section 4.4), config half. Call AFTER
+     * {@link #composeConfig}, before the Controler reads the config. {@code legacy} leaves the config
+     * untouched (stop duration 60 s, the state before the key). {@code harmann} sets the configured
+     * stop duration to the boarding time {@link PaxStopTimes#BOARDING_S}: that is what the native
+     * readers of {@code DrtConfigGroup.getStopDuration()} that stay live get (the
+     * {@code maxWaitTime >= stopDuration} consistency check); the stop-time bindings themselves are
+     * replaced ({@link #installPaxStopTimes}, or {@code SharedUseModule} in 1c), and nothing of ours
+     * reads the configured value as a parcel floor any more ({@code SharedUse.PARCEL_STOP_FLOOR_S}).
+     */
+    public static void applyPaxStopTimes(Config config, PaxStopTimes paxStopTimes) {
+        if (paxStopTimes == PaxStopTimes.LEGACY) {
+            return;
+        }
+        for (DrtConfigGroup drt : MultiModeDrtConfigGroup.get(config).getModalElements()) {
+            drt.setStopDuration(PaxStopTimes.BOARDING_S);
+        }
+        LOG.info("paxStopTimes={}: boarding {} s, alighting {} s in parallel; configured DRT stopDuration = {} s",
+                paxStopTimes.key(), PaxStopTimes.BOARDING_S, PaxStopTimes.ALIGHTING_S, PaxStopTimes.BOARDING_S);
+    }
+
+    /**
+     * Runner key {@code paxStopTimes}, binding half for the Baseline and 1d: under {@code harmann} adds
+     * a {@link PaxStopTimesModule} (28 s / 18 s in parallel) after {@link #installModules}; under
+     * {@code legacy} adds nothing, so the native bindings stay. 1c does not call this:
+     * {@code SharedUseModule} takes the setting itself.
+     *
+     * @return whether a module was added
+     */
+    public static boolean installPaxStopTimes(Controler controler, PaxStopTimes paxStopTimes) {
+        return installPaxStopTimes(controler::addOverridingModule, paxStopTimes);
+    }
+
+    /** {@link #installPaxStopTimes(Controler, PaxStopTimes)} with the Controler's addOverridingModule split out. */
+    static boolean installPaxStopTimes(
+            java.util.function.Consumer<org.matsim.core.controler.AbstractModule> addOverridingModule,
+            PaxStopTimes paxStopTimes) {
+        if (paxStopTimes == PaxStopTimes.LEGACY) {
+            return false;
+        }
+        addOverridingModule.accept(new PaxStopTimesModule(TransportMode.drt));
+        return true;
+    }
+
+    /**
      * SHAREDUSE (cargo-hitching) additions on top of the composed baseline DRT config
      * (call AFTER {@link #composeConfig}). Applies:
      * <ul>
