@@ -989,7 +989,8 @@ public class HAGRIDSimulationConfig {
         this.drtLastPickupS = drtLastPickupS;
         this.paxStopTimes = hagrid.lausitz.drt.PaxStopTimes.fromKey(paxStopTimes).key();
         hagrid.lausitz.drt.DrtConfigComposer.checkPassengerDetourLimit(drtMaxDetourAlpha, drtMaxAbsoluteDetourS);
-        hagrid.lausitz.drt.DrtConfigComposer.checkPassengerPickupDelay(drtMaxDetourAlpha, drtMaxPickupDelayS);
+        hagrid.lausitz.drt.DrtConfigComposer.checkPassengerPickupDelay(drtMaxDetourAlpha, drtMaxAbsoluteDetourS,
+                drtMaxPickupDelayS);
         this.drtMaxDetourAlpha = drtMaxDetourAlpha;
         this.drtMaxAbsoluteDetourS = drtMaxAbsoluteDetourS;
         this.drtMaxPickupDelayS = drtMaxPickupDelayS;

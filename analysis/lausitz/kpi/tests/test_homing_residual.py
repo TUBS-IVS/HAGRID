@@ -287,3 +287,14 @@ def test_i2_comparison_headline_uses_incl_on_v2_and_falls_back_on_v1():
     assert cfg["data"]["datasets"][0]["data"] == [1012.5, 900.0]
     assert cfg["data"]["labels"] == ["v2run", "v1run (Restweg nicht verfügbar)"]
     assert "inkl. Restweg" in html
+
+
+def test_comparison_title_says_incl_residual_only_when_a_run_has_it():
+    # final review B6b: all-v1 comparison -> plain title, no "inkl. Restweg"
+    v1 = [{"label": "a", "scenario": "DRT_BASELINE",
+           "data": _data(_kpis(drt_vehicle_km=900.0, homing_residual_km=float("nan")))},
+          {"label": "b", "scenario": "DRT_BASELINE", "data": _data(_kpis(drt_vehicle_km=800.0))}]
+    html = render.render_comparison_page(v1, title="Vergleich")
+    assert "inkl. Restweg" not in html
+    assert "DRT-Fahrzeug-km [km]" in html
+    assert "a (Restweg nicht verf" in html   # chart labels go through json.dumps (umlaut escaped)

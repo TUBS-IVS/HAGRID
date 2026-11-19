@@ -17,16 +17,17 @@ than being silently priced as N1-III.
 import csv
 import gzip
 import re
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
-
-import sys
 
 import pandas as pd
 
 import emissions_emep as em
 from common import row
 
+# drt_service_time lives in analysis/lausitz/drt-headline (not a package): put that folder on
+# sys.path at import time, as before, then import it.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "drt-headline"))
 import drt_service_time  # noqa: E402
 

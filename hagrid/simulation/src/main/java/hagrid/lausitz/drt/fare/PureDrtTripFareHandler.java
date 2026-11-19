@@ -87,7 +87,7 @@ public abstract class PureDrtTripFareHandler implements PtFareHandler {
 
     /** Whether {@code person} is a parcel agent that this run exempts from every fare. */
     final boolean isExemptParcel(Id<Person> person) {
-        return settings.parcelFareExempt() && person.toString().startsWith(SharedUse.PARCEL_PERSON_PREFIX);
+        return settings.parcelFareExempt() && SharedUse.isParcelPerson(person.toString());
     }
 
     @Override

@@ -222,6 +222,22 @@ class SharedUseStopTimeCalculatorTest {
     }
 
     @Test
+    @DisplayName("stop with parcel drop-offs only: a joining segment takes the stop-begin branch (loads parallel)")
+    void dropoffOnlyStopLoadsFromTheStopBegin() {
+        // spec SU-03 reading (final review B9): a parcel DROP-OFF is not "another parcel pickup", so the
+        // segment loads from max(stop begin, insertion time), not after the drop-off stop's end.
+        for (PaxStopTimes pax : PaxStopTimes.values()) {
+            StopTimeCalculator calc = chain(pax, DepotLoading.ADDITIVE);
+            DrtRequest dropped = parcel("parcel_a1");
+            DrtStopTask stop = new DefaultDrtStopTask(0.0, calc.initEndTimeForDropoff(null, 0.0, dropped), DOOR);
+            stop.addDropoffRequest(AcceptedDrtRequest.createFromOriginalRequest(dropped));
+            assertThat(stop.getEndTime()).as(pax + ": 1-parcel door dwell").isEqualTo(120.0);
+            commitPickup(calc, stop, 0.0, parcel("parcel_s8"));
+            assertThat(stop.getEndTime()).as(pax + ": max(120, 0 + 240), not 120 + 240").isEqualTo(240.0);
+        }
+    }
+
+    @Test
     @DisplayName("passenger first: evaluate, then commit - the segment is counted exactly once (match by request id)")
     void passengerFirstEvaluateThenCommitCountsOnce() {
         StopTimeCalculator calc = additive();

@@ -164,21 +164,28 @@ class PersonTypeConstraintSetChooserTest {
     }
 
     @Test
-    @DisplayName("drtMaxPickupDelayS values: +Inf (off) or finite >= 0, finite needs drtMaxDetourAlpha > 0")
+    @DisplayName("drtMaxPickupDelayS values: +Inf (off) or finite >= 0, finite needs a passenger set (alpha or absolute on)")
     void pickupDelayValidation() {
-        DrtConfigComposer.checkPassengerPickupDelay(0, DrtConfigComposer.PICKUP_DELAY_OFF);
-        DrtConfigComposer.checkPassengerPickupDelay(2, 0);
-        DrtConfigComposer.checkPassengerPickupDelay(2, 240);
-        assertThatThrownBy(() -> DrtConfigComposer.checkPassengerPickupDelay(2, -1))
+        DrtConfigComposer.checkPassengerPickupDelay(0, 0, DrtConfigComposer.PICKUP_DELAY_OFF);
+        DrtConfigComposer.checkPassengerPickupDelay(2, 0, 0);
+        DrtConfigComposer.checkPassengerPickupDelay(2, 0, 240);
+        assertThatThrownBy(() -> DrtConfigComposer.checkPassengerPickupDelay(2, 0, -1))
                 .hasMessageContaining("drtMaxPickupDelayS");
-        assertThatThrownBy(() -> DrtConfigComposer.checkPassengerPickupDelay(2, Double.NaN))
+        assertThatThrownBy(() -> DrtConfigComposer.checkPassengerPickupDelay(2, 0, Double.NaN))
                 .hasMessageContaining("drtMaxPickupDelayS");
-        assertThatThrownBy(() -> DrtConfigComposer.checkPassengerPickupDelay(0, 60))
-                .hasMessageContaining("drtMaxDetourAlpha");
+        assertThatThrownBy(() -> DrtConfigComposer.checkPassengerPickupDelay(0, 0, 60))
+                .hasMessageContaining("drtMaxDetourAlpha").hasMessageContaining("drtMaxAbsoluteDetourS");
+        // final review M3: the passenger set also exists with drtMaxAbsoluteDetourS alone
+        DrtConfigComposer.checkPassengerPickupDelay(0, ABS_S, 60);
         Config c = ConfigUtils.createConfig();
         DrtConfigComposer.composeConfig(c, "a.shp", "f.xml", 1);
-        assertThatThrownBy(() -> DrtConfigComposer.applyPassengerDetourLimit(c, 0, ABS_S, 60))
-                .hasMessageContaining("drtMaxDetourAlpha");
+        assertThat(DrtConfigComposer.applyPassengerDetourLimit(c, 0, ABS_S, 60)).isTrue();
+        assertThat(passengerSet(c).maxAllowedPickupDelay).isEqualTo(60.0);
+        assertThat(passengerSet(c).maxAbsoluteDetour).isEqualTo(ABS_S);
+        Config none = ConfigUtils.createConfig();
+        DrtConfigComposer.composeConfig(none, "a.shp", "f.xml", 1);
+        assertThatThrownBy(() -> DrtConfigComposer.applyPassengerDetourLimit(none, 0, 0, 60))
+                .hasMessageContaining("drtMaxPickupDelayS");
     }
 
     private static Config withDelay(double delay) {

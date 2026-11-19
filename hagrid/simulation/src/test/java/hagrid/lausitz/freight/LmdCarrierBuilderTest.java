@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Random;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DisplayName("LmdCarrierBuilder")
 class LmdCarrierBuilderTest {
@@ -468,8 +469,7 @@ class LmdCarrierBuilderTest {
         assertThat(LmdCarrierBuilder.jitterSigmaMinutes(van("ct_cep_size_s", 100))).isEqualTo(15.0);
         assertThat(LmdCarrierBuilder.jitterSigmaMinutes(van("ct_cep_size_m", 165))).isEqualTo(15.0);
         assertThat(LmdCarrierBuilder.jitterSigmaMinutes(van("ct_cep_size_l", 230))).isEqualTo(5.0);
-        org.assertj.core.api.Assertions.assertThatThrownBy(
-                        () -> LmdCarrierBuilder.jitterSigmaMinutes(van("ct_cep_size_xl", 300)))
+        assertThatThrownBy(() -> LmdCarrierBuilder.jitterSigmaMinutes(van("ct_cep_size_xl", 300)))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 

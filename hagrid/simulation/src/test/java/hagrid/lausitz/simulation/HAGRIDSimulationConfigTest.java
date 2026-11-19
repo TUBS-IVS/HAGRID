@@ -705,7 +705,7 @@ class HAGRIDSimulationConfigTest {
     @Test
     @DisplayName("fare keys: values carried into the config and DrtFareSettings.of(cfg)")
     void fareKeysCarried() {
-        HAGRIDSimulationConfig a = parse(",drtFare=A,parcelFareExempt=true,drtAscOffset=-1.5");
+        HAGRIDSimulationConfig a = parseSu(",drtFare=A,parcelFareExempt=true,drtAscOffset=-1.5");
         assertThat(a.getDrtFare()).isEqualTo("A");
         assertThat(a.isParcelFareExempt()).isTrue();
         assertThat(a.getDrtAscOffset()).isEqualTo(-1.5);
@@ -743,6 +743,49 @@ class HAGRIDSimulationConfigTest {
                 lmd + ",drtFare=pt,parcelFareExempt=false,drtAscOffset=0")).doesNotThrowAnyException();
     }
 
+    /** 1c with parcel agents (tag required for drt_shareduse). */
+    private static final String SU_BASE = "concept=drt_shareduse,date=2025-05-13,maxIter=3,tag=t";
+
+    private static HAGRIDSimulationConfig parseSu(String extra) {
+        return hagrid.core.simulation.SimulationRunnerUtils.parseScenario(SU_BASE + extra);
+    }
+
+    @Test
+    @DisplayName("parcelFareExempt=true: rejected where no parcel agents exist (Baseline, 1d, 1c noParcels)")
+    void parcelFareExemptNeedsParcelAgents() {
+        for (String spec : List.of(PT_BUS_BASE, "concept=drt_modular,date=2025-05-13,maxIter=3",
+                SU_BASE + ",noParcels=true")) {
+            assertThatThrownBy(() -> hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                    spec + ",parcelFareExempt=true"))
+                    .as(spec).hasMessageContaining("parcelFareExempt=true").hasMessageContaining("no effect");
+            assertThatCode(() -> hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                    spec + ",parcelFareExempt=false")).as(spec).doesNotThrowAnyException();
+        }
+        assertThat(parseSu(",parcelFareExempt=true").isParcelFareExempt()).isTrue();
+    }
+
+    @Test
+    @DisplayName("1c drtStops=virtual: door-to-door parcels have no stop interaction, so parcelFareExempt=true is required")
+    void virtualStopsInSharedUseRequireParcelFareExempt() {
+        String virtual = ",drtStops=virtual,drtPaxMaxWalkM=450";
+        assertThatThrownBy(() -> parseSu(virtual))
+                .hasMessageContaining("drtStops=virtual").hasMessageContaining("parcelFareExempt=true");
+        assertThatThrownBy(() -> parseSu(virtual + ",parcelFareExempt=false"))
+                .hasMessageContaining("cannot be fared");
+        for (String tariff : List.of("", ",drtFare=A", ",drtFare=B")) {
+            HAGRIDSimulationConfig ok = parseSu(virtual + tariff + ",parcelFareExempt=true");
+            assertThat(ok.getDrtStops()).as(tariff).isEqualTo("virtual");
+            assertThat(ok.isParcelFareExempt()).as(tariff).isTrue();
+        }
+        // no parcel agents, nothing to fare: virtual stays accepted with the default
+        assertThatCode(() -> parseSu(virtual + ",noParcels=true")).doesNotThrowAnyException();
+        assertThatCode(() -> parse(virtual)).as("Baseline").doesNotThrowAnyException();
+        assertThatCode(() -> hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                "concept=drt_modular,date=2025-05-13,maxIter=3" + virtual)).as("1d").doesNotThrowAnyException();
+        // door: parcels walk to a stop and ride stop to stop, the default stays accepted
+        assertThatCode(() -> parseSu(",drtStops=door")).doesNotThrowAnyException();
+    }
+
     @Test
     @DisplayName("fare keys: run_metadata.json records them on DRT, null on non-DRT")
     void fareKeysMetadata(@TempDir Path dir) throws Exception {
@@ -753,7 +796,7 @@ class HAGRIDSimulationConfigTest {
                 .containsPattern("\"drt_asc_offset\"\\s*:\\s*0\\.0")
                 .containsPattern("\"parcel_fare_exempt\"\\s*:\\s*false");
         String on = Files.readString(RunMetadataWriter.write(
-                parse(",drtFare=B,drtFareBSurchargeEur=1.25,drtAscOffset=-1.0,parcelFareExempt=true"),
+                parseSu(",drtFare=B,drtFareBSurchargeEur=1.25,drtAscOffset=-1.0,parcelFareExempt=true"),
                 Files.createDirectories(dir.resolve("on")), null));
         assertThat(on).containsPattern("\"drt_fare\"\\s*:\\s*\"B\"")
                 .containsPattern("\"drt_fare_b_surcharge_eur\"\\s*:\\s*1\\.25")
@@ -852,6 +895,8 @@ class HAGRIDSimulationConfigTest {
         assertThat(parse(",drtMaxDetourAlpha=2.0,drtMaxPickupDelayS=0").getDrtMaxPickupDelayS()).isEqualTo(0.0);
         assertThat(parse(",drtMaxDetourAlpha=2.0,drtMaxPickupDelayS=240").getDrtMaxPickupDelayS()).isEqualTo(240.0);
         assertThatThrownBy(() -> parse(",drtMaxPickupDelayS=60")).hasMessageContaining("drtMaxDetourAlpha");
+        // final review M3: drtMaxAbsoluteDetourS alone also creates the passenger set
+        assertThat(parse(",drtMaxAbsoluteDetourS=900,drtMaxPickupDelayS=60").getDrtMaxPickupDelayS()).isEqualTo(60.0);
         assertThatThrownBy(() -> parse(",drtMaxDetourAlpha=2.0,drtMaxAbsoluteDetourS=900,drtMaxPickupDelayS=-1"))
                 .hasMessageContaining("drtMaxPickupDelayS");
         assertThatThrownBy(() -> parse(",drtMaxDetourAlpha=2.0,drtMaxPickupDelayS=Infinity"))

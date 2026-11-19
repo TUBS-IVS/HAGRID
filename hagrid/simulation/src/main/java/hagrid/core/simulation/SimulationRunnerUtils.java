@@ -355,11 +355,13 @@ public final class SimulationRunnerUtils {
                 "drtMaxAbsoluteDetourS");
         hagrid.lausitz.drt.DrtConfigComposer.checkPassengerDetourLimit(drtMaxDetourAlpha, drtMaxAbsoluteDetourS);
         // Pickup-delay bound of the passenger set (section 4.12, B5 fix round). Absent = +Infinity =
-        // the native default, the state before the key; a value needs drtMaxDetourAlpha > 0.
+        // the native default, the state before the key; a value needs a passenger set (drtMaxDetourAlpha
+        // or drtMaxAbsoluteDetourS on).
         double drtMaxPickupDelayS = map.containsKey("drtMaxPickupDelayS")
                 ? finiteNonNegDouble(map.get("drtMaxPickupDelayS"), "drtMaxPickupDelayS")
                 : hagrid.lausitz.drt.DrtConfigComposer.PICKUP_DELAY_OFF;
-        hagrid.lausitz.drt.DrtConfigComposer.checkPassengerPickupDelay(drtMaxDetourAlpha, drtMaxPickupDelayS);
+        hagrid.lausitz.drt.DrtConfigComposer.checkPassengerPickupDelay(drtMaxDetourAlpha, drtMaxAbsoluteDetourS,
+                drtMaxPickupDelayS);
         // DRT operating window (spec 2026-11-17 section 7.2). Defaults 0 / 86400 = the state before the
         // keys: service 00-24 h, homing from 22:30. drtLastPickup below 86400 switches the window on.
         double drtRequestOpen = finiteNonNegDouble(map.getOrDefault("drtRequestOpen", "0"), "drtRequestOpen");
@@ -559,7 +561,8 @@ public final class SimulationRunnerUtils {
                     Map.entry("ptBus", ptBus),
                     Map.entry("parcelFareExempt", parcelFareExempt),
                     Map.entry("drtFare", !drtFare.equals("pt")),
-                    Map.entry("drtFareBSurchargeEur", map.containsKey("drtFareBSurchargeEur")),
+                    // no drtFareBSurchargeEur entry: the key alone is rejected without drtFare=B above,
+                    // and drtFare=B is rejected by the entry before
                     Map.entry("drtAscOffset", drtAscOffset != 0.0),
                     Map.entry("paxStopTimes", !paxStopTimes.equals("legacy")),
                     Map.entry("drtMaxDetourAlpha", drtMaxDetourAlpha != 0.0),
@@ -576,6 +579,23 @@ public final class SimulationRunnerUtils {
                             + " (drt_baseline, drt_sharedUse, drt_modular) only. Remove the key.");
                 }
             }
+        }
+        // Parcel fares (final review of Teilplan B, I1/B2). parcelFareExempt acts on parcel_ persons, and
+        // those exist only in drt_sharedUse with noParcels=false; set true elsewhere it would be recorded
+        // without any effect. Under drtStops=virtual a 1c parcel rides door to door as ONE drt leg without
+        // a drt interaction, and every fare handler (native and v2) only starts a chargeable trip on an
+        // interaction: the parcels would ride free while parcelFareExempt=false claims they pay. So that
+        // combination has to state the exemption explicitly.
+        boolean parcelAgents = isSharedUse && !noParcels;
+        if (parcelFareExempt && !parcelAgents) {
+            throw new IllegalArgumentException("parcelFareExempt=true has no effect on concept '" + concept + "'"
+                    + (isSharedUse ? " with noParcels=true" : "") + ": it acts on the parcel agents of"
+                    + " drt_sharedUse (noParcels=false) only. Remove the key.");
+        }
+        if (parcelAgents && drtStops.equals("virtual") && !parcelFareExempt) {
+            throw new IllegalArgumentException("drtStops=virtual with parcelFareExempt=false on drt_sharedUse:"
+                    + " door-to-door parcels (drtStops=virtual) have no stop interaction and cannot be fared;"
+                    + " set parcelFareExempt=true.");
         }
 
         // maxIter=0 is a routing-only shortcut exclusively for LMD_BASELINE.
@@ -1139,9 +1159,12 @@ public final class SimulationRunnerUtils {
               drtAscOffset   utils (default 0.0) — DRT concepts: drt ASC = pt ASC + offset (the pt
                              ASC stays); sensitivity only, v2 runs keep 0; rejected (!= 0) on
                              non-DRT concepts
-              parcelFareExempt true/false (default false) — DRT concepts: persons with the id
-                             prefix parcel_ (1c parcel agents) pay no fare under any tariff;
-                             off = they pay like passengers; rejected (true) on non-DRT concepts
+              parcelFareExempt true/false (default false) — drt_shareduse with parcel agents: persons
+                             with the id prefix parcel_ pay no fare under any tariff; off = they pay
+                             like passengers (drtStops=door only). Required (true) with
+                             drtStops=virtual, where door-to-door parcels have no stop interaction
+                             and cannot be fared; rejected (true) on every other concept and with
+                             noParcels=true
               paxStopTimes   legacy or harmann (default legacy) — DRT concepts: passenger stop
                              times. legacy = one stop duration of 60 s (1c: every stop floored at
                              60 s); harmann = 28 s boarding / 18 s alighting in parallel (Harmann
@@ -1154,7 +1177,8 @@ public final class SimulationRunnerUtils {
                              constraint set (default set + limit), parcel_ persons (1c) keep the
                              default set, also on retries; rejected (non-zero) on non-DRT concepts
               drtMaxPickupDelayS  seconds >= 0, absent (default) = off (+Infinity, native) — needs
-                             drtMaxDetourAlpha > 0: maxAllowedPickupDelay of the passenger set only.
+                             drtMaxDetourAlpha > 0 or drtMaxAbsoluteDetourS > 0: maxAllowedPickupDelay
+                             of the passenger set only.
                              Without it an accepted passenger can be stretched above the detour limit
                              by later insertions (by up to latest pickup - actual pickup, <= 1200 s);
                              with delta the overshoot is <= delta, but every booked pickup is also
@@ -1176,7 +1200,9 @@ public final class SimulationRunnerUtils {
                              writes drt-stops.xml (intersections, bus stops, fill to 150 m) and a
                              coverage report, passengers walk to the nearest virtual stop, 1c parcels
                              ride door to door from their depot link without any walk (yard-gate
-                             stops shifted to a neighbour link <= 200 m). Needs drtPaxMaxWalkM.
+                             stops shifted to a neighbour link <= 200 m), without a stop interaction,
+                             so they cannot be fared: drt_shareduse needs parcelFareExempt=true
+                             there (unless noParcels=true). Needs drtPaxMaxWalkM.
                              Rejected on non-DRT concepts
               drtPaxMaxWalkM metres, absent (default) — drtStops=virtual only (required there):
                              passenger router radius to the nearest virtual stop, replacing the

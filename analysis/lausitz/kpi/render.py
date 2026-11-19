@@ -231,6 +231,8 @@ def _kpi_source(kpis, name):
 #: and says the residual is not available.
 VEHICLE_KM_INCL_RESIDUAL = "drt_vehicle_km_incl_homing_residual"
 RESIDUAL_NOT_AVAILABLE = "Restweg nicht verfügbar"
+#: Comparison-panel title when NO run has the residual row (HEADLINE_KPIS carries the "inkl. Restweg" one).
+VEHICLE_KM_PLAIN_TITLE = "DRT-Fahrzeug-km"
 
 
 def vehicle_km_headline(kpis):
@@ -727,10 +729,12 @@ def render_comparison_page(runs, title, config_checks=None):
     # headline grouped horizontal bars: one chart per KPI, one bar per run
     for idx, (name, label, scale, unit) in enumerate(HEADLINE_KPIS):
         labels, values, slots = [], [], []
+        any_residual = False
         for i, r in enumerate(runs):
             run_label = r["label"]
             if name == "drt_vehicle_km":
                 v, with_residual = vehicle_km_headline(r["data"].kpis)
+                any_residual = any_residual or (v is not None and with_residual)
                 if v is not None and not with_residual:
                     run_label += " (" + RESIDUAL_NOT_AVAILABLE + ")"
             else:
@@ -742,6 +746,8 @@ def render_comparison_page(runs, title, config_checks=None):
             slots.append(_scenario_slot(r["scenario"], i))
         if not values:
             continue
+        if name == "drt_vehicle_km" and not any_residual:
+            label = VEHICLE_KM_PLAIN_TITLE   # no run has the residual row: no "inkl. Restweg" in the title
         cid = "cmp_" + str(idx)
         charts.append(_panel(label + ((" [" + unit + "]") if unit and unit != "%" else
                                       (" [%]" if unit == "%" else "")), cid,

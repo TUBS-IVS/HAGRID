@@ -54,7 +54,7 @@ public final class LausitzDrtConfigurator {
     private static final double DRT_INTERMODAL_SEARCH_EXT_M = 1_000.0;
 
     /** Stop attribute set by {@code PrepareTransitSchedule.tagIntermodalStops}. */
-    static final String DRT_ACCESS_ATTR = "allowDrtAccessEgress";
+    public static final String DRT_ACCESS_ATTR = "allowDrtAccessEgress";
 
     private LausitzDrtConfigurator() {}
 

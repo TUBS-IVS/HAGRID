@@ -587,9 +587,9 @@ public class ModularTourDispatcher {
      *       envelope is not later is not offered. It reaches the depot no earlier (the list is
      *       ordered by arrival), so with FIFO travel times its completion is no earlier either -
      *       exact for an identical arrival (same link), an approximation under DVRP's binned,
-     *       not strictly FIFO travel times. A skipped candidate only waits for the next tick: the
-     *       tour stays pending (expiry is the depot lower bound), nothing is lost but the tick.
-     *       Without it a tour inside its "bound passes, routing fails" window would route its
+     *       not strictly FIFO travel times. A skipped candidate may be skipped for as long as the
+     *       constellation persists (the tour stays pending, expiry is the depot lower bound); the
+     *       skip is exact under FIFO travel times only. Without it a tour inside its "bound passes, routing fails" window would route its
      *       whole chain once per idle vehicle and simstep.</li>
      * </ol>
      * <p>Counters stay numbers of dispatches (audit MOD-02): override / ramp are counted once, for
@@ -937,9 +937,14 @@ public class ModularTourDispatcher {
         if (slack >= urgencyLeadS) {
             return 0.0;
         }
-        // THE LAST-TICK TEST, not the last-instant test (restored 2026-09-06). This simstep is the
-        // tour's final opportunity exactly when the NEXT tick would find it already expired, i.e.
-        // when the remaining slack no longer covers one tick. Writing `slack <= 0` instead - which
+        // THE LAST-TICK TEST, not the last-instant test (restored 2026-09-06). Under
+        // modularDispatch=legacy the expiry sweep uses the same estimate deadline, so this simstep
+        // is the tour's final opportunity exactly when the NEXT tick would find it already expired,
+        // i.e. when the remaining slack no longer covers one tick. Under modularDispatch=v2 the
+        // expiry is the depot lower bound (expiryChain), which normally lies later than the
+        // per-candidate estimate deadline: the tour stays pending past that deadline, and the
+        // override stays active on every tick between it and the depot-bound expiry (slack <= 0
+        // there), not on one last tick only. Writing `slack <= 0` instead - which
         // is what the 2026-09-05 version did - makes the branch UNREACHABLE in practice: the
         // deadline is latestEnd minus a learned floating-point chain duration, so it lands
         // between two integer-second ticks. At the tick before, slack is a positive fraction and

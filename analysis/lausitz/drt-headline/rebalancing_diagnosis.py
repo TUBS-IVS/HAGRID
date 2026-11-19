@@ -513,6 +513,11 @@ def diagnose(run_dir, service_area_shp, events=None, network=None, iteration=Non
         fleet = _one(run_dir, "*drt_vehicles.xml.gz")
     if events is None or network is None:
         raise FileNotFoundError("%s: events or network file missing" % run_dir)
+    # The fleet's service ends (t_1) decide idle (t < t_1) and rebalancable (t_1 > t + minServiceTime).
+    # Without them every vehicle would silently get t_1 = inf and both would be overstated.
+    if fleet is None or not os.path.exists(str(fleet)):
+        raise FileNotFoundError("%s: fleet file (*drt_vehicles.xml.gz) missing - the vehicles' service ends"
+                                " (t_1) are needed for idle / rebalancable at the ticks; pass fleet=..." % run_dir)
     area, core = read_service_area(service_area_shp) if service_area_shp else (None, None)
     nodes, links = read_drt_network(network)
     geo = Geography(nodes, links, area, core)
@@ -521,6 +526,8 @@ def diagnose(run_dir, service_area_shp, events=None, network=None, iteration=Non
     ticks = read_ticks(ticks_path)
     by_zone, by_area = idle_hours(ev["stays"], geo)
     windows = dst.read_shift_windows(fleet)
+    if not windows:
+        raise ValueError("%s: no vehicle with t_0/t_1 in the fleet file %s - service ends unknown" % (run_dir, fleet))
     t_last = max([ev["t_end"]] + [w[1] for w in windows.values() if w[1] != float("inf")])
     tick_times = [float(t) for t in range(0, int(t_last) + 1, TICK_S)]
     idle_ticks = idle_at_ticks(ev, geo, tick_times, windows)

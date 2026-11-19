@@ -107,7 +107,7 @@ public final class DrtScenarioBuilder {
         // service area, bus stops included; DRT keeps feeding rail stops only.
         if (cfg.isPtBus()) {
             hagrid.lausitz.drt.RailScheduleFilter.untagNonRailStops(
-                    scenario.getTransitSchedule(), "allowDrtAccessEgress");
+                    scenario.getTransitSchedule(), hagrid.lausitz.drt.LausitzDrtConfigurator.DRT_ACCESS_ATTR);
         }
         return scenario;
     }

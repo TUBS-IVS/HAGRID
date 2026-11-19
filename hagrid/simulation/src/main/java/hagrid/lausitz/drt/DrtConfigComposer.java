@@ -295,10 +295,12 @@ public final class DrtConfigComposer {
 
     /**
      * Value check of the runner key {@code drtMaxPickupDelayS}: {@link #PICKUP_DELAY_OFF} (+Infinity,
-     * the default) or finite and &gt;= 0; a finite value needs {@code drtMaxDetourAlpha > 0}, because
-     * it only acts through the passenger set that key creates.
+     * the default) or finite and &gt;= 0; a finite value needs a passenger set, i.e.
+     * {@code drtMaxDetourAlpha} or {@code drtMaxAbsoluteDetourS} on ({@link #passengerDetourLimitOn}),
+     * because it only acts through that set.
      */
-    public static void checkPassengerPickupDelay(double maxDetourAlpha, double maxPickupDelayS) {
+    public static void checkPassengerPickupDelay(double maxDetourAlpha, double maxAbsoluteDetourS,
+                                                 double maxPickupDelayS) {
         if (maxPickupDelayS == PICKUP_DELAY_OFF) {
             return;
         }
@@ -306,9 +308,10 @@ public final class DrtConfigComposer {
             throw new IllegalArgumentException("drtMaxPickupDelayS must be finite and >= 0 (absent = off): "
                     + maxPickupDelayS);
         }
-        if (!(maxDetourAlpha > 0.0)) {
+        if (!passengerDetourLimitOn(maxDetourAlpha, maxAbsoluteDetourS)) {
             throw new IllegalArgumentException("drtMaxPickupDelayS=" + maxPickupDelayS + " requires"
-                    + " drtMaxDetourAlpha > 0: it bounds the passenger constraint set that key creates");
+                    + " drtMaxDetourAlpha > 0 or drtMaxAbsoluteDetourS > 0: it bounds the passenger"
+                    + " constraint set those keys create");
         }
     }
 
@@ -332,7 +335,7 @@ public final class DrtConfigComposer {
     public static boolean applyPassengerDetourLimit(Config config, double maxDetourAlpha, double maxAbsoluteDetourS,
                                                     double maxPickupDelayS) {
         checkPassengerDetourLimit(maxDetourAlpha, maxAbsoluteDetourS);
-        checkPassengerPickupDelay(maxDetourAlpha, maxPickupDelayS);
+        checkPassengerPickupDelay(maxDetourAlpha, maxAbsoluteDetourS, maxPickupDelayS);
         if (!passengerDetourLimitOn(maxDetourAlpha, maxAbsoluteDetourS)) {
             return false;
         }

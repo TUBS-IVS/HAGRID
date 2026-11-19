@@ -175,6 +175,27 @@ class LmdTourRetimerTest {
     }
 
     @Test
+    @DisplayName("sigma per van size: a +1 sigma draw is 15 min for size m, 5 min for size l")
+    void sigmaPerVanSize() {
+        Random alwaysPlusOneSigma = new Random() {
+            @Override
+            public synchronized double nextGaussian() {
+                return 1.0;
+            }
+        };
+        for (String size : List.of("m", "l")) {
+            Carrier carrier = carrier();
+            VehicleType type = van("ct_cep_size_" + size);
+            CarrierVehicle tpl = template("dhl_ct_cep_size_" + size + "_h8_v0", type, H8);
+            CarriersUtils.addCarrierVehicle(carrier, tpl);
+            CarrierPlan plan = new CarrierPlan(new ArrayList<>(List.of(tour("t1", tpl, H8, 2 * 3600.0))));
+            LmdTourRetimer.retime(carrier, plan, alwaysPlusOneSigma, HAGRIDRouterUtils.MAXROUTEDURATION);
+            double expected = H8 + (size.equals("l") ? 5.0 : 15.0) * 60.0;
+            assertThat(plan.getScheduledTours().iterator().next().getDeparture()).as(size).isEqualTo(expected);
+        }
+    }
+
+    @Test
     @DisplayName("vehicles without the wave-id pattern (e.g. modular _day_v0) stay untouched")
     void leavesNonWaveVehiclesAlone() {
         Carrier carrier = carrier();

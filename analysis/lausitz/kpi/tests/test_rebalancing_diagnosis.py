@@ -216,8 +216,7 @@ def test_boardings_and_demand_per_cell(tmp_path):
     assert rd.demand_per_zone_bin(ev, _geo()) == {("0", 28800): 1, ("2", 28800): 3}
 
 
-def test_diagnose_v1_run_has_targets_not_available(tmp_path):
-    events = _events(tmp_path)
+def _network(tmp_path):
     net = tmp_path / "RUN.output_network.xml.gz"
     import gzip
     with gzip.open(net, "wt", encoding="utf-8") as f:
@@ -226,7 +225,37 @@ def test_diagnose_v1_run_has_targets_not_available(tmp_path):
                     "".join('<node id="%s" x="%s" y="%s" />' % (n, x, y) for n, (x, y) in NODES.items()),
                     "".join('<link id="%s" from="%s" to="%s" modes="car,drt" />' % (l, a, b)
                             for l, (a, b) in LINKS.items())))
+    return net
+
+
+def _fleet(tmp_path, name="RUN.output_drt_vehicles.xml.gz"):
+    import gzip
+    p = tmp_path / name
+    with gzip.open(p, "wt", encoding="utf-8") as f:
+        f.write('<vehicles>\n<vehicle id="drt_0" start_link="dep" t_0="0.0" t_1="86400.0" capacity="8"/>\n'
+                '<vehicle id="drt_1" start_link="dep" t_0="0.0" t_1="86400.0" capacity="8"/>\n</vehicles>\n')
+    return p
+
+
+def test_diagnose_without_fleet_file_fails_instead_of_assuming_no_service_end(tmp_path):
+    # final review B8: without the fleet file every vehicle would get t_1 = inf, which overstates
+    # idle (after the service end) and rebalancable (end > t + minServiceTime) without any warning
+    events, net = _events(tmp_path), _network(tmp_path)
+    with pytest.raises(FileNotFoundError, match="drt_vehicles"):
+        rd.diagnose(tmp_path, None, events=events, network=str(net))
+    # a fleet file without any t_0/t_1 vehicle is no better
+    empty = tmp_path / "empty_drt_vehicles.xml"
+    empty.write_text("<vehicles/>\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="t_1"):
+        rd.diagnose(tmp_path, None, events=events, network=str(net), fleet=str(empty))
+
+
+def test_diagnose_v1_run_has_targets_not_available(tmp_path):
+    events = _events(tmp_path)
+    net = _network(tmp_path)
+    fleet = _fleet(tmp_path)
     d = rd.diagnose(tmp_path, None, events=events, network=str(net))
+    assert d["fleet"] == str(fleet)  # found by the glob in the run directory
     assert d["targets"] is None and d["targets_status"] == "nicht verfügbar"
     assert d["n_relocates"] == 2
     out = tmp_path / "out"

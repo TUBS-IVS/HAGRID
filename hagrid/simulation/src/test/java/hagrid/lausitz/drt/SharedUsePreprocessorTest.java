@@ -159,7 +159,8 @@ class SharedUsePreprocessorTest {
         try {
             virtual = hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
                     "concept=drt_shareduse,date=2025-05-13,maxIter=1,jspritIter=1,tag=stops_virtual,fleetSize=4,"
-                            + "freight=false,kpiDashboard=false,drtStops=virtual,drtPaxMaxWalkM=1000");
+                            + "freight=false,kpiDashboard=false,drtStops=virtual,drtPaxMaxWalkM=1000,"
+                            + "parcelFareExempt=true");   // required with virtual in 1c (final review I1)
         } finally {
             System.clearProperty("hagrid.pipeline.root");
         }

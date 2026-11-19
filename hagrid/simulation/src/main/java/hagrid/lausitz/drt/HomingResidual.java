@@ -165,7 +165,8 @@ public final class HomingResidual {
                 Link current = path.getLink(i);
                 double tt = travelTime.getLinkTravelTime(current, now, null, null);
                 double driven = tt > 0.0 ? Math.min(1.0, Math.max(0.0, (now - enter) / tt)) : 1.0;
-                seconds = tt * (1.0 - driven);            }
+                seconds = tt * (1.0 - driven);
+            }
             for (int j = i + 1; j < n; j++) {
                 Link l = path.getLink(j);
                 meters += l.getLength();
