@@ -144,6 +144,11 @@ def _direct_cost(all_rows, meta, pf, params):
     frt_vht = _num(all_rows, "freight_tour_hours")
     frt_vkt = _num(all_rows, "freight_vehicle_km")
     energy = _num(all_rows, "total_energy_final")
+    # Homing residual (lausitz-v2 B6b): the way home each vehicle still owes at the sim end.
+    # Its HOURS are already in drt_tour_hours_total and its energy in total_energy_final (both
+    # computed per vehicle); its KM are not in drt_vehicle_km (MATSim's CSV) and are added here.
+    # nan = drt_homing_residual.csv missing (v1 run): C then lacks that drive -- a caveat, not 0.
+    residual_km = _num(all_rows, "homing_residual_km")
 
     # A fleet that is COUNTED but has no hours or km is not an absent fleet.
     # drt_vehicles/drt_vehicle_km come from the run's CSVs, drt_tour_hours_total
@@ -171,6 +176,14 @@ def _direct_cost(all_rows, meta, pf, params):
     has_vans = bool(frt_n) and frt_vht is not None and frt_vkt is not None
     if not has_drt and not has_vans:
         return [], ["no fleet aggregates (neither drt_* nor freight_*)"]
+
+    if has_drt and residual_km is not None:
+        if residual_km != residual_km:      # nan
+            # ASCII: problems are also printed to the console (cp1252 on Windows)
+            problems.append("homing residual nicht verfuegbar (no drt_homing_residual.csv, v1 run) "
+                            "-- C excludes the drive home owed at the simulation end")
+        else:
+            drt_vkt += residual_km
 
     cap_drt = cap_lmd = lab_drt = lab_lmd = maint = 0.0
     rate_kind = _DRT_VEH_RATE.get(scenario, "pax")

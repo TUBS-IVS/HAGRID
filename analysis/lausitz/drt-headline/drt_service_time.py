@@ -86,6 +86,36 @@ DRIVE_KEYS = ("DRIVE", "REBALANCE", "HOMING")
 assert set(DRIVE_KEYS) <= set(PRODUCTIVE_KEYS)
 RUN_METADATA = "run_metadata.json"
 
+#: Homing residual (lausitz-v2 task B6b, Java HomingResidual): per vehicle the network path it would
+#: still have to drive from its ACTUAL end-of-mobsim position to its own depot link (free flow,
+#: vehicle max speed, DVRP path convention). Written unprefixed next to run_metadata.json, header
+#: `vehicle;link;km;s`. v1 runs do not have it: then the residual is NOT AVAILABLE (None), never 0.
+HOMING_RESIDUAL_FILE = "drt_homing_residual.csv"
+HOMING_RESIDUAL_HEADER = "vehicle;link;km;s"
+#: Wording for a missing residual file in KPI sources and printouts (user-facing, German).
+NOT_AVAILABLE = "nicht verfügbar"
+
+
+def read_homing_residual(run_dir):
+    """{vehicle: {"link", "km", "s"}} from `<run_dir>/drt_homing_residual.csv`, or None when the
+    file is absent (v1 run). A file with an unexpected header raises: a silently misread column
+    would put seconds into kilometres."""
+    p = os.path.join(str(run_dir), HOMING_RESIDUAL_FILE)
+    if not os.path.exists(p):
+        return None
+    out = {}
+    with open(p, "r", encoding="utf-8") as f:
+        header = f.readline().strip()
+        if header != HOMING_RESIDUAL_HEADER:
+            raise ValueError("%s: header %r, expected %r" % (p, header, HOMING_RESIDUAL_HEADER))
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            v, link, km, s = line.split(";")
+            out[v] = {"link": link, "km": float(km), "s": float(s)}
+    return out
+
 
 def _open(path):
     if path.endswith(".gz"):
@@ -273,7 +303,8 @@ def _classify(ttype, t0, windows, homing_start_s=None):
     return ttype
 
 
-def reconstruct(events_path, fleet_file=None, homing_start_s=None, sim_end_s=None):
+def reconstruct(events_path, fleet_file=None, homing_start_s=None, sim_end_s=None,
+                homing_residual="auto"):
     """
     Single time-ordered pass over the DRT events. Returns a dict with per-vehicle and
     fleet service-time metrics. `events_path` may be the full output_events.xml.gz or a
@@ -291,7 +322,16 @@ def reconstruct(events_path, fleet_file=None, homing_start_s=None, sim_end_s=Non
     timestamp of the unfiltered events file, else to the last DRT event (warning). Tasks still
     open at the sim end are CLOSED there (counted in `fleet["open_tasks_closed"]`), never
     dropped -- a dropped task would silently shorten driving time and the tour span.
+
+    `homing_residual`: "auto" reads `drt_homing_residual.csv` next to the events file (the caches
+    live in the run dir, like run_metadata.json); a dict as read_homing_residual returns it; None =
+    not available. Each vehicle's residual seconds are PAID DRIVING after the simulation end: they
+    are added to its `drive_s` and to its active span (`active_s`, hence `tour_s`), so the identity
+    tour = drive + stop + freight + waiting still closes. Per vehicle `homing_residual_km/_s`; the
+    fleet sums are None when the file is missing (v1) -- "not available", never 0.
     """
+    if homing_residual == "auto":
+        homing_residual = read_homing_residual(os.path.dirname(os.path.abspath(events_path)))
     shift = read_shift_windows(fleet_file)
     meta = _read_run_metadata(events_path) if (homing_start_s is None or sim_end_s is None) else {}
     if homing_start_s is None:
@@ -500,8 +540,10 @@ def reconstruct(events_path, fleet_file=None, homing_start_s=None, sim_end_s=Non
             st[o] = st.get(o, 0.0) + (a1 - prev_t); sc[o] = sc.get(o, 0) + 1
         occ_seg_time[v] = st; occ_seg_count[v] = sc
 
+    residual = homing_residual or {}
     vehicles = sorted(
-        set(list(task_time.keys()) + list(occ_change.keys()) + list(shift.keys())),
+        set(list(task_time.keys()) + list(occ_change.keys()) + list(shift.keys())
+            + [v for v, r in residual.items() if r["km"] > 0 or r["s"] > 0]),
         key=_veh_sort_key)
 
     # Tasks may have been closed at sim_end_s beyond the last DRT event: the horizon must
@@ -512,6 +554,8 @@ def reconstruct(events_path, fleet_file=None, homing_start_s=None, sim_end_s=Non
         occt = occupied_time.get(v, 0.0)
         tt = task_time.get(v, {k: 0.0 for k in COMPOSITION_KEYS})
         active = (last_prod[v] - first_prod[v]) if (v in first_prod and v in last_prod) else 0.0
+        res = residual.get(v, {"km": 0.0, "s": 0.0})
+        active += res["s"]          # the drive home after the sim end extends the paid span
         # Vehicles present in the events but absent from the fleet file keep the
         # sim-horizon substitute (a per-vehicle gap in an otherwise known fleet).
         # A WHOLLY unknown fleet is handled at the fleet level below, where the
@@ -527,9 +571,12 @@ def reconstruct(events_path, fleet_file=None, homing_start_s=None, sim_end_s=Non
             # run as on the baseline it is compared against. All productive components are
             # subtracted when deriving waiting_s, so the
             # tour = drive + stop + freight + retooling + waiting identity still closes.
-            "drive_s": sum(tt.get(k, 0.0) for k in DRIVE_KEYS),
+            # + the homing residual (B6b): driving still owed after the simulation end.
+            "drive_s": sum(tt.get(k, 0.0) for k in DRIVE_KEYS) + res["s"],
             "rebalance_s": tt.get("REBALANCE", 0.0),
             "homing_s": tt.get("HOMING", 0.0),
+            "homing_residual_km": res["km"],
+            "homing_residual_s": res["s"],
             "stop_s": tt.get("STOP", 0.0),
             # 1d Modular components; all 0.0 on every other scenario.
             "freight_drive_s": tt.get("FREIGHT_DRIVE", 0.0),
@@ -590,6 +637,13 @@ def reconstruct(events_path, fleet_file=None, homing_start_s=None, sim_end_s=Non
         "stop_s": stop_s,
         "rebalance_s": sum(p["rebalance_s"] for p in per_veh.values()),
         "homing_s": sum(p["homing_s"] for p in per_veh.values()),
+        # None = no drt_homing_residual.csv (v1 run): not available, NOT zero. Included in drive_s
+        # and tour_s when available.
+        "homing_residual_available": homing_residual is not None,
+        "homing_residual_km": (sum(r["km"] for r in residual.values())
+                               if homing_residual is not None else None),
+        "homing_residual_s": (sum(r["s"] for r in residual.values())
+                              if homing_residual is not None else None),
         "windows": dict(shift),
         "open_tasks_closed": open_tasks_closed,
         # None = no homing start known: every RELOCATE was booked as REBALANCE
@@ -650,6 +704,11 @@ if __name__ == "__main__":
           f"(horizon {_fmt_hms(fleet['sim_horizon_s'])})")
     print(f"  fleet time: STAY {_fmt_hms(fleet['stay_s'])}  DRIVE {_fmt_hms(fleet['drive_s'])}  "
           f"STOP {_fmt_hms(fleet['stop_s'])}")
+    if fleet["homing_residual_available"]:
+        print(f"  homing residual (in DRIVE): {fleet['homing_residual_km']:.1f} km, "
+              f"{_fmt_hms(fleet['homing_residual_s'])}")
+    else:
+        print(f"  homing residual           : not available (no {HOMING_RESIDUAL_FILE})")  # ASCII
     if fleet["capacity"]:
         print(f"\n  capacity={fleet['capacity']}  utilisation by trips={fleet['util_by_trips']*100:.1f}%  "
               f"by time={fleet['util_by_time']*100:.1f}%")

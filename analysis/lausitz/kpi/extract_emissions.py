@@ -311,16 +311,31 @@ def drt_arm(veh_path, recon, link_len, fac, exclude_windows=None):
     passenger-fleet driving time and freight is separate. Only the distance
     side needed this.
 
+    Homing residual (lausitz-v2 B6b): each vehicle's `homing_residual_km`
+    from the reconstruction (drt_homing_residual.csv: the way home still owed
+    at the simulation end) is added to its km; its seconds are already in
+    `drive_s`. Booked on the drt (passenger) side in every arm, also on 1d.
+    A v1 run has no file: the residual is 0 here and the KPI row
+    `homing_residual_km` says "nicht verfuegbar" (extract_drt).
+
     Segment is DRT_SEGMENT ("N1-III"): the vehicle has capacity 10, i.e.
     M2 by the guidebook's own definition, and is substituted by N1-III --
     a declared assumption, see data/README.md for the bracketing figures.
     """
     per_veh = recon.get("per_veh", {}) if recon else {}
     totals, detail = _zero_totals(), []
-    for veh, path in (veh_path or {}).items():
+    paths = dict(veh_path or {})
+    # Homing residual (B6b): a vehicle with a way home left but no driven link in the stream
+    # still owes that drive.
+    for veh, d in per_veh.items():
+        if d.get("homing_residual_km", 0.0) > 0 and veh not in paths:
+            paths[veh] = []
+    for veh, path in paths.items():
+        # drive_s already carries the residual seconds (drt_service_time.reconstruct), so the mean
+        # speed stays distance over driving time with both parts on each side.
         drive_s = per_veh.get(veh, {}).get("drive_s", 0.0)
         wins = (exclude_windows or {}).get(veh)
-        km = 0.0
+        km = per_veh.get(veh, {}).get("homing_residual_km", 0.0)
         for entry in path:
             if wins and len(entry) > 3 and _in_windows(entry[3], wins):
                 continue

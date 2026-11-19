@@ -191,6 +191,55 @@ class DepotHomingEndToEndTest {
         assertThat(run.lastTaskLink).as("stands on its own depot link").isEqualTo(own);
     }
 
+    /**
+     * B6b, Restweg in a real QSim: the "just after a tick" trip, but the simulation stops at 87000 s, about
+     * 600 s into the homing relocation (start 86400, B -> A over {@code ret} 36820 m at 20 m/s = 1842 s, then
+     * {@code dep_r} and {@code dep}, 11 s each). The drive's destination IS the own depot link, a depot stay is
+     * planned after it - neither counts as arrived: the residual is the rest of {@code ret} plus {@code dep_r}
+     * and {@code dep}, about 36.82 * (1 - 599/1842) + 0.2 = 25.05 km and 1243 + 22 - 1 = 1264 s.
+     */
+    @Test
+    @DisplayName("Restweg: simulation ends mid homing drive, destination already the depot link -> residual > 0")
+    void residualWhenTheSimulationEndsMidHomingDrive() throws Exception {
+        Run run = run(ServiceWindowFixtures.asymmetric(36820, 20, 20), List.of("dep"),
+                List.of(new Pax("late", T_2259, null)), config -> config.qsim().setEndTime(87000.0));
+        assertThat(run.trip("late").dropoff).isLessThan(86400.0);
+        assertThat(run.relocations).as("the homing relocation never ended").isEmpty();
+        assertThat(run.lastTaskType).isEqualTo("RELOCATE");
+        List<String> csv = residualCsv(run);
+        assertThat(csv.get(0)).isEqualTo(HomingResidual.HEADER);
+        assertThat(csv).hasSize(2);
+        String[] r = csv.get(1).split(";");
+        assertThat(r[0]).isEqualTo("drt_0");
+        assertThat(r[1]).as("on its way home, on ret").isEqualTo("ret");
+        assertThat(Double.parseDouble(r[2])).as("km").isPositive().isBetween(24.5, 25.5);
+        assertThat(Double.parseDouble(r[3])).as("s").isPositive().isBetween(1250.0, 1280.0);
+    }
+
+    /**
+     * B6b, window OFF (ruling: the file is written in both states): a 10:00 trip to the far end of {@code go},
+     * simulation stopped at 11:00 with the vehicle idle there (no demand estimate in iteration 0, so no
+     * rebalancing). The vehicle stands two links (ret, dep_r) before its depot link: residual = DVRP path
+     * go -> ret -> dep_r -> dep, 12000 m at 5 m/s (2401 s) + 2 x 100 m (11 s each),
+     * 2 + 2401 + 22 - 1 = 2424 s, 12.2 km.
+     */
+    @Test
+    @DisplayName("Restweg with the window OFF: idle two links before the depot -> exact network path")
+    void residualWithTheWindowOff() throws Exception {
+        Run run = run(ServiceWindowFixtures.asymmetric(12000, 20, 5), List.of("dep"),
+                List.of(new Pax("morning", 10 * 3600.0, null)), config -> config.qsim().setEndTime(11 * 3600.0),
+                false);
+        assertThat(run.window).isSameAs(ServiceWindow.OFF);
+        assertThat(run.trip("morning").dropoff).isLessThan(11 * 3600.0);
+        assertThat(residualCsv(run)).containsExactly(HomingResidual.HEADER, "drt_0;go;12.200;2424.0");
+    }
+
+    private static List<String> residualCsv(Run run) throws java.io.IOException {
+        Path file = run.dir.resolve("matsim").resolve(HomingResidual.FILE_NAME);
+        assertThat(file).as("residual written unprefixed into the run output directory").exists();
+        return Files.readAllLines(file);
+    }
+
     private static void assertVehicleHome(Run run, double lastDropoff) {
         RelocateTask home = run.lastRelocation();
         assertThat(home.start).as("relocated after the last drop-off").isGreaterThanOrEqualTo(lastDropoff);
@@ -320,6 +369,15 @@ class DepotHomingEndToEndTest {
     /** One vehicle, on the first depot; depots given by the link whose coordinate they sit at. */
     private Run run(Network net, List<String> depotAt, List<Pax> pax,
                     java.util.function.Consumer<Config> tweak) throws Exception {
+        return run(net, depotAt, pax, tweak, true);
+    }
+
+    /**
+     * @param windowOn false: the operating window OFF as the runner wires it ({@link ServiceWindow#OFF}, fleet
+     *                 0-86400, native homing tick 81000, no {@link ServiceWindowModule})
+     */
+    private Run run(Network net, List<String> depotAt, List<Pax> pax,
+                    java.util.function.Consumer<Config> tweak, boolean windowOn) throws Exception {
         Run result = new Run();
         Path dir = Path.of(utils.getOutputDirectory());
         result.dir = dir;
@@ -333,8 +391,10 @@ class DepotHomingEndToEndTest {
         depotLinks.forEach(l -> own.put(l, l));
         // the production formula, as LausitzDrtPreprocessor computes it
         ServiceWindow.Bounds bounds = ReturnReserveCalculator.bounds(net, null, own, ReturnReserveCalculator.freeFlow());
-        ServiceWindow window = ServiceWindow.of(ServiceWindow.V2_REQUEST_OPEN_S, ServiceWindow.V2_LAST_PICKUP_S,
-                bounds.maxJourneyBoundS(), bounds.returnReserveS());
+        ServiceWindow window = windowOn
+                ? ServiceWindow.of(ServiceWindow.V2_REQUEST_OPEN_S, ServiceWindow.V2_LAST_PICKUP_S,
+                        bounds.maxJourneyBoundS(), bounds.returnReserveS())
+                : ServiceWindow.OFF;
         result.window = window;
         Path fleet = dir.resolve("fleet.xml.gz");
         DrtFleetGenerator.writeFromDepots(net, depots, 1, 8, window.requestOpen(),
@@ -371,7 +431,8 @@ class DepotHomingEndToEndTest {
         DrtConfigComposer.installModules(controler, depots, window.homingStart(), 1.0,
                 DrtConfigComposer.DEMAND_ESTIMATION_PERIOD_S, DrtFareSettings.NATIVE, window);
         DrtConfigComposer.installPaxStopTimes(controler, PaxStopTimes.HARMANN);
-        assertThat(DrtConfigComposer.installServiceWindow(config, controler::addOverridingModule, window)).isTrue();
+        assertThat(DrtConfigComposer.installServiceWindow(config, controler::addOverridingModule, window))
+                .isEqualTo(windowOn);
         Recorder recorder = new Recorder(result);
         controler.addOverridingModule(new AbstractModule() {
             @Override

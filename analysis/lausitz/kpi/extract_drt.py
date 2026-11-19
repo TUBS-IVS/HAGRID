@@ -254,6 +254,34 @@ def _rail_feed_rows(trips, legs_file, schedule_file):
     ]
 
 
+_RESIDUAL_SRC = ("drt_homing_residual.csv (lausitz-v2 B6b): per vehicle the network path from its "
+                 "ACTUAL position at the simulation end to its own depot link, free flow + vehicle max "
+                 "speed; driving still owed after the sim end, NOT in drt_vehicle_stats")
+
+
+def _homing_residual_rows(run_dir, drt_vehicle_km):
+    """`homing_residual_km` / `homing_residual_hours` and `drt_vehicle_km_incl_homing_residual`.
+
+    `drt_vehicle_km` itself stays MATSim's authoritative CSV value (MODULAR_NOT_CORRECTED: a
+    self-computed number does not replace it); the companion row adds the residual. The residual
+    hours are already inside drt_drive_hours_total / drt_tour_hours_total (drt_service_time).
+    A v1 run has no file: `homing_residual_km` is nan with source "nicht verfuegbar" -- never 0,
+    which would read as "every vehicle was home"."""
+    res = drt_service_time.read_homing_residual(run_dir)
+    if res is None:
+        return [row("system", "homing_residual_km", float("nan"), "km",
+                    drt_service_time.NOT_AVAILABLE + ": no " + drt_service_time.HOMING_RESIDUAL_FILE
+                    + " in the run directory (v1 run, written since lausitz-v2 B6b)")]
+    km = sum(r["km"] for r in res.values())
+    return [
+        row("system", "homing_residual_km", km, "km", _RESIDUAL_SRC),
+        row("system", "homing_residual_hours", sum(r["s"] for r in res.values()) / 3600.0, "h",
+            _RESIDUAL_SRC + " [included in drt_drive_hours_total and drt_tour_hours_total]"),
+        row("system", "drt_vehicle_km_incl_homing_residual", drt_vehicle_km + km, "km",
+            "drt_vehicle_stats totalDistance + homing_residual_km"),
+    ]
+
+
 def extract(run_dir, prefix, fleet_file=None, recon=None, modular=False,
             revenue_source=None):
     """`revenue_source`: None -> no fare-revenue rows (direct callers that
@@ -305,6 +333,7 @@ def extract(run_dir, prefix, fleet_file=None, recon=None, modular=False,
             float(vs["totalPassengerDistanceTraveled"]) / 1000.0, "km", "drt_vehicle_stats"),
         row("system", "drt_dp_over_dt", float(vs["d_p/d_t"]), "ratio", "drt_vehicle_stats"),
     ]
+    rows += _homing_residual_rows(run_dir, float(vs["totalDistance"]) / 1000.0)
 
     sh = pd.read_csv(p(".drt_sharing_metrics_drt.csv"), sep=";").iloc[-1]
     rows += [

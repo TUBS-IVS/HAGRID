@@ -596,6 +596,8 @@ public final class DrtConfigComposer {
         controler.addOverridingModule(new ReturnToDepotRebalancingModule(
                 org.matsim.api.core.v01.TransportMode.drt,
                 depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod, window));
+        // window on AND off (task B6b): the only output it adds is drt_homing_residual.csv
+        controler.addOverridingModule(new HomingResidualModule(org.matsim.api.core.v01.TransportMode.drt));
     }
 
     /**
