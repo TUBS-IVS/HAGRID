@@ -904,6 +904,55 @@ class HAGRIDSimulationConfigTest {
                 false);  // drtWithFreight=false: must NOT skip the LMD trio for DRT_MODULAR
     }
 
+    // ---- drtRequestOpen / drtLastPickup (Lausitz v2 B6) ----------------------------------
+
+    @Test
+    @DisplayName("service window drift: prepared off, run on (and different last pickup) -> abort naming the key")
+    void detectsServiceWindowDrift(@TempDir Path tempDir) throws Exception {
+        System.setProperty("hagrid.pipeline.root", tempDir.toAbsolutePath().toString());
+        try {
+            HAGRIDSimulationConfig off = hagrid.core.simulation.SimulationRunnerUtils.parseScenario(PT_BUS_BASE);
+            HAGRIDSimulationConfig on = hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                    PT_BUS_BASE + ",drtRequestOpen=18000,drtLastPickup=82800");
+            HAGRIDSimulationConfig later = hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                    PT_BUS_BASE + ",drtRequestOpen=18000,drtLastPickup=84600");
+            Path fp = Path.of(off.getDrtInputsFingerprint());
+            Files.createDirectories(fp.getParent());
+
+            DrtInputsFingerprint.write(off, fp);
+            assertThat(DrtInputsFingerprint.mismatches(off, fp)).isEmpty();
+            assertThat(DrtInputsFingerprint.mismatches(on, fp))
+                    .anyMatch(m -> m.contains("drtLastPickupS") && m.contains("prepared=86400.0")
+                            && m.contains("run wants=82800.0"));
+
+            DrtInputsFingerprint.write(on, fp, new hagrid.lausitz.drt.ServiceWindow.Bounds(3000.0, 2500.0));
+            assertThat(DrtInputsFingerprint.mismatches(on, fp)).isEmpty();
+            assertThat(DrtInputsFingerprint.mismatches(later, fp))
+                    .anyMatch(m -> m.contains("drtLastPickupS") && m.contains("run wants=84600.0"));
+            assertThat(DrtInputsFingerprint.mismatches(off, fp)).anyMatch(m -> m.contains("drtRequestOpenS"));
+            assertThat(DrtInputsFingerprint.storedBounds(fp))
+                    .contains(new hagrid.lausitz.drt.ServiceWindow.Bounds(3000.0, 2500.0));
+        } finally {
+            System.clearProperty("hagrid.pipeline.root");
+        }
+    }
+
+    @Test
+    @DisplayName("service window: a window-on fingerprint without bounds is rejected at write time")
+    void windowOnFingerprintNeedsBounds(@TempDir Path tempDir) throws Exception {
+        System.setProperty("hagrid.pipeline.root", tempDir.toAbsolutePath().toString());
+        try {
+            HAGRIDSimulationConfig on = hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                    PT_BUS_BASE + ",drtLastPickup=82800");
+            Path fp = Path.of(on.getDrtInputsFingerprint());
+            Files.createDirectories(fp.getParent());
+            assertThatThrownBy(() -> DrtInputsFingerprint.write(on, fp))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("drtLastPickup");
+        } finally {
+            System.clearProperty("hagrid.pipeline.root");
+        }
+    }
+
     /** The 10 files a passenger-only DRT run requires (5 DRT-specific + 3 rail PT + 1 depot CSV
      *  + the VVO tariff zone shapefile the fare composition reads). */
     private static void stubDrtInputs(Path tempDir, HAGRIDSimulationConfig cfg) throws Exception {

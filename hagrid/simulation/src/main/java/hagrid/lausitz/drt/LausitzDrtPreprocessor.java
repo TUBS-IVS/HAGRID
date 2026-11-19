@@ -14,7 +14,9 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.locationtech.jts.geom.Geometry;
 import org.matsim.api.core.v01.Coord;
+import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.TransportMode;
+import org.matsim.api.core.v01.network.Link;
 import org.matsim.api.core.v01.network.Network;
 import org.matsim.api.core.v01.population.Person;
 import org.matsim.api.core.v01.population.Population;
@@ -29,6 +31,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -54,6 +57,40 @@ public final class LausitzDrtPreprocessor {
     private LausitzDrtPreprocessor() {}
 
     /**
+     * The fleet's service times ({@code t_0}, {@code t_1}) and, with the DRT operating window on, the
+     * bound and reserve {@code t_1} was computed from (null when off).
+     */
+    record FleetTimes(double serviceBegin, double serviceEnd, ServiceWindow.Bounds bounds) {
+    }
+
+    /** Resolves the fleet times once the DRT subnetwork and the depot links are known. */
+    @FunctionalInterface
+    interface FleetTimesSource {
+        FleetTimes resolve(Network drtSubNet, Geometry area, Map<Id<Link>, Id<Link>> ownDepotByStartLink);
+    }
+
+    /**
+     * The fleet times of the operating window (spec 2026-11-17 section 7.2): off ({@code lastPickup}
+     * 86400) gives today's {@code (0, 86400)} without computing anything; on gives {@code t_0 =
+     * requestOpen}, {@code t_1 = lastPickup + maxJourneyBound + returnReserve} with the bounds of
+     * {@link ReturnReserveCalculator#bounds} over v2's conservative travel time (free flow; Teilplan C
+     * passes a profile maximum there).
+     */
+    static FleetTimesSource windowTimes(double requestOpen, double lastPickup) {
+        return (drtSubNet, area, ownDepots) -> {
+            if (!ServiceWindow.isOn(lastPickup)) {
+                return new FleetTimes(ServiceWindow.OFF.requestOpen(), ServiceWindow.OFF.vehicleServiceEnd(), null);
+            }
+            ServiceWindow.Bounds b = ReturnReserveCalculator.bounds(drtSubNet, area, ownDepots,
+                    ReturnReserveCalculator.freeFlow());
+            ServiceWindow w = ServiceWindow.of(requestOpen, lastPickup, b.maxJourneyBoundS(), b.returnReserveS());
+            LOG.info("DRT service window: requests {}-{} s, journey bound {} s, return reserve {} s -> fleet t_1 {} s",
+                    w.requestOpen(), w.lastPickup(), b.maxJourneyBoundS(), b.returnReserveS(), w.vehicleServiceEnd());
+            return new FleetTimes(w.requestOpen(), w.vehicleServiceEnd(), b);
+        };
+    }
+
+    /**
      * Core entry point: produces drt-network, clipped plans and fleet from explicit paths.
      *
      * @param rawNetwork     path to the full (un-clipped) MATSim network XML
@@ -71,6 +108,14 @@ public final class LausitzDrtPreprocessor {
     public static void run(String rawNetwork, String rawPlans, String serviceAreaShp, String depotCsv,
                            String drtNetworkOut, String plansOut, String fleetOut,
                            int fleetSize, int capacity, double serviceBegin, double serviceEnd) {
+        run(rawNetwork, rawPlans, serviceAreaShp, depotCsv, drtNetworkOut, plansOut, fleetOut, fleetSize, capacity,
+                (drtSubNet, area, ownDepots) -> new FleetTimes(serviceBegin, serviceEnd, null));
+    }
+
+    /** As the 11-arg core, with the fleet times resolved by {@code times} on the DRT subnetwork. */
+    static FleetTimes run(String rawNetwork, String rawPlans, String serviceAreaShp, String depotCsv,
+                          String drtNetworkOut, String plansOut, String fleetOut,
+                          int fleetSize, int capacity, FleetTimesSource times) {
 
         // 1. Read the full network.
         var net = NetworkUtils.readNetwork(rawNetwork);
@@ -105,8 +150,15 @@ public final class LausitzDrtPreprocessor {
         Network drtSubNet = NetworkUtils.createNetwork();
         new TransportModeNetworkFilter(net).filter(drtSubNet, Set.of(TransportMode.drt));
         List<Coord> depots = DrtDepotReader.readCoords(Path.of(depotCsv));
+        // every vehicle starts on its depot's link, so that link is its own depot (homing target)
+        Map<Id<Link>, Id<Link>> ownDepotByStartLink = new LinkedHashMap<>();
+        for (Id<Link> depotLink : DrtFleetGenerator.depotLinks(drtSubNet, depots)) {
+            ownDepotByStartLink.put(depotLink, depotLink);
+        }
+        FleetTimes fleetTimes = times.resolve(drtSubNet, area, ownDepotByStartLink);
         DrtFleetGenerator.writeFromDepots(drtSubNet, depots, fleetSize, capacity,
-                serviceBegin, serviceEnd, Path.of(fleetOut));
+                fleetTimes.serviceBegin(), fleetTimes.serviceEnd(), Path.of(fleetOut));
+        return fleetTimes;
     }
 
     /**
@@ -155,16 +207,28 @@ public final class LausitzDrtPreprocessor {
                            String railScheduleOut, String railVehiclesOut,
                            int fleetSize, int capacity, double serviceBegin, double serviceEnd,
                            boolean ptBus) {
+        run(rawNetwork, rawPlans, serviceAreaShp, depotCsv, drtNetworkOut, plansOut, fleetOut,
+                rawSchedule, rawTransitVehicles, railScheduleOut, railVehiclesOut, fleetSize, capacity,
+                (drtSubNet, area, ownDepots) -> new FleetTimes(serviceBegin, serviceEnd, null), ptBus);
+    }
+
+    /** As the 16-arg overload, with the fleet times resolved by {@code times}. */
+    static FleetTimes run(String rawNetwork, String rawPlans, String serviceAreaShp, String depotCsv,
+                          String drtNetworkOut, String plansOut, String fleetOut,
+                          String rawSchedule, String rawTransitVehicles,
+                          String railScheduleOut, String railVehiclesOut,
+                          int fleetSize, int capacity, FleetTimesSource times, boolean ptBus) {
 
         // network + population + fleet exactly as before
-        run(rawNetwork, rawPlans, serviceAreaShp, depotCsv, drtNetworkOut, plansOut, fleetOut,
-                fleetSize, capacity, serviceBegin, serviceEnd);
+        FleetTimes fleetTimes = run(rawNetwork, rawPlans, serviceAreaShp, depotCsv, drtNetworkOut, plansOut,
+                fleetOut, fleetSize, capacity, times);
 
         // rail-only transit artifacts (skip if no schedule supplied — DRT-only path)
         if (rawSchedule != null && !rawSchedule.isBlank()) {
             RailScheduleFilter.run(rawSchedule, rawTransitVehicles, railScheduleOut, railVehiclesOut,
                     ptBus ? serviceAreaShp : null);
         }
+        return fleetTimes;
     }
 
     /**
@@ -194,7 +258,9 @@ public final class LausitzDrtPreprocessor {
         boolean sharedUse = scenario == HagridConfig.Scenario.DRT_SHAREDUSE;
         int capacity = DrtInputsFingerprint.expectedCapacity(cfg);
 
-        run(
+        // Service times of the fleet: one source for the fleet file and the run (ServiceWindow.forRun
+        // reads the bounds written to the fingerprint below). Off: (0, 86400) as before the keys.
+        FleetTimes fleetTimes = run(
                 cfg.getLausitzNetworkRaw(),
                 cfg.getPassengerPlansRaw(),
                 cfg.getDrtServiceAreaShapefile(),
@@ -208,8 +274,7 @@ public final class LausitzDrtPreprocessor {
                 cfg.getRailTransitVehiclesFiltered(),
                 cfg.getFleetSize(),
                 capacity,
-                0.0,
-                86400.0,
+                windowTimes(cfg.getDrtRequestOpenS(), cfg.getDrtLastPickupS()),
                 cfg.isPtBus()
         );
 
@@ -270,7 +335,7 @@ public final class LausitzDrtPreprocessor {
         // seat count / noParcels setting would silently reuse them; validateInputFiles()
         // compares this fingerprint and aborts on drift.
         Path fingerprint = Path.of(cfg.getDrtInputsFingerprint());
-        DrtInputsFingerprint.write(cfg, fingerprint);
+        DrtInputsFingerprint.write(cfg, fingerprint, fleetTimes.bounds());
         LOG.info("DRT inputs fingerprint (fleetSize={}, capacity={}, noParcels={}) -> {}",
                 cfg.getFleetSize(), capacity, cfg.isNoParcels(), fingerprint);
     }

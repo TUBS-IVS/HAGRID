@@ -16,6 +16,7 @@ import java.util.stream.Collectors;
 import hagrid.core.simulation.HAGRIDSimulationConfig;
 import hagrid.core.HagridPaths;
 import hagrid.lausitz.drt.DrtConfigComposer;
+import hagrid.lausitz.drt.ServiceWindow;
 import hagrid.lausitz.freight.JarFingerprint;
 import hagrid.lausitz.freight.JspritCacheResult;
 import hagrid.lausitz.modular.Modular;
@@ -152,8 +153,19 @@ public final class RunMetadataWriter {
         // Homing timing (spec 2026-11-17 section 4.9, audit DRT-10): the same constants the
         // simulation setup uses (DrtConfigComposer), so the metadata cannot drift from the run.
         // Only DRT runs install the return-to-depot rebalancing; null elsewhere.
-        m.put("homing_start_s", cfg.isDrtScenario() ? DrtConfigComposer.HOMING_START_S : null);
-        m.put("service_end_s", cfg.isDrtScenario() ? DrtConfigComposer.SERVICE_END_S : null);
+        // With the DRT operating window (spec 7.2) the run's window: off = ServiceWindow.OFF (the values
+        // above), on = rebuilt from the bounds the runner resolved (null if it never did).
+        ServiceWindow.Bounds bounds = cfg.isDrtScenario() && cfg.isServiceWindowOn() ? cfg.getServiceWindowBounds() : null;
+        ServiceWindow window = !cfg.isDrtScenario() ? null
+                : !cfg.isServiceWindowOn() ? ServiceWindow.OFF
+                : bounds == null ? null
+                : ServiceWindow.of(cfg, bounds.maxJourneyBoundS(), bounds.returnReserveS());
+        m.put("drt_request_open_s", cfg.isDrtScenario() ? cfg.getDrtRequestOpenS() : null);
+        m.put("drt_last_pickup_s", cfg.isDrtScenario() ? cfg.getDrtLastPickupS() : null);
+        m.put("drt_max_journey_bound_s", bounds == null ? null : bounds.maxJourneyBoundS());
+        m.put("drt_return_reserve_s", bounds == null ? null : bounds.returnReserveS());
+        m.put("homing_start_s", window == null ? null : window.homingStart());
+        m.put("service_end_s", window == null ? null : window.vehicleServiceEnd());
         m.put("rebalancing_interval_s", cfg.isDrtScenario() ? DrtConfigComposer.REBALANCE_INTERVAL_S : null);
         m.put("sim_end_s", simEndS);
         m.put("code_commit", gitHead(new HagridPaths().getPipelineRoot()));

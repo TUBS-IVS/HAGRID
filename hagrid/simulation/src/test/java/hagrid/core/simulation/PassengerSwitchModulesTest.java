@@ -54,6 +54,26 @@ class PassengerSwitchModulesTest {
     }
 
     @Test
+    @DisplayName("drtLastPickup on: the service-window module is added in every arm; off adds nothing")
+    void serviceWindowModuleInEveryArm() {
+        String keys = ",drtRequestOpen=18000,drtLastPickup=82800";
+        for (boolean sharedUse : new boolean[]{false, true}) {
+            HAGRIDSimulationConfig cfg = SimulationRunnerUtils.parseScenario(BASE + keys);
+            Config config = ConfigUtils.createConfig();
+            DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 1);
+            hagrid.lausitz.drt.ServiceWindow window = hagrid.lausitz.drt.ServiceWindow.of(cfg, 3000.0, 2500.0);
+            List<AbstractModule> added = new ArrayList<>();
+            SimulationRunnerUtils.installPassengerSwitchModules(config, added::add, cfg, sharedUse, window);
+            assertThat(added).singleElement().isInstanceOf(hagrid.lausitz.drt.ServiceWindowModule.class);
+
+            List<AbstractModule> off = new ArrayList<>();
+            SimulationRunnerUtils.installPassengerSwitchModules(config, off::add,
+                    SimulationRunnerUtils.parseScenario(BASE), sharedUse, hagrid.lausitz.drt.ServiceWindow.OFF);
+            assertThat(off).isEmpty();
+        }
+    }
+
+    @Test
     @DisplayName("paxStopTimes=harmann: PaxStopTimesModule in Baseline/1d only (1c binds its own)")
     void paxStopTimesOutside1cOnly() {
         assertThat(modules(",paxStopTimes=harmann", false)).singleElement().isInstanceOf(PaxStopTimesModule.class);

@@ -367,4 +367,43 @@ class RunMetadataWriterTest {
         ss.setWeight(1.0);
         return ss;
     }
+
+    // ---- DRT operating window (Lausitz v2 B6) --------------------------------------------
+
+    @Test
+    void windowOffRecordsTheKeysAndTodaysHoming() throws Exception {
+        HAGRIDSimulationConfig cfg = hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                "concept=drt_baseline,date=2025-05-13,maxIter=3,tag=meta_win_off");
+        String json = Files.readString(RunMetadataWriter.write(cfg, tmp));
+        assertEquals("0.0", field(json, "drt_request_open_s"));
+        assertEquals("86400.0", field(json, "drt_last_pickup_s"));
+        assertEquals("81000.0", field(json, "homing_start_s"));
+        assertEquals("86400.0", field(json, "service_end_s"));
+        assertEquals("null", field(json, "drt_max_journey_bound_s"));
+        assertEquals("null", field(json, "drt_return_reserve_s"));
+    }
+
+    @Test
+    void windowOnRecordsTheResolvedWindowAndItsBounds() throws Exception {
+        HAGRIDSimulationConfig cfg = hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                "concept=drt_baseline,date=2025-05-13,maxIter=3,tag=meta_win_on,drtRequestOpen=18000,drtLastPickup=82800");
+        // as the runner does after ServiceWindow.forRun
+        cfg.setServiceWindowBounds(new hagrid.lausitz.drt.ServiceWindow.Bounds(3000.0, 2500.0));
+        String json = Files.readString(RunMetadataWriter.write(cfg, tmp));
+        assertEquals("18000.0", field(json, "drt_request_open_s"));
+        assertEquals("82800.0", field(json, "drt_last_pickup_s"));
+        assertEquals("82800.0", field(json, "homing_start_s"));
+        assertEquals("88300.0", field(json, "service_end_s"));
+        assertEquals("3000.0", field(json, "drt_max_journey_bound_s"));
+        assertEquals("2500.0", field(json, "drt_return_reserve_s"));
+    }
+
+    @Test
+    void windowOnWithoutResolvedBoundsWritesNullsNotTodaysValues() throws Exception {
+        HAGRIDSimulationConfig cfg = hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                "concept=drt_baseline,date=2025-05-13,maxIter=3,tag=meta_win_unres,drtLastPickup=82800");
+        String json = Files.readString(RunMetadataWriter.write(cfg, tmp));
+        assertEquals("null", field(json, "homing_start_s"));
+        assertEquals("null", field(json, "service_end_s"));
+    }
 }

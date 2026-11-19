@@ -76,10 +76,7 @@ public final class DrtFleetGenerator {
         if (net.getLinks().isEmpty()) {
             throw new IllegalArgumentException("cannot place a DRT fleet: network has no links");
         }
-        List<Id<Link>> depotLinks = new ArrayList<>(depotCoords.size());
-        for (Coord c : depotCoords) {
-            depotLinks.add(NetworkUtils.getNearestLinkExactly(net, c).getId());
-        }
+        List<Id<Link>> depotLinks = depotLinks(net, depotCoords);
         List<DvrpVehicleSpecification> specs = new ArrayList<>(fleetSize);
         for (int i = 0; i < fleetSize; i++) {
             Id<Link> startLink = depotLinks.get(i % depotLinks.size());
@@ -93,5 +90,18 @@ public final class DrtFleetGenerator {
         }
         new FleetWriter(Stream.of(specs.toArray(new DvrpVehicleSpecification[0])),
                 new IntegerLoadType(LOAD_DIMENSION)).write(out.toString());
+    }
+
+    /**
+     * The start link of each depot, in depot order: the link of {@code net} nearest to the depot
+     * coordinate. Vehicles of {@link #writeFromDepots} start there, so it is also their own depot for the
+     * end-of-day homing (spec 2026-11-17 section 7.5 b).
+     */
+    public static List<Id<Link>> depotLinks(Network net, List<Coord> depotCoords) {
+        List<Id<Link>> depotLinks = new ArrayList<>(depotCoords.size());
+        for (Coord c : depotCoords) {
+            depotLinks.add(NetworkUtils.getNearestLinkExactly(net, c).getId());
+        }
+        return depotLinks;
     }
 }

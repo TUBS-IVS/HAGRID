@@ -184,6 +184,21 @@ public class HAGRIDSimulationConfig {
     private final double drtMaxPickupDelayS;
 
     /**
+     * Keys {@code drtRequestOpen} / {@code drtLastPickup} (spec 2026-11-17 section 7.2; see
+     * {@code hagrid.lausitz.drt.ServiceWindow}): the DRT operating window in seconds; 0 / 86400 = off
+     * (default).
+     */
+    private final double drtRequestOpenS;
+    private final double drtLastPickupS;
+
+    /**
+     * The preprocessed bound and reserve of the operating window this run uses (window on only), set by
+     * the runner from the inputs fingerprint ({@code ServiceWindow.boundsForRun}) and read by
+     * {@code RunMetadataWriter}; null when off or not resolved yet.
+     */
+    private hagrid.lausitz.drt.ServiceWindow.Bounds serviceWindowBounds = null;
+
+    /**
      * Whether a DRT run also carries the offline-routed LMD carriers in the SAME Controler
      * (the "married" Baseline). Only meaningful when {@link #isDrtScenario()} is true.
      */
@@ -783,8 +798,8 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the passenger pickup-delay bound {@code drtMaxPickupDelayS} (spec 2026-11-17
-     * section 4.12, B5 fix round).
+     * Adds the passenger pickup-delay bound {@code drtMaxPickupDelayS} (spec 2026-11-17 section 4.12,
+     * B5 fix round); DRT operating window off.
      *
      * @param drtMaxPickupDelayS {@code drtMaxPickupDelayS}: +Infinity (off) or finite and >= 0;
      *                           finite needs {@code drtMaxDetourAlpha > 0}
@@ -802,6 +817,42 @@ public class HAGRIDSimulationConfig {
                           String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
                           boolean parcelFareExempt, String paxStopTimes,
                           double drtMaxDetourAlpha, double drtMaxAbsoluteDetourS, double drtMaxPickupDelayS) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS,
+                hagrid.lausitz.drt.ServiceWindow.OFF.requestOpen(), hagrid.lausitz.drt.ServiceWindow.OFF.lastPickup());
+    }
+
+    /**
+     * Fullest form: adds the DRT operating window {@code drtRequestOpen} / {@code drtLastPickup}
+     * (spec 2026-11-17 section 7.2, Teilplan B task B6).
+     *
+     * @param drtRequestOpenS {@code drtRequestOpen}: first admissible departure, s (0 = default)
+     * @param drtLastPickupS  {@code drtLastPickup}: last admissible departure and latest planned pickup, s
+     *                        (86400 = default, window off)
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
+                          boolean rideCongested, boolean accessEgressNative, boolean ptBus,
+                          String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
+                          boolean parcelFareExempt, String paxStopTimes,
+                          double drtMaxDetourAlpha, double drtMaxAbsoluteDetourS, double drtMaxPickupDelayS,
+                          double drtRequestOpenS, double drtLastPickupS) {
+        hagrid.lausitz.drt.ServiceWindow.checkKeys(concept, drtRequestOpenS, drtLastPickupS);
+        this.drtRequestOpenS = drtRequestOpenS;
+        this.drtLastPickupS = drtLastPickupS;
         this.paxStopTimes = hagrid.lausitz.drt.PaxStopTimes.fromKey(paxStopTimes).key();
         hagrid.lausitz.drt.DrtConfigComposer.checkPassengerDetourLimit(drtMaxDetourAlpha, drtMaxAbsoluteDetourS);
         hagrid.lausitz.drt.DrtConfigComposer.checkPassengerPickupDelay(drtMaxDetourAlpha, drtMaxPickupDelayS);
@@ -1208,6 +1259,31 @@ public class HAGRIDSimulationConfig {
     /** Key {@code drtMaxPickupDelayS}: +Infinity (default, off) or the passenger pickup-delay bound in seconds. */
     public double getDrtMaxPickupDelayS() {
         return drtMaxPickupDelayS;
+    }
+
+    /** Key {@code drtRequestOpen}: first admissible DRT departure in seconds; 0 = default. */
+    public double getDrtRequestOpenS() {
+        return drtRequestOpenS;
+    }
+
+    /** Key {@code drtLastPickup}: last admissible DRT departure / latest planned pickup; 86400 = default (off). */
+    public double getDrtLastPickupS() {
+        return drtLastPickupS;
+    }
+
+    /** Whether the DRT operating window is on ({@code drtLastPickup} below 86400). */
+    public boolean isServiceWindowOn() {
+        return hagrid.lausitz.drt.ServiceWindow.isOn(drtLastPickupS);
+    }
+
+    /** @return the preprocessed bound and reserve this run uses; null when the window is off or not resolved */
+    public hagrid.lausitz.drt.ServiceWindow.Bounds getServiceWindowBounds() {
+        return serviceWindowBounds;
+    }
+
+    /** Records the bound and reserve the runner resolved from the inputs fingerprint (window on only). */
+    public void setServiceWindowBounds(hagrid.lausitz.drt.ServiceWindow.Bounds bounds) {
+        this.serviceWindowBounds = bounds;
     }
 
     /**

@@ -50,7 +50,7 @@ public final class DrtInputsFingerprint {
     public static final String FILE_SUFFIX = "drt_inputs.properties";
 
     /** Version of the prepared-artifact format/logic; bump on any preprocessing change. */
-    static final String ARTIFACT_VERSION = "v2-2";
+    static final String ARTIFACT_VERSION = "v2-3";
 
     private static final String K_ARTIFACT_VERSION = "artifactVersion";
     private static final String K_RUN_ID = "runId";
@@ -64,7 +64,14 @@ public final class DrtInputsFingerprint {
     private static final String K_OPEN_DEPOTS = "openDepots";
     private static final String K_INCOME_REFERENCE = "incomeReference";
     private static final String K_PT_BUS = "ptBus";
+    private static final String K_REQUEST_OPEN = "drtRequestOpenS";
+    private static final String K_LAST_PICKUP = "drtLastPickupS";
+    private static final String K_WINDOW_FORMULA = "serviceWindow.formula";
     private static final String SOURCE_PREFIX = "source.";
+    /** Values computed by the preprocessing from the compared keys; stored, never compared. */
+    static final String DERIVED_PREFIX = "derived.";
+    private static final String K_DERIVED_JOURNEY_BOUND = DERIVED_PREFIX + "maxJourneyBoundS";
+    private static final String K_DERIVED_RETURN_RESERVE = DERIVED_PREFIX + "returnReserveS";
 
     private DrtInputsFingerprint() {}
 
@@ -79,15 +86,59 @@ public final class DrtInputsFingerprint {
                 ? SharedUse.SEATS : SharedUse.BASE_SEATS;
     }
 
-    /** Writes the fingerprint for {@code cfg} to {@code out} (parent directories must exist). */
+    /**
+     * Writes the fingerprint for {@code cfg} to {@code out} (parent directories must exist); the DRT
+     * operating window must be off ({@link #write(HAGRIDSimulationConfig, Path, ServiceWindow.Bounds)}).
+     */
     public static void write(HAGRIDSimulationConfig cfg, Path out) {
+        write(cfg, out, null);
+    }
+
+    /**
+     * Writes the fingerprint plus, with the DRT operating window on, the bound and reserve the fleet's
+     * {@code t_1} was computed from ({@value #DERIVED_PREFIX}keys): {@code ServiceWindow.forRun} rebuilds
+     * the run's window from them, so the fleet file and the run read one source. Derived values are not
+     * compared by {@link #mismatches} - what they are derived from is (version, window keys, formula
+     * constants, network/area/depot sources).
+     *
+     * @param bounds required when the window is on, must be null when it is off
+     */
+    public static void write(HAGRIDSimulationConfig cfg, Path out, ServiceWindow.Bounds bounds) {
+        if (cfg.isServiceWindowOn() != (bounds != null)) {
+            throw new IllegalArgumentException("drtLastPickup=" + cfg.getDrtLastPickupS() + " (window "
+                    + (cfg.isServiceWindowOn() ? "on" : "off") + ") but service-window bounds "
+                    + (bounds == null ? "missing" : "given") + " for the DRT inputs fingerprint");
+        }
         Properties p = new Properties();
         expected(cfg).forEach(p::setProperty);
+        if (bounds != null) {
+            p.setProperty(K_DERIVED_JOURNEY_BOUND, Double.toString(bounds.maxJourneyBoundS()));
+            p.setProperty(K_DERIVED_RETURN_RESERVE, Double.toString(bounds.returnReserveS()));
+        }
         try (Writer w = Files.newBufferedWriter(out, StandardCharsets.UTF_8)) {
             p.store(w, "HAGRID DRT prepared-input fingerprint - regenerate via PrepareLausitzDrtInputs");
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot write DRT inputs fingerprint: " + out, e);
         }
+    }
+
+    /** The service-window bound and reserve stored at {@code file}; empty when absent (window off or no file). */
+    public static java.util.Optional<ServiceWindow.Bounds> storedBounds(Path file) {
+        if (!Files.exists(file)) {
+            return java.util.Optional.empty();
+        }
+        Properties stored = new Properties();
+        try (Reader r = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            stored.load(r);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read DRT inputs fingerprint: " + file, e);
+        }
+        String bound = stored.getProperty(K_DERIVED_JOURNEY_BOUND);
+        String reserve = stored.getProperty(K_DERIVED_RETURN_RESERVE);
+        if (bound == null || reserve == null) {
+            return java.util.Optional.empty();
+        }
+        return java.util.Optional.of(new ServiceWindow.Bounds(Double.parseDouble(bound), Double.parseDouble(reserve)));
     }
 
     /**
@@ -114,6 +165,9 @@ public final class DrtInputsFingerprint {
         // Union of both key sets: a key that disappeared (raw input no longer consumed) or
         // appeared (new raw input) is drift too, not something to silently skip.
         for (String key : new TreeSet<>(union(now.keySet(), stored.stringPropertyNames()))) {
+            if (key.startsWith(DERIVED_PREFIX)) {
+                continue;   // computed from what is compared here, read back by ServiceWindow.forRun
+            }
             String want = now.get(key);
             String have = stored.getProperty(key);
             if (want == null || !want.equals(have)) {
@@ -141,6 +195,18 @@ public final class DrtInputsFingerprint {
         m.put(K_NO_PARCELS, Boolean.toString(cfg.isNoParcels()));
         // PT-01 (ptBus): the transit schedule is filtered with or without bus routes.
         m.put(K_PT_BUS, Boolean.toString(cfg.isPtBus()));
+        // B6 (spec 7.2): the operating window is baked into the fleet file (t_0, t_1). With it on, t_1
+        // also rests on the formula's constants; a change to any of them needs new bounds.
+        m.put(K_REQUEST_OPEN, Double.toString(cfg.getDrtRequestOpenS()));
+        m.put(K_LAST_PICKUP, Double.toString(cfg.getDrtLastPickupS()));
+        if (cfg.isServiceWindowOn()) {
+            m.put(K_WINDOW_FORMULA, "alpha=" + DrtConfigComposer.MAX_TRAVEL_TIME_ALPHA
+                    + ";beta=" + DrtConfigComposer.MAX_TRAVEL_TIME_BETA_S
+                    + ";tick=" + DrtConfigComposer.REBALANCE_INTERVAL_S
+                    + ";stop=" + ReturnReserveCalculator.MAX_RESIDUAL_STOP_S
+                    + ";margin=" + ReturnReserveCalculator.MARGIN_S
+                    + ";travelTime=qsimFreeFlow");
+        }
         // Seat/slot constants are baked into the artifacts, so a code-side revision (e.g.
         // BASE_SEATS 8 -> 10) must invalidate previously prepared inputs.
         m.put(K_BASE_SEATS, Integer.toString(SharedUse.BASE_SEATS));

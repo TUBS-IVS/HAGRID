@@ -24,6 +24,11 @@ import java.util.function.ToDoubleFunction;
  * relocation target is the most central link of the depot's zone
  * ({@code TargetLinkSelection.mostCentral}), not the depot link itself. Vehicles busy at
  * that tick stay where their last stop is. No KPI fallback adds the missing return distance.
+ *
+ * <p>That describes the DRT operating window OFF (the default). With the window on
+ * ({@code drtLastPickup}, {@link ServiceWindow}) {@code returnStart} is the window's homing start and
+ * {@link DepotHomingStrategy} replaces the strategy from then on: every idle vehicle drives to its own
+ * depot link at every tick, so this calculator only ever answers before {@code returnStart}.
  */
 public final class ReturnToDepotTargetCalculator implements RebalancingTargetCalculator {
 

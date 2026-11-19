@@ -224,6 +224,58 @@ class LausitzDrtPreprocessorTest {
         assertThat(startLinks.get(0)).as("anchored on a drt (car_*) link").startsWith("car_");
     }
 
+    @Test
+    @DisplayName("service window off: fleet file byte-identical to today's (t_0 = 0, t_1 = 86400), no bounds computed")
+    void serviceWindowOffFleetByteIdentical(@TempDir Path tmp) throws Exception {
+        Path[] in = writeInputs(tmp);
+        Path fleetOff = tmp.resolve("fleet_off.xml");
+        LausitzDrtPreprocessor.FleetTimes times = LausitzDrtPreprocessor.run(in[0].toString(), in[1].toString(),
+                in[2].toString(), in[3].toString(), tmp.resolve("n1.xml.gz").toString(),
+                tmp.resolve("p1.xml.gz").toString(), fleetOff.toString(), 3, 8,
+                LausitzDrtPreprocessor.windowTimes(0.0, ServiceWindow.DAY_END_S));
+        assertThat(times.bounds()).isNull();
+
+        // today: the explicit (0.0, 86400.0) every caller passed before the keys
+        Path fleetToday = tmp.resolve("fleet_today.xml");
+        LausitzDrtPreprocessor.run(in[0].toString(), in[1].toString(), in[2].toString(), in[3].toString(),
+                tmp.resolve("n2.xml.gz").toString(), tmp.resolve("p2.xml.gz").toString(), fleetToday.toString(),
+                3, 8, 0.0, 86400.0);
+        assertThat(java.nio.file.Files.readAllBytes(fleetOff)).isEqualTo(java.nio.file.Files.readAllBytes(fleetToday));
+    }
+
+    @Test
+    @DisplayName("service window on: fleet t_0 = request open, t_1 = last pickup + journey bound + reserve")
+    void serviceWindowOnFleetTimes(@TempDir Path tmp) throws Exception {
+        Path[] in = writeInputs(tmp);
+        Path fleet = tmp.resolve("fleet_on.xml");
+        LausitzDrtPreprocessor.FleetTimes times = LausitzDrtPreprocessor.run(in[0].toString(), in[1].toString(),
+                in[2].toString(), in[3].toString(), tmp.resolve("n.xml.gz").toString(),
+                tmp.resolve("p.xml.gz").toString(), fleet.toString(), 3, 8,
+                LausitzDrtPreprocessor.windowTimes(ServiceWindow.V2_REQUEST_OPEN_S, ServiceWindow.V2_LAST_PICKUP_S));
+        ServiceWindow.Bounds b = times.bounds();
+        assertThat(b).isNotNull();
+        assertThat(b.maxJourneyBoundS()).isGreaterThan(DrtConfigComposer.MAX_TRAVEL_TIME_BETA_S);
+        assertThat(b.returnReserveS()).isGreaterThan(DrtConfigComposer.REBALANCE_INTERVAL_S);
+        double end = ServiceWindow.V2_LAST_PICKUP_S + b.maxJourneyBoundS() + b.returnReserveS();
+        assertThat(times.serviceBegin()).isEqualTo(ServiceWindow.V2_REQUEST_OPEN_S);
+        assertThat(times.serviceEnd()).isEqualTo(end);
+        String xml = java.nio.file.Files.readString(fleet);
+        assertThat(xml).contains("t_0=\"18000.0\"").contains("t_1=\"" + end + "\"");
+    }
+
+    /** raw network, raw plans, service-area shapefile, depot CSV. */
+    private Path[] writeInputs(Path tmp) throws Exception {
+        Path rawNetFile = tmp.resolve("raw_network.xml.gz");
+        new NetworkWriter(buildFixtureNetwork()).write(rawNetFile.toString());
+        Path rawPlansFile = tmp.resolve("raw_plans.xml.gz");
+        PopulationUtils.writePopulation(buildFixturePopulation(), rawPlansFile.toString());
+        Path shpFile = tmp.resolve("service-area.shp");
+        writeSquareShapefile(shpFile, AREA_SIZE);
+        Path depotCsv = tmp.resolve("depots.csv");
+        java.nio.file.Files.writeString(depotCsv, "provider;x;y\ndhl;500.0;500.0\n");
+        return new Path[]{rawNetFile, rawPlansFile, shpFile, depotCsv};
+    }
+
     // -------------------------------------------------------------------------
     // Fixture builders
     // -------------------------------------------------------------------------

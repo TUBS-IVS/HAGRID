@@ -162,7 +162,7 @@ public final class SimulationRunnerUtils {
             "writeDashboard", "drtThreads", "incomeDependentMoney", "rideCongested",
             "accessEgressNative", "ptBus", "drtFare", "drtFareBSurchargeEur", "drtAscOffset",
             "parcelFareExempt", "paxStopTimes", "drtMaxDetourAlpha", "drtMaxAbsoluteDetourS",
-            "drtMaxPickupDelayS");
+            "drtMaxPickupDelayS", "drtRequestOpen", "drtLastPickup");
 
     /**
      * The passenger-side switch modules of a DRT run, added right after
@@ -176,17 +176,33 @@ public final class SimulationRunnerUtils {
      *       chooser ({@code parcel_} -> default set, others -> the 'passenger' set that
      *       {@code DrtScenarioBuilder} added, which also carries {@code drtMaxPickupDelayS}).
      *       {@code SharedUseModule} does not bind this key.</li>
+     *   <li>{@code drtRequestOpen} / {@code drtLastPickup} (section 7.2), every arm: off adds nothing;
+     *       on adds the {@code ServiceWindowModule} (mode-choice guard, last-pickup cap, window
+     *       validator, feeder routing guard) after the chooser, so its route-constraints calculator
+     *       wraps whichever chooser is bound. {@code window} is {@code ServiceWindow.forRun(cfg)}.</li>
      * </ul>
      */
     static void installPassengerSwitchModules(org.matsim.core.config.Config config,
             java.util.function.Consumer<org.matsim.core.controler.AbstractModule> addOverridingModule,
-            HAGRIDSimulationConfig cfg, boolean sharedUse) {
+            HAGRIDSimulationConfig cfg, boolean sharedUse, hagrid.lausitz.drt.ServiceWindow window) {
+        if (window.isOn() != cfg.isServiceWindowOn()) {
+            throw new IllegalArgumentException("service window " + window + " does not belong to drtLastPickup="
+                    + cfg.getDrtLastPickupS());
+        }
         if (!sharedUse) {
             hagrid.lausitz.drt.DrtConfigComposer.installPaxStopTimes(addOverridingModule,
                     hagrid.lausitz.drt.PaxStopTimes.fromKey(cfg.getPaxStopTimes()));
         }
         hagrid.lausitz.drt.DrtConfigComposer.installPassengerDetourLimit(config, addOverridingModule,
                 cfg.getDrtMaxDetourAlpha(), cfg.getDrtMaxAbsoluteDetourS());
+        hagrid.lausitz.drt.DrtConfigComposer.installServiceWindow(config, addOverridingModule, window);
+    }
+
+    /** As the 5-arg seam with the operating window off ({@code drtLastPickup} default). */
+    static void installPassengerSwitchModules(org.matsim.core.config.Config config,
+            java.util.function.Consumer<org.matsim.core.controler.AbstractModule> addOverridingModule,
+            HAGRIDSimulationConfig cfg, boolean sharedUse) {
+        installPassengerSwitchModules(config, addOverridingModule, cfg, sharedUse, hagrid.lausitz.drt.ServiceWindow.OFF);
     }
 
     private static String unknownKeyMessage(String key) {
@@ -308,6 +324,12 @@ public final class SimulationRunnerUtils {
                 ? finiteNonNegDouble(map.get("drtMaxPickupDelayS"), "drtMaxPickupDelayS")
                 : hagrid.lausitz.drt.DrtConfigComposer.PICKUP_DELAY_OFF;
         hagrid.lausitz.drt.DrtConfigComposer.checkPassengerPickupDelay(drtMaxDetourAlpha, drtMaxPickupDelayS);
+        // DRT operating window (spec 2026-11-17 section 7.2). Defaults 0 / 86400 = the state before the
+        // keys: service 00-24 h, homing from 22:30. drtLastPickup below 86400 switches the window on.
+        double drtRequestOpen = finiteNonNegDouble(map.getOrDefault("drtRequestOpen", "0"), "drtRequestOpen");
+        double drtLastPickup = finiteNonNegDouble(map.getOrDefault("drtLastPickup",
+                Double.toString(hagrid.lausitz.drt.ServiceWindow.DAY_END_S)), "drtLastPickup");
+        hagrid.lausitz.drt.ServiceWindow.checkKeys(concept, drtRequestOpen, drtLastPickup);
         boolean drtWithFreight = bool(map.getOrDefault("freight", "true"), "freight");
         boolean kpiDashboard = bool(map.getOrDefault("kpiDashboard", "true"), "kpiDashboard");
         // chi-gate threshold (seconds): max acceptable DRIVE-only added vehicle time per parcel
@@ -467,7 +489,9 @@ public final class SimulationRunnerUtils {
                     Map.entry("paxStopTimes", !paxStopTimes.equals("legacy")),
                     Map.entry("drtMaxDetourAlpha", drtMaxDetourAlpha != 0.0),
                     Map.entry("drtMaxAbsoluteDetourS", drtMaxAbsoluteDetourS != 0.0),
-                    Map.entry("drtMaxPickupDelayS", map.containsKey("drtMaxPickupDelayS")))) {
+                    Map.entry("drtMaxPickupDelayS", map.containsKey("drtMaxPickupDelayS")),
+                    Map.entry("drtRequestOpen", map.containsKey("drtRequestOpen")),
+                    Map.entry("drtLastPickup", map.containsKey("drtLastPickup")))) {
                 if (sw.getValue()) {
                     throw new IllegalArgumentException(sw.getKey() + "=" + map.get(sw.getKey())
                             + " has no effect on concept '"
@@ -494,14 +518,14 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={}",
+        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
                 budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, overwrite, drtThreads,
                 incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
-                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS);
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
@@ -511,7 +535,7 @@ public final class SimulationRunnerUtils {
                 budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, drtThreads,
                 incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
-                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS);
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -689,8 +713,14 @@ public final class SimulationRunnerUtils {
             hagrid.lausitz.simulation.RideCongested.install(controler, cfg);
             java.util.List<org.matsim.api.core.v01.Coord> depots =
                     hagrid.lausitz.drt.DrtDepotReader.readCoords(java.nio.file.Path.of(cfg.getLmdDepotCsv()));
-            // Homing timing (service end 86400 s, return start 81000 s, tick 1800 s) is single-sourced
-            // in DrtConfigComposer and also written to run_metadata.json by RunMetadataWriter.
+            // Service end and homing start have ONE source (audit DRT-01): ServiceWindow.forRun - off,
+            // the constants of ServiceWindow.OFF (86400 / 81000, tick 1800 s); on, rebuilt from the bound
+            // and reserve the preprocessing wrote into the fingerprint, the same values the fleet file's
+            // t_1 came from. RunMetadataWriter records the same window.
+            hagrid.lausitz.drt.ServiceWindow window = hagrid.lausitz.drt.ServiceWindow.forRun(cfg);
+            if (window.isOn()) {
+                cfg.setServiceWindowBounds(hagrid.lausitz.drt.ServiceWindow.boundsForRun(cfg));
+            }
             // Depot parking capacity = even fleet split (matches the spawn distribution): each depot
             // zone absorbs at most ceil(fleet/depots) returning vehicles, so the end-of-day return
             // fills the nearest depot first and overflows to the next once full.
@@ -698,12 +728,13 @@ public final class SimulationRunnerUtils {
             // Fares (drtFare / drtFareBSurchargeEur / parcelFareExempt): the defaults keep the
             // native PtAndDrtFareModule binding untouched.
             hagrid.lausitz.drt.DrtConfigComposer.installModules(controler, depots,
-                    hagrid.lausitz.drt.DrtConfigComposer.HOMING_START_S, perDepotCapacity,
+                    window.homingStart(), perDepotCapacity,
                     hagrid.lausitz.drt.DrtConfigComposer.DEMAND_ESTIMATION_PERIOD_S,
-                    hagrid.lausitz.drt.fare.DrtFareSettings.of(cfg));
+                    hagrid.lausitz.drt.fare.DrtFareSettings.of(cfg), window);
             hagrid.lausitz.drt.PaxStopTimes paxStopTimes =
                     hagrid.lausitz.drt.PaxStopTimes.fromKey(cfg.getPaxStopTimes());
-            installPassengerSwitchModules(controler.getConfig(), controler::addOverridingModule, cfg, sharedUse);
+            installPassengerSwitchModules(controler.getConfig(), controler::addOverridingModule, cfg, sharedUse,
+                    window);
             hagrid.lausitz.simulation.SimEndRecorder simEnd =
                     hagrid.lausitz.simulation.SimEndRecorder.install(controler);
             if (carrierModules) {
@@ -1055,6 +1086,16 @@ public final class SimulationRunnerUtils {
                              with delta the overshoot is <= delta, but every booked pickup is also
                              frozen within delta, which changes pooling and rejections. Parcels
                              untouched; rejected on non-DRT concepts
+              drtRequestOpen  seconds, 0 (default) — DRT concepts: first departure a DRT request
+                             may have (fleet t_0); needs drtLastPickup (v2: 18000 = 05:00)
+              drtLastPickup  seconds, 86400 (default, window off) — DRT concepts: last departure a
+                             DRT request may have and latest pickup planned (v2: 82800 = 23:00); a
+                             ride may finish later. On: fleet t_1 = last pickup + journey bound +
+                             return reserve (computed by PrepareLausitzDrtInputs), drt not chosen
+                             outside the window, departures outside it rejected (cause
+                             outside_drt_service_window), idle vehicles home to their own depot
+                             from the last pickup on. 1c/1d: the window must cover 07:30-21:00.
+                             Rejected on non-DRT concepts
               freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular
               kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard

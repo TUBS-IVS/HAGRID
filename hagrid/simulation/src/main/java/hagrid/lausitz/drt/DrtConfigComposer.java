@@ -44,19 +44,20 @@ public final class DrtConfigComposer {
             org.apache.logging.log4j.LogManager.getLogger(DrtConfigComposer.class);
 
     // Native Lausitz DRT parameters (verbatim).
-    private static final double STOP_DURATION_S = 60.0;
+    static final double STOP_DURATION_S = 60.0;
     private static final double MAX_WAIT_TIME_S = 1200.0;
-    private static final double MAX_TRAVEL_TIME_ALPHA = 1.5;
-    private static final double MAX_TRAVEL_TIME_BETA_S = 1200.0;
+    static final double MAX_TRAVEL_TIME_ALPHA = 1.5;
+    static final double MAX_TRAVEL_TIME_BETA_S = 1200.0;
 
     // Depot-dispatching rebalancing (PoC defaults).
     private static final double ZONE_CELL_SIZE_M = 2000.0;
     public static final int REBALANCE_INTERVAL_S = 1800;
     public static final int DEMAND_ESTIMATION_PERIOD_S = 1800;
 
-    // Homing (end-of-day return to depot): single source for the simulation setup AND for
-    // run_metadata.json (homing_start_s / service_end_s / rebalancing_interval_s).
-    /** Service end of the DRT fleet; matches the LausitzDrtPreprocessor default. */
+    // Homing (end-of-day return to depot) with the DRT operating window OFF: the values of
+    // ServiceWindow.OFF, which the preprocessing (fleet t_0/t_1), the runner and run_metadata.json all
+    // read. With the window on, ServiceWindow takes over (audit DRT-01: one source).
+    /** Service end of the DRT fleet with the operating window off. */
     public static final double SERVICE_END_S = 86400.0;
     /**
      * The depot target switches on at serviceEnd - 5400 s (22:30). Only THAT rebalancing tick moves
@@ -568,16 +569,53 @@ public final class DrtConfigComposer {
                 DrtFareSettings.NATIVE);
     }
 
-    /** As above, with the fares of {@link #installModules(Controler, DrtFareSettings)}. */
+    /** As above, with the fares of {@link #installModules(Controler, DrtFareSettings)}; operating window off. */
     public static void installModules(Controler controler,
                                       java.util.List<org.matsim.api.core.v01.Coord> depotCoords,
                                       double returnStart,
                                       double perDepotCapacity,
                                       double demandEstimationPeriod,
                                       DrtFareSettings fares) {
+        installModules(controler, depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod, fares,
+                ServiceWindow.OFF);
+    }
+
+    /**
+     * As above, with the DRT operating window: on, the rebalancing module also rebinds the strategy to
+     * {@link DepotHomingStrategy} from {@code window.homingStart()} (which {@code returnStart} must be);
+     * the request and mode-choice side is {@link #installServiceWindow}.
+     */
+    public static void installModules(Controler controler,
+                                      java.util.List<org.matsim.api.core.v01.Coord> depotCoords,
+                                      double returnStart,
+                                      double perDepotCapacity,
+                                      double demandEstimationPeriod,
+                                      DrtFareSettings fares,
+                                      ServiceWindow window) {
         installModules(controler, fares);
         controler.addOverridingModule(new ReturnToDepotRebalancingModule(
                 org.matsim.api.core.v01.TransportMode.drt,
-                depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod));
+                depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod, window));
+    }
+
+    /**
+     * Runner keys {@code drtRequestOpen} / {@code drtLastPickup} (spec 2026-11-17 section 7.2), request
+     * and mode-choice half, every arm: window on adds one {@link ServiceWindowModule} per DRT mode
+     * (after {@link #installModules} and the passenger chooser); off adds nothing.
+     *
+     * @return whether a module was added
+     */
+    public static boolean installServiceWindow(Config config,
+            java.util.function.Consumer<org.matsim.core.controler.AbstractModule> addOverridingModule,
+            ServiceWindow window) {
+        if (!window.isOn()) {
+            return false;
+        }
+        for (DrtConfigGroup drt : MultiModeDrtConfigGroup.get(config).getModalElements()) {
+            addOverridingModule.accept(new ServiceWindowModule(drt, window));
+        }
+        LOG.info("DRT service window: requests {}-{} s, vehicle service end {} s, homing to the own depot from {} s",
+                window.requestOpen(), window.lastPickup(), window.vehicleServiceEnd(), window.homingStart());
+        return true;
     }
 }

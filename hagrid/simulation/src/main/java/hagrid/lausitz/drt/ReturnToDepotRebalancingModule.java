@@ -9,11 +9,21 @@ import org.matsim.api.core.v01.Coord;
 import org.matsim.contrib.common.zones.Zone;
 import org.matsim.contrib.common.zones.ZoneSystem;
 import org.matsim.contrib.drt.optimizer.rebalancing.RebalancingModule;
+import org.matsim.contrib.drt.optimizer.rebalancing.RebalancingParams;
+import org.matsim.contrib.drt.optimizer.rebalancing.RebalancingStrategy;
+import org.matsim.contrib.drt.optimizer.rebalancing.mincostflow.MinCostFlowRebalancingStrategy;
+import org.matsim.contrib.drt.optimizer.rebalancing.mincostflow.ZonalRelocationCalculator;
+import org.matsim.contrib.drt.run.DrtConfigGroup;
+import org.matsim.contrib.drt.run.MultiModeDrtConfigGroup;
+import org.matsim.contrib.dvrp.fleet.Fleet;
 import org.matsim.contrib.drt.optimizer.rebalancing.demandestimator.ZonalDemandEstimator;
 import org.matsim.contrib.drt.optimizer.rebalancing.targetcalculator.DemandEstimatorAsTargetCalculator;
 import org.matsim.contrib.drt.optimizer.rebalancing.targetcalculator.RebalancingTargetCalculator;
 import org.matsim.contrib.dvrp.run.AbstractDvrpModeModule;
 import org.matsim.contrib.dvrp.run.AbstractDvrpModeQSimModule;
+import org.matsim.api.core.v01.network.Network;
+import org.matsim.core.router.costcalculators.TravelDisutilityFactory;
+import org.matsim.core.router.util.TravelTime;
 import org.matsim.core.utils.geometry.CoordUtils;
 
 import java.util.LinkedHashMap;
@@ -27,6 +37,13 @@ import java.util.Optional;
  * {@code returnStart} (effective at one rebalancing tick only, see
  * {@link ReturnToDepotTargetCalculator}). Installed AFTER MultiModeDrtModule so it
  * overrides the default target-calculator binding.
+ *
+ * <p>With the DRT operating window on ({@link ServiceWindow#isOn()}) the {@link RebalancingStrategy}
+ * itself is rebound, too: {@link DepotHomingStrategy} around the native MinCostFlow strategy (built
+ * exactly as {@code DrtModeMinCostFlowRebalancingModule} builds it), so from {@code homingStart} every
+ * idle vehicle drives to its own depot link (spec 2026-11-17 section 4.5 step 3, decision 7.5 b). The
+ * target calculator above then only ever answers before {@code homingStart}. Window off: the strategy
+ * binding is untouched - homing as before the keys.
  */
 public final class ReturnToDepotRebalancingModule extends AbstractDvrpModeModule {
 
@@ -37,15 +54,31 @@ public final class ReturnToDepotRebalancingModule extends AbstractDvrpModeModule
     private final double returnStart;
     private final double perDepotCapacity;
     private final double demandEstimationPeriod;
+    private final ServiceWindow window;
 
     public ReturnToDepotRebalancingModule(String mode, List<Coord> depotCoords,
                                           double returnStart, double perDepotCapacity,
                                           double demandEstimationPeriod) {
+        this(mode, depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod, ServiceWindow.OFF);
+    }
+
+    /**
+     * @param window the DRT operating window; on: {@code returnStart} must be its {@code homingStart}
+     *               and the strategy is rebound to {@link DepotHomingStrategy}
+     */
+    public ReturnToDepotRebalancingModule(String mode, List<Coord> depotCoords,
+                                          double returnStart, double perDepotCapacity,
+                                          double demandEstimationPeriod, ServiceWindow window) {
         super(mode);
+        if (window.isOn() && returnStart != window.homingStart()) {
+            throw new IllegalArgumentException("returnStart " + returnStart + " differs from the window's homingStart "
+                    + window.homingStart() + ": one source for the homing start");
+        }
         this.depotCoords = depotCoords;
         this.returnStart = returnStart;
         this.perDepotCapacity = perDepotCapacity;
         this.demandEstimationPeriod = demandEstimationPeriod;
+        this.window = window;
     }
 
     @Override
@@ -71,8 +104,30 @@ public final class ReturnToDepotRebalancingModule extends AbstractDvrpModeModule
                     return new ReturnToDepotTargetCalculator(daytime,
                             buildDepotCapacities(zones, depotCoords, perDepotCapacity), returnStart);
                 })).asEagerSingleton();
+                if (window.isOn()) {
+                    bindModal(RebalancingStrategy.class).toProvider(modalProvider(getter -> {
+                        ZoneSystem zones = getter.getModal(new TypeLiteral<Map<String, Provider<ZoneSystem>>>() {})
+                                .get(RebalancingModule.REBALANCING_ZONE_SYSTEM).get();
+                        RebalancingStrategy minCostFlow = new MinCostFlowRebalancingStrategy(
+                                getter.getModal(RebalancingTargetCalculator.class), zones,
+                                getter.getModal(Fleet.class), getter.getModal(ZonalRelocationCalculator.class),
+                                rebalancingParams());
+                        TravelTime travelTime = getter.getModal(TravelTime.class);
+                        return new DepotHomingStrategy(minCostFlow, window.homingStart(),
+                                getter.getModal(Network.class), travelTime,
+                                getter.getModal(TravelDisutilityFactory.class).createTravelDisutility(travelTime));
+                    })).asEagerSingleton();
+                }
             }
         });
+    }
+
+    private RebalancingParams rebalancingParams() {
+        DrtConfigGroup drt = MultiModeDrtConfigGroup.get(getConfig()).getModalElements().stream()
+                .filter(d -> d.getMode().equals(getMode())).findFirst()
+                .orElseThrow(() -> new IllegalStateException("no DRT config group for mode " + getMode()));
+        return drt.getRebalancingParams().orElseThrow(() -> new IllegalStateException(
+                "DRT mode " + getMode() + " has no rebalancing params: depot homing needs the MinCostFlow strategy"));
     }
 
     /**
