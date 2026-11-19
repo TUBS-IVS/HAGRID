@@ -102,6 +102,9 @@ public final class RunMetadataWriter {
         m.put("parcel_fare_exempt", cfg.isDrtScenario() ? cfg.isParcelFareExempt() : null);
         // passenger stop times (spec 2026-11-17 section 4.4): legacy = 60 s, harmann = 28/18 s
         m.put("pax_stop_times", cfg.isDrtScenario() ? cfg.getPaxStopTimes() : null);
+        // passenger detour limit (spec 2026-11-17 section 4.12): 0 = off; parcels keep the default set
+        m.put("drt_max_detour_alpha", cfg.isDrtScenario() ? cfg.getDrtMaxDetourAlpha() : null);
+        m.put("drt_max_absolute_detour_s", cfg.isDrtScenario() ? cfg.getDrtMaxAbsoluteDetourS() : null);
         m.put("drt_with_freight", cfg.isDrtWithFreight());
         // I2/M5: chiThreshold/noParcels define the DRT_SHAREDUSE sweep point but are NOT part
         // of the runId — persisting them here is the only machine-readable binding between a

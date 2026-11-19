@@ -174,6 +174,14 @@ public class HAGRIDSimulationConfig {
     private final String paxStopTimes;
 
     /**
+     * Keys {@code drtMaxDetourAlpha} / {@code drtMaxAbsoluteDetourS} (spec 2026-11-17 section 4.12;
+     * see {@code hagrid.lausitz.drt.PersonTypeConstraintSetChooser}): passenger in-vehicle time at
+     * most alpha x direct and at most direct + absolute; 0 = off (default, both).
+     */
+    private final double drtMaxDetourAlpha;
+    private final double drtMaxAbsoluteDetourS;
+
+    /**
      * Whether a DRT run also carries the offline-routed LMD carriers in the SAME Controler
      * (the "married" Baseline). Only meaningful when {@link #isDrtScenario()} is true.
      */
@@ -718,7 +726,7 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the Lausitz v2 passenger stop times (spec 2026-11-17 section 4.4).
+     * Adds the Lausitz v2 passenger stop times (spec 2026-11-17 section 4.4); detour limit off.
      *
      * @param paxStopTimes {@code paxStopTimes}: legacy or harmann (case-insensitive, stored canonical)
      */
@@ -734,7 +742,38 @@ public class HAGRIDSimulationConfig {
                           boolean rideCongested, boolean accessEgressNative, boolean ptBus,
                           String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
                           boolean parcelFareExempt, String paxStopTimes) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes, 0.0, 0.0);
+    }
+
+    /**
+     * Fullest form: adds the Lausitz v2 passenger detour limit (spec 2026-11-17 section 4.12).
+     *
+     * @param drtMaxDetourAlpha     {@code drtMaxDetourAlpha}: 0 (off) or finite and >= 1
+     * @param drtMaxAbsoluteDetourS {@code drtMaxAbsoluteDetourS}: finite, >= 0 (0 = off)
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
+                          boolean rideCongested, boolean accessEgressNative, boolean ptBus,
+                          String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
+                          boolean parcelFareExempt, String paxStopTimes,
+                          double drtMaxDetourAlpha, double drtMaxAbsoluteDetourS) {
         this.paxStopTimes = hagrid.lausitz.drt.PaxStopTimes.fromKey(paxStopTimes).key();
+        hagrid.lausitz.drt.DrtConfigComposer.checkPassengerDetourLimit(drtMaxDetourAlpha, drtMaxAbsoluteDetourS);
+        this.drtMaxDetourAlpha = drtMaxDetourAlpha;
+        this.drtMaxAbsoluteDetourS = drtMaxAbsoluteDetourS;
         if (drtThreads < 1) {
             throw new IllegalArgumentException("drtThreads must be >= 1: " + drtThreads);
         }
@@ -1120,6 +1159,16 @@ public class HAGRIDSimulationConfig {
     /** Key {@code paxStopTimes}: "legacy" (default) or "harmann". */
     public String getPaxStopTimes() {
         return paxStopTimes;
+    }
+
+    /** Key {@code drtMaxDetourAlpha}: 0 (default, off) or the passenger ride/direct ratio bound. */
+    public double getDrtMaxDetourAlpha() {
+        return drtMaxDetourAlpha;
+    }
+
+    /** Key {@code drtMaxAbsoluteDetourS}: 0 (default, off) or the passenger detour bound in seconds. */
+    public double getDrtMaxAbsoluteDetourS() {
+        return drtMaxAbsoluteDetourS;
     }
 
     /**

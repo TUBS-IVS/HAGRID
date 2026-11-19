@@ -238,6 +238,32 @@ class DrtScenarioBuilderTest {
         }
     }
 
+    @Test
+    @DisplayName("build(cfg) applies the detour keys: on adds the 'passenger' constraint set, off keeps one set")
+    void scenarioBuilderAppliesPassengerDetourLimit() {
+        for (String extra : new String[]{"", ",drtMaxDetourAlpha=2.0,drtMaxAbsoluteDetourS=900"}) {
+            hagrid.core.simulation.HAGRIDSimulationConfig cfg =
+                    hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                            "concept=drt_baseline,date=2025-05-13,maxIter=3" + extra);
+            Scenario scenario = DrtScenarioBuilder.build(cfg, (a, b, c, d, e, f, g, h, i, j, k, l, m) -> {
+                org.matsim.core.config.Config config = ConfigUtils.createConfig();
+                hagrid.lausitz.drt.DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
+                return org.matsim.core.scenario.ScenarioUtils.createScenario(config);
+            });
+            var sets = org.matsim.contrib.drt.run.MultiModeDrtConfigGroup.get(scenario.getConfig())
+                    .getModalElements().iterator().next()
+                    .addOrGetDrtOptimizationConstraintsParams().getDrtOptimizationConstraintsSets();
+            if (extra.isEmpty()) {
+                assertThat(sets).as("off").singleElement().satisfies(s -> assertThat(s.name).isEqualTo("default"));
+            } else {
+                assertThat(sets).as("on").extracting(s -> s.name).containsExactly("default", "passenger");
+                var pax = (org.matsim.contrib.drt.optimizer.constraints.DrtOptimizationConstraintsSetImpl) sets.get(1);
+                assertThat(pax.maxDetourAlpha).isEqualTo(2.0);
+                assertThat(pax.maxAbsoluteDetour).isEqualTo(900.0);
+            }
+        }
+    }
+
     private Population buildDemand(Network net) {
         Population pop = PopulationUtils.createPopulation(ConfigUtils.createConfig());
         PopulationFactory pf = pop.getFactory();

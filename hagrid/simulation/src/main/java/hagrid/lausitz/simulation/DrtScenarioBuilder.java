@@ -91,6 +91,11 @@ public final class DrtScenarioBuilder {
         // (default) leaves the config untouched
         hagrid.lausitz.drt.DrtConfigComposer.applyPaxStopTimes(scenario.getConfig(),
                 hagrid.lausitz.drt.PaxStopTimes.fromKey(cfg.getPaxStopTimes()));
+        // drtMaxDetourAlpha / drtMaxAbsoluteDetourS: on adds the 'passenger' constraint set (a copy
+        // of the default set, which is final by now, plus the detour limit); 0/0 (default) leaves
+        // the config untouched. The runner binds the chooser (installPassengerDetourLimit).
+        hagrid.lausitz.drt.DrtConfigComposer.applyPassengerDetourLimit(scenario.getConfig(),
+                cfg.getDrtMaxDetourAlpha(), cfg.getDrtMaxAbsoluteDetourS());
         // ptBus: the coordinate-only intermodal tagging inside pathBuild tagged every stop in the
         // service area, bus stops included; DRT keeps feeding rail stops only.
         if (cfg.isPtBus()) {

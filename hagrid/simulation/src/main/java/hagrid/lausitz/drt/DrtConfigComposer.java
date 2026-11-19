@@ -243,6 +243,108 @@ public final class DrtConfigComposer {
     }
 
     /**
+     * Value check of the runner keys {@code drtMaxDetourAlpha} (0 = off, else finite and &gt;= 1, the
+     * native {@code @DecimalMin("1.0")}) and {@code drtMaxAbsoluteDetourS} (0 = off, else finite and
+     * &gt; 0; the native default "off" is +Infinity, which the key spells 0).
+     */
+    public static void checkPassengerDetourLimit(double maxDetourAlpha, double maxAbsoluteDetourS) {
+        if (!Double.isFinite(maxDetourAlpha) || (maxDetourAlpha != 0.0 && maxDetourAlpha < 1.0)) {
+            throw new IllegalArgumentException("drtMaxDetourAlpha must be 0 (off) or finite and >= 1: "
+                    + maxDetourAlpha);
+        }
+        if (!Double.isFinite(maxAbsoluteDetourS) || maxAbsoluteDetourS < 0.0) {
+            throw new IllegalArgumentException("drtMaxAbsoluteDetourS must be finite and >= 0 (0 = off): "
+                    + maxAbsoluteDetourS);
+        }
+    }
+
+    /** Whether either detour key is on. */
+    static boolean passengerDetourLimitOn(double maxDetourAlpha, double maxAbsoluteDetourS) {
+        return maxDetourAlpha != 0.0 || maxAbsoluteDetourS != 0.0;
+    }
+
+    /**
+     * Runner keys {@code drtMaxDetourAlpha} / {@code drtMaxAbsoluteDetourS} (spec 2026-11-17 section
+     * 4.12), config half. Both 0 (default) leaves the config untouched: one default constraint set
+     * for everybody, the state before the keys. Otherwise adds, per DRT mode, the named set
+     * {@link PersonTypeConstraintSetChooser#PASSENGER_SET}: a copy of every parameter of the default
+     * set, plus {@code maxDetourAlpha = alpha, maxDetourBeta = 0} (alpha on) and
+     * {@code maxAbsoluteDetour = absolute} (absolute on). drt 2025.0
+     * ({@code DefaultDrtRouteConstraintsCalculator}) bounds the in-vehicle time by
+     * {@code direct + min(maxAbsoluteDetour, max(minimumAllowedDetour, direct * (maxDetourAlpha - 1)
+     * + maxDetourBeta))}, so 2 / 900 gives {@code min(2 * direct, direct + 900)}. The travel-time
+     * bound (1.5 x direct + 1200 s from the booking) stays in both sets. The default set stays as it
+     * is: parcels keep it ({@link PersonTypeConstraintSetChooser}).
+     *
+     * <p>Call AFTER every change to the default set (the copy is a snapshot; LausitzDrtConfigurator
+     * sets maxWalkDistance inside the scenario build, before this), before the Controler reads the
+     * config. The binding half is {@link #installPassengerDetourLimit}.
+     *
+     * @return whether a set was added
+     * @throws IllegalStateException when a set of that name already exists
+     */
+    public static boolean applyPassengerDetourLimit(Config config, double maxDetourAlpha, double maxAbsoluteDetourS) {
+        checkPassengerDetourLimit(maxDetourAlpha, maxAbsoluteDetourS);
+        if (!passengerDetourLimitOn(maxDetourAlpha, maxAbsoluteDetourS)) {
+            return false;
+        }
+        for (DrtConfigGroup drt : MultiModeDrtConfigGroup.get(config).getModalElements()) {
+            DrtOptimizationConstraintsParams params = drt.addOrGetDrtOptimizationConstraintsParams();
+            if (params.getDrtOptimizationConstraintsSets().stream()
+                    .anyMatch(s -> PersonTypeConstraintSetChooser.PASSENGER_SET.equals(s.name))) {
+                throw new IllegalStateException("DRT mode '" + drt.getMode() + "' already has a constraint set '"
+                        + PersonTypeConstraintSetChooser.PASSENGER_SET + "'");
+            }
+            DrtOptimizationConstraintsSetImpl passenger = new DrtOptimizationConstraintsSetImpl();
+            // every parameter of the default set, by name, so a parameter added to the set later is copied too
+            params.addOrGetDefaultDrtOptimizationConstraintsSet().getParams().forEach(passenger::addParam);
+            passenger.name = PersonTypeConstraintSetChooser.PASSENGER_SET;
+            if (maxDetourAlpha != 0.0) {
+                passenger.maxDetourAlpha = maxDetourAlpha;
+                passenger.maxDetourBeta = 0.0;
+            }
+            if (maxAbsoluteDetourS != 0.0) {
+                passenger.maxAbsoluteDetour = maxAbsoluteDetourS;
+            }
+            params.addParameterSet(passenger);
+            LOG.info("drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={}: mode '{}' constraint set '{}' (passengers) ="
+                            + " default set + maxDetourAlpha={} maxDetourBeta={} maxAbsoluteDetour={}; parcels keep 'default'",
+                    maxDetourAlpha, maxAbsoluteDetourS, drt.getMode(), passenger.name,
+                    passenger.maxDetourAlpha, passenger.maxDetourBeta, passenger.maxAbsoluteDetour);
+        }
+        return true;
+    }
+
+    /**
+     * Runner keys {@code drtMaxDetourAlpha} / {@code drtMaxAbsoluteDetourS}, binding half, for every
+     * arm (1c included): when on, adds one {@link PersonTypeConstraintSetChooser.Module} per DRT mode
+     * after {@link #installModules}; when off adds nothing, so the native chooser (default set for
+     * every request) stays bound. Needs {@link #applyPassengerDetourLimit} on the config first (the
+     * module fails at install otherwise).
+     *
+     * @return whether a module was added
+     */
+    public static boolean installPassengerDetourLimit(Controler controler, double maxDetourAlpha,
+                                                      double maxAbsoluteDetourS) {
+        return installPassengerDetourLimit(controler.getConfig(), controler::addOverridingModule,
+                maxDetourAlpha, maxAbsoluteDetourS);
+    }
+
+    /** {@link #installPassengerDetourLimit(Controler, double, double)} with the Controler split out. */
+    static boolean installPassengerDetourLimit(Config config,
+            java.util.function.Consumer<org.matsim.core.controler.AbstractModule> addOverridingModule,
+            double maxDetourAlpha, double maxAbsoluteDetourS) {
+        checkPassengerDetourLimit(maxDetourAlpha, maxAbsoluteDetourS);
+        if (!passengerDetourLimitOn(maxDetourAlpha, maxAbsoluteDetourS)) {
+            return false;
+        }
+        for (DrtConfigGroup drt : MultiModeDrtConfigGroup.get(config).getModalElements()) {
+            addOverridingModule.accept(new PersonTypeConstraintSetChooser.Module(drt));
+        }
+        return true;
+    }
+
+    /**
      * SHAREDUSE (cargo-hitching) additions on top of the composed baseline DRT config
      * (call AFTER {@link #composeConfig}). Applies:
      * <ul>

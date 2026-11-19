@@ -801,6 +801,49 @@ class HAGRIDSimulationConfigTest {
         assertThat(lmd).containsPattern("\"pax_stop_times\"\\s*:\\s*null");
     }
 
+    // ---- drtMaxDetourAlpha / drtMaxAbsoluteDetourS (Lausitz v2 B5, spec 2026-11-17 section 4.12)
+
+    @Test
+    @DisplayName("detour keys: default 0/0 (off), v2 values carried, bad values and non-DRT use rejected")
+    void detourKeys() {
+        assertThat(parse("").getDrtMaxDetourAlpha()).isEqualTo(0.0);
+        assertThat(parse("").getDrtMaxAbsoluteDetourS()).isEqualTo(0.0);
+        HAGRIDSimulationConfig on = parse(",drtMaxDetourAlpha=2.0,drtMaxAbsoluteDetourS=900");
+        assertThat(on.getDrtMaxDetourAlpha()).isEqualTo(2.0);
+        assertThat(on.getDrtMaxAbsoluteDetourS()).isEqualTo(900.0);
+        assertThatThrownBy(() -> parse(",drtMaxDetourAlpha=0.5")).hasMessageContaining("drtMaxDetourAlpha");
+        assertThatThrownBy(() -> parse(",drtMaxDetourAlpha=Infinity")).hasMessageContaining("drtMaxDetourAlpha");
+        assertThatThrownBy(() -> parse(",drtMaxAbsoluteDetourS=-1")).hasMessageContaining("drtMaxAbsoluteDetourS");
+        assertThatThrownBy(() -> parse(",drtMaxAbsoluteDetourS=x")).hasMessageContaining("drtMaxAbsoluteDetourS");
+        String lmd = "concept=lmd_baseline,date=2025-05-13,maxIter=3";
+        assertThatThrownBy(() -> hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                lmd + ",drtMaxDetourAlpha=2")).hasMessageContaining("drtMaxDetourAlpha");
+        assertThatThrownBy(() -> hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                lmd + ",drtMaxAbsoluteDetourS=900")).hasMessageContaining("drtMaxAbsoluteDetourS");
+        assertThatCode(() -> hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                lmd + ",drtMaxDetourAlpha=0,drtMaxAbsoluteDetourS=0")).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("detour keys: run_metadata.json records them on DRT, null on non-DRT")
+    void detourKeysMetadata(@TempDir Path dir) throws Exception {
+        String off = Files.readString(RunMetadataWriter.write(parse(""),
+                Files.createDirectories(dir.resolve("off")), null));
+        assertThat(off).containsPattern("\"drt_max_detour_alpha\"\\s*:\\s*0\\.0")
+                .containsPattern("\"drt_max_absolute_detour_s\"\\s*:\\s*0\\.0");
+        String on = Files.readString(RunMetadataWriter.write(
+                parse(",drtMaxDetourAlpha=2.0,drtMaxAbsoluteDetourS=900"),
+                Files.createDirectories(dir.resolve("on")), null));
+        assertThat(on).containsPattern("\"drt_max_detour_alpha\"\\s*:\\s*2\\.0")
+                .containsPattern("\"drt_max_absolute_detour_s\"\\s*:\\s*900\\.0");
+        String lmd = Files.readString(RunMetadataWriter.write(
+                hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                        "concept=lmd_baseline,date=2025-05-13,maxIter=3"),
+                Files.createDirectories(dir.resolve("lmd")), null));
+        assertThat(lmd).containsPattern("\"drt_max_detour_alpha\"\\s*:\\s*null")
+                .containsPattern("\"drt_max_absolute_detour_s\"\\s*:\\s*null");
+    }
+
     /** Passenger-only DRT config at the temp root; only fleetSize varies across tests. */
     private static HAGRIDSimulationConfig drtConfig(int fleetSize) {
         return new HAGRIDSimulationConfig(
