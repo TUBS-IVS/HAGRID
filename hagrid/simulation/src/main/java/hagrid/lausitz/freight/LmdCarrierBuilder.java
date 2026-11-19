@@ -357,6 +357,13 @@ public final class LmdCarrierBuilder {
      *  Package-private: {@link LmdTourRetimer} reuses the same sigmas for its per-tour draws. */
     static double jitterSigmaMinutes(VehicleType vanType) {
         String id = vanType.getId().toString().toLowerCase();
-        return id.endsWith("_l") ? 5.0 : 15.0;
+        if (id.endsWith("_s") || id.endsWith("_m")) {
+            return 15.0;
+        }
+        if (id.endsWith("_l")) {
+            return 5.0;
+        }
+        throw new IllegalArgumentException("No LMD jitter sigma defined for van type '" + id
+                + "' (expected size suffix _s, _m or _l)");
     }
 }

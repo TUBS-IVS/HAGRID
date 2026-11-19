@@ -463,6 +463,17 @@ class LmdCarrierBuilderTest {
     }
 
     @Test
+    @DisplayName("jitterSigmaPerSize: s=15, m=15, l=5 min explicit; unknown size is rejected")
+    void jitterSigmaPerSize() {
+        assertThat(LmdCarrierBuilder.jitterSigmaMinutes(van("ct_cep_size_s", 100))).isEqualTo(15.0);
+        assertThat(LmdCarrierBuilder.jitterSigmaMinutes(van("ct_cep_size_m", 165))).isEqualTo(15.0);
+        assertThat(LmdCarrierBuilder.jitterSigmaMinutes(van("ct_cep_size_l", 230))).isEqualTo(5.0);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> LmdCarrierBuilder.jitterSigmaMinutes(van("ct_cep_size_xl", 300)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     @DisplayName("an unknown provider still gets the default delivery rate, but that is warned once")
     void unknownProviderFallsBackAndWarns() {
         try (hagrid.core.util.LogCapture log = hagrid.core.util.LogCapture.of(LmdCarrierBuilder.class)) {
