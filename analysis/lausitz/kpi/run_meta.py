@@ -3,7 +3,7 @@
 parsing the legacy hagrid-matsim-output directory name."""
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
@@ -39,6 +39,13 @@ class RunMeta:
     #: it (and the tag), so sweep assembly binds replicates via this field. None
     #: on old metadata files (pre-2026-07-28 writer) and the dir-name fallback.
     matsim_seed: Optional[int] = None
+    #: drtOff control run (Lausitz v2 C9, run_metadata `drt_off`): True on the Baseline run
+    #: without DRT (fleet 0, every DRT-only key null). None on old metadata files, on non-DRT
+    #: concepts (the writer puts null there) and on the dir-name fallback.
+    drt_off: Optional[bool] = None
+    #: The whole run_metadata.json (empty on the dir-name fallback), for provenance keys that
+    #: only a label needs (background_traffic*, modular_dispatch).
+    raw: dict = field(default_factory=dict)
 
 
 META_FILE = "run_metadata.json"
@@ -66,7 +73,8 @@ def load_run_meta(run_dir):
             fleet_size=j.get("fleet_size"), prefix=j["run_id"],
             meta_source="run_metadata.json",
             chi_threshold=j.get("chi_threshold"), no_parcels=j.get("no_parcels"),
-            matsim_seed=j.get("matsim_seed"))
+            matsim_seed=j.get("matsim_seed"),
+            drt_off=j.get("drt_off"), raw=dict(j))
     # writeRunMetadataSafely swallows any writer failure, so a missing file is a
     # normal (and easy to miss) outcome of a completed run. Say so loudly: the
     # degraded metadata silently changes which KPIs get emitted at all.

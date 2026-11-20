@@ -179,4 +179,42 @@ def extract(run_dir, prefix, pf=None, streams=None):
     rows += parcel_counts.kpi_rows(
         parcel_counts.parcel_counts(run_dir, prefix, "baseline", streams=streams),
         "baseline (carriers XML + Freight service starts events)")
+    rows += _retimer_rows(run_dir, prefix)
     return rows
+
+
+#: Carrier attribute LmdTourRetimer.REPAIRS_ATTRIBUTE (lausitz-v2 C6, 5b1171a): tours the
+#: retimer moved to a new departure after the re-route check; written only when > 0.
+RETIMER_REPAIRS_ATTRIBUTE = "retimerRepairs"
+
+
+def _retimer_rows(run_dir, prefix):
+    """`retimer_repairs` = sum of the carrier attribute over the routed carriers XML
+    (absent attribute = 0; C6 ruling c3). The preprocessing file
+    hagrid-output/<run>/carriers/<run>_lmd_carriers_routed.xml first (what the retimer wrote,
+    also on a jsprit-cache hit), MATSim's output_carriers.xml.gz as the fallback (same
+    carriers, same attributes). Neither readable -> meta/retimer_repairs_unavailable, never
+    a 0. Runs routed before 5b1171a had no repair check: their 0 means "not checked"."""
+    import carriers_parse
+    import run_paths
+    candidates = [
+        run_paths.hagrid_output_dir(run_dir, prefix) / "carriers" / (prefix + "_lmd_carriers_routed.xml"),
+        Path(run_dir) / (prefix + ".output_carriers.xml.gz"),
+    ]
+    misses = []
+    for cand in candidates:
+        if not cand.exists():
+            misses.append(cand.name + " missing")
+            continue
+        try:
+            carriers = carriers_parse.parse_carriers(cand)
+        except Exception as e:  # noqa: BLE001 - degrade, never abort the build
+            misses.append(cand.name + " (" + type(e).__name__ + ")")
+            continue
+        total = sum(carriers_parse.attr_int(c.attrs, RETIMER_REPAIRS_ATTRIBUTE) for c in carriers)
+        return [row("freight", "retimer_repairs", total, "tours",
+                    "carrier attribute " + RETIMER_REPAIRS_ATTRIBUTE + " summed over " + cand.name
+                    + " (absent = 0): shifted LMD tours the retimer moved to a new departure "
+                    "after the re-route check (check exists since lausitz-v2 C6)")]
+    return [row("meta", "retimer_repairs_unavailable", 1, "flag",
+                "no readable routed carriers XML: " + "; ".join(misses))]

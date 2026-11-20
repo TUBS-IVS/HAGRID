@@ -14,6 +14,7 @@ from pathlib import Path
 import pandas as pd
 
 import common
+import coverage
 
 VENDOR = Path(__file__).parent / "vendor" / "chart.umd.min.js"
 
@@ -69,6 +70,7 @@ h1 { font-size: 20px; } h2 { font-size: 15px; color: var(--ink2); margin: 28px 0
 .tile .v { font-size:26px; font-weight:600; }
 .tile .l { font-size:12px; color:var(--ink2); margin-top:2px; }
 .tile .s { font-size:11px; color:var(--muted); margin-top:2px; }
+.cov { font-size:10.5px; color:var(--muted); }
 .grid2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); gap:14px; }
 .panel { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:14px; }
 .panel h3 { margin:0 0 8px; font-size:13px; color:var(--ink2); font-weight:600; }
@@ -104,7 +106,8 @@ HEADLINE_KPIS = [
     ("modal_share_drt", "DRT-Modal-Share", 100.0, "%"),
     ("drt_rides", "DRT-Fahrten", 1.0, ""),
     ("wait_median", "Wartezeit Median", 1.0, "s"),
-    ("drt_rejection_rate", "Ablehnungsquote", 100.0, "%"),
+    # C10a (B6a carry): every rejection incl. outside_drt_service_window, the label says so
+    ("drt_rejection_rate", "Ablehnungsquote (alle Ablehnungen)", 100.0, "%"),
     ("service_ratio_shift", "Service-Zeit (Schicht)", 100.0, "%"),
     # B6b review I2: resolved by vehicle_km_headline -- drt_vehicle_km_incl_homing_residual on v2,
     # MATSim's drt_vehicle_km (bar marked "Restweg nicht verfügbar") on v1.
@@ -258,10 +261,67 @@ def _channel_config_echo(kpis):
             and _kpi(kpis, "share_channel_locker") == 0.0)
 
 
-def _tile(value, label, sub="", tip=""):
+def _tile(value, label, sub="", tip="", cov=""):
+    """`cov`: the coverage marker of the tile's KPI (coverage_label), one muted line."""
     title_attr = (' title="' + tip.replace('"', "&quot;") + '"') if tip else ""
+    cov_html = ('<div class="s cov">' + cov + '</div>') if cov else ""
     return ('<div class="tile"' + title_attr + '><div class="v">' + value + '</div><div class="l">'
-            + label + '</div><div class="s">' + sub + '</div></div>')
+            + label + '</div><div class="s">' + sub + '</div>' + cov_html + '</div>')
+
+
+def coverage_label(kpis, name):
+    """Board marker of one KPI (C10a): "Plateau It. a-b" or "Iteration N", read from the
+    coverage / coverage_window columns of kpis_long.csv; "" for a CSV written before them
+    or a KPI the run does not have."""
+    if kpis.empty or "coverage" not in kpis.columns:
+        return ""
+    m = kpis[kpis["kpi_name"] == name]
+    if not len(m):
+        return ""
+    return _row_coverage_label(m.iloc[0])
+
+
+def _row_coverage_label(r):
+    cov = r.get("coverage") if hasattr(r, "get") else None
+    if cov is None or (isinstance(cov, float) and cov != cov):
+        return ""
+    win = r.get("coverage_window")
+    if win is None or (isinstance(win, float) and win != win):
+        win = ""
+    elif isinstance(win, float) and win.is_integer():
+        win = int(win)   # pandas reads an all-number column as float
+    return coverage.label(str(cov), str(win))
+
+
+#: The drtOff control run (C9) carries this meta row (build_kpis._run_provenance_rows).
+DRT_OFF_KPI = "drt_off_control"
+DRT_OFF_SUFFIX = " (ohne DRT)"
+#: Comparison-table cell of a KPI a drtOff run does not have: DRT KPIs are n/a there, not 0.
+DRT_OFF_NA = "n/a"
+#: Colour slot of a drtOff run on the comparison page (SCENARIO_SLOTS keeps 0-3 for the arms).
+DRT_OFF_SLOT = 7
+
+
+def is_drt_off(kpis):
+    return (not kpis.empty) and _kpi(kpis, DRT_OFF_KPI) == 1.0
+
+
+def _run_banner(kpis):
+    """Run-level labels above the tabs: the drtOff control and the background traffic
+    (C10a). "" when the run carries neither row (every run before C3/C9)."""
+    if kpis.empty:
+        return ""
+    parts = []
+    if is_drt_off(kpis):
+        parts.append('<div class="warnbanner">Kontrolllauf ohne DRT (drtOff): keine DRT-Flotte, '
+                     'DRT-Kennzahlen n/a (nicht 0).</div>')
+    bg = kpis[kpis["kpi_name"] == "background_traffic"]
+    if len(bg):
+        on = float(bg.iloc[0]["value"]) == 1.0
+        src = "" if pd.isna(bg.iloc[0]["source"]) else str(bg.iloc[0]["source"])
+        parts.append('<p class="s">Hintergrundverkehr: ' + ("an" if on else "aus")
+                     + ((" &mdash; " + html.escape(src)) if on else "") + "</p>")
+    return "".join(parts)
 
 
 def _fmt_pct(v, digits=1):
@@ -400,6 +460,9 @@ def render_kpi_table(kpis):
     fallback. Shared by the DRT/LMD tab pages (appended once, below the tabs).
     Prefixed by the meta-group "Hinweise" block (absent on baseline runs)."""
     rows_html = []
+    # C10a: one "Abdeckung" column ("Plateau It. a-b" / "Iteration N"); a kpis_long.csv
+    # written before the coverage columns renders as before
+    has_cov = "coverage" in kpis.columns
     config_echo = (not kpis.empty) and _channel_config_echo(kpis)
     for grp in table_groups():
         for _, r in kpis[kpis["kpi_group"] == grp].iterrows():
@@ -407,12 +470,14 @@ def render_kpi_table(kpis):
             if (config_echo and grp == "channel"
                     and r["kpi_name"] in _CHANNEL_SHARE_NAMES):
                 source += " &mdash; " + CHANNEL_CONFIG_NOTE
+            cov_cell = ("<td>" + _row_coverage_label(r) + "</td>") if has_cov else ""
             rows_html.append("<tr><td>" + grp + "</td><td>" + str(r["kpi_name"])
                              + "</td><td>" + str(r["value"]) + "</td><td>"
-                             + str(r["unit"]) + "</td><td>" + source + "</td></tr>")
+                             + str(r["unit"]) + "</td>" + cov_cell + "<td>" + source + "</td></tr>")
     return (_meta_notes(kpis)
             + '<h2>Alle KPIs</h2><div class="panel tablewrap"><table class="kpis">'
-            '<tr><th>Gruppe</th><th>KPI</th><th>Wert</th><th>Einheit</th><th>Quelle</th></tr>'
+            '<tr><th>Gruppe</th><th>KPI</th><th>Wert</th><th>Einheit</th>'
+            + ("<th>Abdeckung</th>" if has_cov else "") + '<th>Quelle</th></tr>'
             + "".join(rows_html) + "</table></div>")
 
 
@@ -628,8 +693,9 @@ def render_run_page(data, title, maps=None):
     if has_freight_tab:
         tab_defs.append(_second_tab(data, "rl", map_block=maps.get("lmd")))
 
+    banner = _run_banner(kpis)
     if not tab_defs:
-        body = render_kpi_table(kpis)
+        body = banner + render_kpi_table(kpis)
         body_js = TAB_JS + VLINE_JS + DONUT_JS + TOGGLE_JS + DRILL_JS
         return render_page(title, body, body_js, extra_head=maps.get("head", ""))
 
@@ -642,7 +708,7 @@ def render_run_page(data, title, maps=None):
         for i, (_, html, _) in enumerate(tab_defs))
     joined_js = "\n".join(js for _, _, js in tab_defs if js)
 
-    body = tabbar + tabs_html + render_kpi_table(kpis)
+    body = banner + tabbar + tabs_html + render_kpi_table(kpis)
     body_js = TAB_JS + VLINE_JS + DONUT_JS + TOGGLE_JS + DRILL_JS + joined_js
     return render_page(title, body, body_js, extra_head=maps.get("head", ""))
 
@@ -724,6 +790,14 @@ def render_comparison_page(runs, title, config_checks=None):
     as render_run_page)."""
     import render_drt
 
+    # C10a (C9 review M3): a drtOff control run is a DRT_BASELINE run without DRT. It is
+    # labelled as such and gets its own colour slot instead of passing for a Baseline arm.
+    runs = [dict(r, label=r["label"] + DRT_OFF_SUFFIX, drt_off=True)
+            if is_drt_off(r["data"].kpis) else r for r in runs]
+
+    def _slot(r, i):
+        return DRT_OFF_SLOT if r.get("drt_off") else _scenario_slot(r["scenario"], i)
+
     charts, js = [], []
 
     # headline grouped horizontal bars: one chart per KPI, one bar per run
@@ -743,7 +817,7 @@ def render_comparison_page(runs, title, config_checks=None):
                 continue
             labels.append(run_label)
             values.append(round(v * scale, 3))
-            slots.append(_scenario_slot(r["scenario"], i))
+            slots.append(_slot(r, i))
         if not values:
             continue
         if name == "drt_vehicle_km" and not any_residual:
@@ -772,7 +846,7 @@ def render_comparison_page(runs, title, config_checks=None):
             if hrs:
                 datasets.append({"label": r["label"],
                                  "data": [{"x": h, "y": v} for h, v in zip(hrs, vals)],
-                                 "__slot": _scenario_slot(r["scenario"], i),
+                                 "__slot": _slot(r, i),
                                  "borderWidth": 2, "pointRadius": 0, "tension": 0.25})
         if datasets:
             cid = "cmpts_" + sname
@@ -805,7 +879,12 @@ def render_comparison_page(runs, title, config_checks=None):
         for r in runs:
             kpis = r["data"].kpis
             m = kpis[(kpis["kpi_name"] == name) & (kpis["kpi_group"] == grp)]
-            cells += "<td>" + (str(m.iloc[0]["value"]) if len(m) else "-") + "</td>"
+            if len(m):
+                cov = _row_coverage_label(m.iloc[0])
+                cells += ("<td>" + str(m.iloc[0]["value"])
+                          + ((' <span class="cov">' + cov + "</span>") if cov else "") + "</td>")
+            else:
+                cells += "<td>" + (DRT_OFF_NA if r.get("drt_off") else "-") + "</td>"
         name_cell = name
         if share_echo and grp == "channel" and name in _CHANNEL_SHARE_NAMES:
             name_cell += " &mdash; " + CHANNEL_CONFIG_NOTE

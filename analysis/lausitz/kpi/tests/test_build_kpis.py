@@ -33,10 +33,11 @@ def test_build_writes_all_csvs(tmp_path):
     assert ";meta;cost_model_failed;" in long_txt
     assert "drt_tour_hours_total" in long_txt.split(";meta;cost_model_failed;")[1].splitlines()[0]
 
-    # FROZEN-SCHEMA REGRESSION: 1e long-CSV header must not change.
+    # FROZEN-SCHEMA REGRESSION: the 1e long-CSV columns stay in place; Lausitz v2 C10a
+    # APPENDS coverage + coverage_window after source (readers address columns by name).
     long_header = long_txt.splitlines()[0]
     assert long_header == ("run_id;study_area;scenario;operation_mode;"
-                            "kpi_group;kpi_name;value;unit;source")
+                            "kpi_group;kpi_name;value;unit;source;coverage;coverage_window")
 
     # v2 Plan A Task 8: new per-run CSVs alongside the frozen long/wide/timeseries ones.
     assert (out / "kpi_iterations.csv").exists()

@@ -339,6 +339,20 @@ def _delivery_rate_rows(run_dir, prefix, stats, streams=None):
                 name = "parcels_in_demand" if key == "parcels_offered" else key
                 out.append(row("freight", name, prov[key], "parcels",
                                "parcel_demand_provenance (preprocessing)"))
+        # B7 provenance (Teilplan B carry, C10a): the dropped / clipped STOPS behind the
+        # parcel counts above, and the yard-gate shifts of drtStops=virtual (door access) --
+        # those parcels ARE injected (no loss channel); the keys exist only with that switch.
+        for key, unit, note in (
+                ("stops_dropped_at_depot_link", "stops", "pooled stops on their own depot link, "
+                 "dropped (no agent)"),
+                ("stops_clipped_outside_area", "stops", "pooled stops outside the DRT area"),
+                ("parcels_shifted_from_depot_link", "parcels", "drtStops=virtual: yard-gate "
+                 "stops shifted to a neighbour link (<= 200 m), parcels injected"),
+                ("stops_shifted_from_depot_link", "stops", "drtStops=virtual: yard-gate stops "
+                 "shifted to a neighbour link (<= 200 m)")):
+            if key in prov:
+                out.append(row("freight", key, prov[key], unit,
+                               "parcel_demand_provenance (preprocessing): " + note))
 
     walk_segments = int(stats.get("segments_never_submitted", 0))
     walk = parcel_counts.walk_channel(run_dir, prefix, stats)

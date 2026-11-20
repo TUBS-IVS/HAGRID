@@ -39,9 +39,13 @@ def test_extract_headline_kpis(tmp_path):
     assert k["drt_feeder_trips"]["value"] == 1
     assert k["drt_feeder_share"]["value"] == pytest.approx(0.25)
     assert k["rail_trips_drt_fed_share"]["value"] == pytest.approx(1.0)
-    # every row well-formed
+    # every row well-formed; the per-iteration statistics carry their plateau window (C10a)
+    base = {"kpi_group", "kpi_name", "value", "unit", "source"}
     for r in rows:
-        assert set(r) == {"kpi_group", "kpi_name", "value", "unit", "source"}
+        assert set(r) in (base, base | {"coverage", "coverage_window"}), r
+    assert k["drt_rides"]["coverage"] == "plateau"
+    assert k["drt_rides"]["coverage_window"] == "150-150"   # fixture: one row, iteration 150
+    assert "coverage" not in k["modal_share_drt"]           # table default: final_iteration
 
 
 def test_no_events_no_service_rows():

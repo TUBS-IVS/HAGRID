@@ -420,16 +420,17 @@ def _rows_from_stats(stats, core, run_dir, prefix, streams=None):
     # exist only on budget runs, and where they are absent nothing is emitted.
     if stats.get("chain_ratio_samples") is not None:
         samples = int(stats["chain_ratio_samples"])
+        defn = _chain_ratio_definition(run_dir)
         rows.append(row("modular", "chain_ratio_samples", samples, "dispatches",
-                        "modular_tour_stats (routed/free-flow-bound sample count)"))
+                        "modular_tour_stats (routed/free-flow-bound sample count) -- " + defn))
         if samples:
             rows.append(row("modular", "chain_ratio_p90",
                             float(stats["chain_ratio_p90"]), "ratio",
-                            "modular_tour_stats (routedDurationS / minimumChainDurationS;"
-                            " checks CHAIN_BOOTSTRAP_FACTOR, 1.15 since 2026-09-06)"))
+                            "modular_tour_stats (checks CHAIN_BOOTSTRAP_FACTOR, 1.15 since "
+                            "2026-09-06) -- " + defn))
             rows.append(row("modular", "chain_ratio_max",
                             float(stats["chain_ratio_max"]), "ratio",
-                            "modular_tour_stats (worst observed routed/bound ratio)"))
+                            "modular_tour_stats (worst observed routed/bound ratio) -- " + defn))
 
     # Audit MOD-08 (2026-11-18): Java appends run_aborted;1 when MATSim shut down because the
     # run died -- the counters then describe a half iteration under the same names as a
@@ -463,6 +464,24 @@ def _rows_from_stats(stats, core, run_dir, prefix, streams=None):
     # last, additively, so it can never disturb the metric set/order above.
     rows += _district_rows(run_dir, prefix)
     return [r for r in rows if r is not None]
+
+
+def _chain_ratio_definition(run_dir):
+    """Which chain ratio this run's chain_ratio_* rows measure (Teilplan B ruling B10 M4):
+    v1 (legacy dispatch) = routed duration INCLUDING the approach leg / free-flow core bound,
+    v2 (modularDispatch=v2) = routed CORE without the approach / the same bound. The two are
+    not comparable, so every row says which one it is."""
+    from run_meta import read_metadata_json
+    try:
+        mode = (read_metadata_json(run_dir) or {}).get("modular_dispatch")
+    except Exception:  # noqa: BLE001 - a label must not abort the build
+        mode = None
+    common = "chain_ratio_* is defined differently in v1 and v2, not comparable between v1 and v2"
+    if str(mode).lower() == "v2":
+        return ("v2 definition: routed core (without the approach) / free-flow core bound; "
+                + common)
+    return ("v1 definition (modular_dispatch=" + str(mode) + "): routed duration incl. the "
+            "approach / free-flow core bound; " + common)
 
 
 def _identity_violation_row(tours_planned, tours_expired_pending, tours_dispatched,

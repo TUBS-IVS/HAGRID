@@ -8,6 +8,7 @@ import argparse
 import sys
 from pathlib import Path
 
+import coverage
 import economics
 import extract_drt
 import extract_freight
@@ -114,6 +115,38 @@ def _recon_meta_rows(recon):
     return out
 
 
+#: run_metadata keys of the background traffic (lausitz-v2 C3): the C2 output directory and
+#: the identity of what the run loaded from it. All null when off; absent on older metadata.
+_BG_KEYS = ("background_traffic", "background_traffic_nce_sha256",
+            "background_traffic_bg_version")
+
+
+def _run_provenance_rows(meta):
+    """Meta rows from run_metadata.json that label the whole run (C10a):
+
+    * `drt_off_control` -- the drtOff control run (C9): a DRT_BASELINE run without DRT,
+      fleet 0. Its DRT KPIs do not exist (n/a), they are not 0.
+    * `background_traffic` -- 1 on / 0 off, with the data dir and its manifest identity
+      (NCE SHA-256, bg_version) in the source. Only when the metadata carries the key: a
+      run written before C3 cannot say either way, so it gets no row rather than a 0."""
+    out = []
+    if meta.drt_off:
+        out.append(common_row(
+            "meta", "drt_off_control", 1, "flag",
+            "no-DRT control run (run_metadata drt_off=true, fleet_size "
+            + str(meta.fleet_size) + "): no DRT mode, no DRT KPIs -- every DRT KPI is n/a, "
+            "not 0; the scenario column stays DRT_BASELINE"))
+    raw = meta.raw or {}
+    if "background_traffic" in raw:
+        on = bool(raw.get("background_traffic"))
+        src = ("background traffic ON (residual flow capacities): dir=" + str(raw.get(_BG_KEYS[0]))
+               + " | nce_sha256=" + str(raw.get(_BG_KEYS[1]))
+               + " | bg_version=" + str(raw.get(_BG_KEYS[2]))) if on else \
+            "background traffic OFF (run_metadata background_traffic=null)"
+        out.append(common_row("meta", "background_traffic", 1 if on else 0, "flag", src))
+    return out
+
+
 def _nan_partial_totals(emis_rows):
     """Set every environment `total_*` row to nan in place."""
     for r in emis_rows:
@@ -122,7 +155,10 @@ def _nan_partial_totals(emis_rows):
             r["source"] = r["source"] + " [nan: drt event stream missing]"
 
 
-def build(run_dir, no_events=False, fleet_file=None, out_dir=None):
+def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
+          plateau_first=coverage.PLATEAU_FIRST, plateau_last=coverage.PLATEAU_LAST):
+    """`plateau_first`/`plateau_last`: the plateau window of the per-iteration statistics
+    (coverage.py; default 226-250, clipped to the iterations the run has)."""
     run_dir = Path(run_dir)
     meta = load_run_meta(run_dir)
     out = Path(out_dir) if out_dir else run_dir / "analysis"
@@ -130,7 +166,10 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None):
     for name in CONDITIONAL_OUTPUTS:
         (out / name).unlink(missing_ok=True)
 
-    is_drt = (run_dir / (meta.prefix + ".drt_customer_stats_drt.csv")).exists()
+    # A drtOff control run (C9) has no DRT statistics; should a stray one exist it must still
+    # not turn the control into a DRT board.
+    is_drt = ((run_dir / (meta.prefix + ".drt_customer_stats_drt.csv")).exists()
+              and not meta.drt_off)
     has_freight = (run_dir / "analysis" / "freight" / "TimeDistance_perCarrier.tsv").exists()
 
     # Event caches, one per stream (events_cache). A pruned run (events file
@@ -192,10 +231,15 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None):
     modular = (extract_modular.has_modular_stats(run_dir, meta)
                and extract_modular.dispatched_tours(run_dir, meta) != 0)
 
-    rows = _recon_meta_rows(recon)
+    rows = _recon_meta_rows(recon) + _run_provenance_rows(meta)
     if is_drt:
         rows += extract_drt.extract(run_dir, meta.prefix, fleet_file=fleet, recon=recon,
-                                     modular=modular, revenue_source=revenue_source)
+                                     modular=modular, revenue_source=revenue_source,
+                                     plateau_first=plateau_first, plateau_last=plateau_last)
+    elif meta.drt_off:
+        # the control run's modal split (L3 option "Baseline ohne DRT" compares it with the
+        # native calibration); nothing else of extract_drt applies without DRT
+        rows += extract_drt.modal_share_rows(run_dir, meta.prefix)
     if has_freight:
         rows += extract_freight.extract(run_dir, meta.prefix, pf=pf, streams=parcel_streams)
     for predicate, extract_fn in EXTRACTORS:
@@ -213,6 +257,10 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None):
         rows.append(common_row(
             "meta", "service_peak_missing", 1, "flag",
             "no DRT event reconstruction: " + (stream_missing.get("drt") or no_stream)))
+
+    # Coverage (C10a) is fixed HERE, before the renames below: `drt_rides_pax_only` (last
+    # iteration's legs) becomes `drt_rides` on a Shared-Use run and must stay final_iteration.
+    coverage.annotate(rows)
 
     # Promote the Shared-Use pax-only corrections to the canonical KPI names
     # BEFORE economics runs -- economics._get("drt_rides") must see the
@@ -417,8 +465,13 @@ def main():
                     help="skip event-based KPIs (service time, freight stops/h)")
     ap.add_argument("--fleet-file", default=None)
     ap.add_argument("--out-dir", default=None)
+    ap.add_argument("--plateau-first", type=int, default=coverage.PLATEAU_FIRST,
+                    help="first iteration of the plateau mean (default %(default)s)")
+    ap.add_argument("--plateau-last", type=int, default=coverage.PLATEAU_LAST,
+                    help="last iteration of the plateau mean (default %(default)s)")
     a = ap.parse_args()
-    build(a.run_dir, no_events=a.no_events, fleet_file=a.fleet_file, out_dir=a.out_dir)
+    build(a.run_dir, no_events=a.no_events, fleet_file=a.fleet_file, out_dir=a.out_dir,
+          plateau_first=a.plateau_first, plateau_last=a.plateau_last)
 
 
 if __name__ == "__main__":
