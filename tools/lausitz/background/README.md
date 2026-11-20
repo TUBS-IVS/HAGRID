@@ -95,3 +95,47 @@ The tests build a mini network, vehicles, population, schedule, a two-feature sh
 events file in a temporary directory. They cover the partition, the transit split per mode,
 bikes, the floor, NCE merging, the travel-time tables, unknown links, the event conventions, the
 window boundaries and the manifest hashes.
+
+# Validation of the approximation (Task C4)
+
+`ResidualCapacityValidation` (Java, `hagrid.lausitz.background`) runs one mobsim on the VSP output
+network: the frozen selected VSP plans of our residents, the full native transit schedule, every
+parameter of the native `qsim` module, and the residual capacities of the `--mode validation`
+output as time-variant flow capacities. It differs from the VSP run only in that the non-residents
+are residual capacity instead of vehicles. `compare_validation.py` compares it with the VSP events.
+
+```
+java ... hagrid.lausitz.background.ResidualCapacityValidation <vsp_network> <vsp_config> <vsp_allVehicles>
+    <bg-validation dir> <vsp_output_plans> <residents> <out> [--transitSchedule=<f>] [--transitVehicles=<f>]
+python -u compare_validation.py aggregate --events <VSP events> --bg-dir <bg-validation dir> --out <vsp-agg>
+python -u compare_validation.py aggregate --events <out>/output_events.xml.gz --bg-dir <...> --out <replay-agg>
+python -u compare_validation.py compare --vsp <vsp-agg> --replay <out> --bg-dir <...> --out <cmp>
+    --crosscheck <replay-agg>
+```
+
+- Without the two options, the schedule and transit vehicles are the siblings
+  `<runId>.output_transitSchedule.xml.gz` / `<runId>.output_transitVehicles.xml.gz` of the config.
+  The classpath is longer than the Windows command line: pass it in a java `@argfile`.
+- A route that is not valid on the network (unknown link, gap, mode not allowed, vehicle missing)
+  or a resident missing from the plans aborts with exit code 2 (`invalid_routes.csv`).
+- Both sides use the extractor's conventions: driver from `vehicle enters traffic`, complete
+  `entered link -> left link` pairs, binned at the entry hour, bikes left out. An entry still open
+  at a `vehicle aborts` or at the end of the events is a censored traversal and counts.
+  `--crosscheck` checks the Java table against the Python aggregate of the replay events; the VSP
+  aggregate is checked against the C2 manifest's resident area statistics.
+- Checks (Task C4 brief): area-wide (3,058 links), hours 06-20, traversal-weighted mean of
+  travel time / free flow, |replay - VSP| <= 0.01; bottlenecks `-25971409`, `-128990803`,
+  `-180243114`, mean travel time over 15-17 h within +-25 %; traversals per hour within +-2 %;
+  completed trips >= 99.5 % of VSP; every value finite. Missing replay traversals are imputed at
+  both ends of the observed range and the worse deviation is checked, so they cannot improve the
+  fit. Exit code 0 pass, 1 a check fails, 2 input error. Nothing is tuned to pass (spec 4.10).
+
+# External demand count (Task C7)
+
+`count_external_demand.py` (read-only analysis, spec 4.10) counts the non-resident persons of the
+VSP run that would join the model if the clip rule were "has a real activity in the service area"
+instead of "first activity (home anchor) in the service area". It streams the selected plans and
+classifies trips as in / out / within / other per main mode. Needs geopandas and shapely.
+
+Result of 2026-11-20 (VSP 100 % output plans, our 41,874 residents): **+16,397 persons** would join
+(18,494 trips in, 17,097 out, 15,321 within the area). User decision A: the clip stays unchanged.

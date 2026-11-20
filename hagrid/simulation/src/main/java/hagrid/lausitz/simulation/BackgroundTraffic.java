@@ -84,14 +84,25 @@ public final class BackgroundTraffic {
         if (!isOn(backgroundTraffic)) {
             return;
         }
-        Path dir = Path.of(backgroundTraffic.trim());
+        apply(config, Path.of(backgroundTraffic.trim()), "run");
+    }
+
+    /**
+     * Task C4: as {@link #apply}, but for a {@code validation} output of C2 (built for the VSP output network
+     * and the full native schedule), read by {@code hagrid.lausitz.background.ResidualCapacityValidation}.
+     */
+    public static void applyValidation(Config config, Path dir) {
+        apply(config, dir, "validation");
+    }
+
+    private static void apply(Config config, Path dir, String mode) {
         double factor = config.qsim().getFlowCapFactor();
         if (factor != 1.0) {
             throw new IllegalStateException("backgroundTraffic needs qsim flowCapacityFactor = 1.0, but it is "
                     + factor + ": the change events in " + dir.resolve(NCE_FILE) + " are absolute residual"
                     + " capacities at sample 100 % (veh/s), and the QSim would scale them by the factor once more.");
         }
-        checkOutput(dir);
+        checkOutput(dir, mode);
         Path nce = dir.resolve(NCE_FILE).toAbsolutePath().normalize();
         config.network().setTimeVariantNetwork(true);
         config.network().setChangeEventsInputFile(nce.toUri().toString());
@@ -106,6 +117,11 @@ public final class BackgroundTraffic {
      * @return the manifest's {@code bg_version}
      */
     public static String checkOutput(Path dir) {
+        return checkOutput(dir, "run");
+    }
+
+    /** As {@link #checkOutput(Path)}, for an output of the given C2 {@code mode} ({@code run} or {@code validation}). */
+    public static String checkOutput(Path dir, String expectedMode) {
         for (String f : new String[]{NCE_FILE, DAILY_MAX_FILE, JSPRIT_TT_FILE, MANIFEST_FILE}) {
             if (!Files.isRegularFile(dir.resolve(f))) {
                 throw new IllegalStateException("backgroundTraffic: " + f + " missing in " + dir.toAbsolutePath()
@@ -120,9 +136,11 @@ public final class BackgroundTraffic {
             throw new IllegalStateException("backgroundTraffic: " + dir.resolve(MANIFEST_FILE) + " has bg_version '"
                     + version + "', this code reads " + BG_VERSION);
         }
-        if (!"run".equals(mode)) {
+        if (!expectedMode.equals(mode)) {
             throw new IllegalStateException("backgroundTraffic: " + dir.toAbsolutePath() + " is a '" + mode
-                    + "' output; the run needs one extracted with --mode run (our network and filtered schedule)");
+                    + "' output; " + ("run".equals(expectedMode)
+                    ? "the run needs one extracted with --mode run (our network and filtered schedule)"
+                    : "the validation needs one extracted with --mode validation (VSP network, full schedule)"));
         }
         if (!"ok".equals(status)) {
             throw new IllegalStateException("backgroundTraffic: " + dir.resolve(MANIFEST_FILE) + " has status '"
