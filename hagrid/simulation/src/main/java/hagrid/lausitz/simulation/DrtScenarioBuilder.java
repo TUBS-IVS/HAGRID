@@ -50,7 +50,10 @@ public final class DrtScenarioBuilder {
      * @return the loaded MATSim scenario
      */
     public static Scenario build(HAGRIDSimulationConfig cfg) {
-        return build(cfg, DrtScenarioBuilder::build);
+        String backgroundTraffic = cfg.getBackgroundTraffic();
+        return build(cfg, (base, net, plans, area, fleet, rail, railVeh, vehTypes, out, runId, lastIt, seed, threads) ->
+                build(base, net, plans, area, fleet, rail, railVeh, vehTypes, out, runId, lastIt, seed, threads,
+                        backgroundTraffic));
     }
 
     /** The seed- and thread-aware path-based overload, as a seam for {@link #build(HAGRIDSimulationConfig, PathBuild)}. */
@@ -84,6 +87,12 @@ public final class DrtScenarioBuilder {
                 cfg.getMaxIterations(),
                 cfg.getSeed(),
                 cfg.getDrtThreads());
+        // backgroundTraffic: the production pathBuild loaded the change events (BackgroundTraffic.apply before
+        // the scenario was created); record what was loaded for run_metadata.json. Off: nothing recorded.
+        if (cfg.isBackgroundTrafficOn()) {
+            BackgroundTraffic.Provenance bg = BackgroundTraffic.provenance(java.nio.file.Path.of(cfg.getBackgroundTraffic()));
+            cfg.setBackgroundTrafficProvenance(bg.nceSha256(), bg.bgVersion());
+        }
         AccessEgressNative.apply(scenario.getConfig(), cfg);
         // drtAscOffset: drt ASC = pt ASC + offset; 0 (default) leaves the config untouched
         hagrid.lausitz.drt.DrtConfigComposer.applyDrtAscOffset(scenario.getConfig(), cfg.getDrtAscOffset());
@@ -194,12 +203,30 @@ public final class DrtScenarioBuilder {
                                  String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
                                  String outputDir, String runId, int lastIteration, long seed,
                                  int drtThreads) {
+        return build(baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile, railScheduleFile,
+                railTransitVehiclesFile, vehicleTypesFile, outputDir, runId, lastIteration, seed, drtThreads, "");
+    }
+
+    /**
+     * As the seed-aware overload, plus the switch {@code backgroundTraffic} (Teilplan C task C3): on, the
+     * composed config gets the time-variant network and the C2 change-event file ({@link BackgroundTraffic#apply})
+     * BEFORE the scenario is created, so the network has time-variant links and the change events are read with
+     * it. Empty (off): the config is not touched - the seed-aware overload exactly.
+     *
+     * @param backgroundTraffic the C2 output directory, or empty for off
+     */
+    public static Scenario build(String baseConfigPath, String drtNetworkFile, String plansFile,
+                                 String serviceAreaShp, String fleetFile,
+                                 String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
+                                 String outputDir, String runId, int lastIteration, long seed,
+                                 int drtThreads, String backgroundTraffic) {
 
         Config config = LausitzDrtConfigurator.build(
                 baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile,
                 railScheduleFile, railTransitVehiclesFile, vehicleTypesFile,
                 outputDir, runId, lastIteration, drtThreads);
         config.global().setRandomSeed(seed);
+        BackgroundTraffic.apply(config, backgroundTraffic);
 
         return loadScenarioFromConfig(config, serviceAreaShp, railScheduleFile);
     }

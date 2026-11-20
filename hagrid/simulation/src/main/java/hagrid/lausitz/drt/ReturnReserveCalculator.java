@@ -1,6 +1,7 @@
 package hagrid.lausitz.drt;
 
 import hagrid.lausitz.shareduse.SharedUse;
+import hagrid.lausitz.simulation.BackgroundTraffic;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.GeometryFactory;
@@ -14,6 +15,7 @@ import org.matsim.contrib.dvrp.path.VrpPaths;
 import org.matsim.contrib.dvrp.trafficmonitoring.QSimFreeSpeedTravelTime;
 import org.matsim.core.router.util.TravelTime;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -29,8 +31,8 @@ import java.util.PriorityQueue;
  *
  * <p><b>Conservative travel time.</b> Every bound here is taken over one {@link TravelTime}, queried
  * as a time-invariant upper envelope (at time 0). v2 passes {@link #freeFlow()}; with background
- * traffic (Teilplan C, task C3) the caller passes the maximum of the travel-time profile over the day
- * instead - the same object for the journey bound and the way home. This class builds no profile.
+ * traffic (Teilplan C, task C3) the caller passes {@link #conservativeTravelTime} - per link the maximum of
+ * the C2 tables and free flow over the whole day - the same object for the journey bound and the way home.
  *
  * <p><b>Convention.</b> A trip from link {@code a} to link {@code b != a} takes what
  * {@code VrpPaths.createPath} gives {@code DrtRouteCreator} and {@code EmptyVehicleRelocator}:
@@ -65,11 +67,17 @@ public final class ReturnReserveCalculator {
     /**
      * The conservative travel times the bounds can be computed with, each with the label the inputs
      * fingerprint records. One source: the preprocessing creates the travel time from the same constant
-     * whose label goes into the fingerprint. Teilplan C (task C3) adds the profile maximum here.
+     * whose label goes into the fingerprint ({@link #conservativeFor}).
      */
     public enum ConservativeTravelTime {
         /** The QSim free-flow link time DVRP itself starts from (1 s time step). */
-        QSIM_FREE_FLOW("qsimFreeFlow");
+        QSIM_FREE_FLOW("qsimFreeFlow"),
+        /**
+         * {@code backgroundTraffic} (Teilplan C task C3, ruling C2-M3): per link the maximum of the C2
+         * daily-max slot, the C2 jsprit mean and {@link #QSIM_FREE_FLOW} - a link in neither table keeps free
+         * flow. Time-invariant: the worst value of the day at every time.
+         */
+        BACKGROUND_PROFILE_MAX("max(bgDailyMax,bgJsprit,qsimFreeFlow)");
 
         private final String label;
 
@@ -82,8 +90,23 @@ public final class ReturnReserveCalculator {
             return label;
         }
 
+        /** {@link #QSIM_FREE_FLOW} only; {@link #BACKGROUND_PROFILE_MAX} needs its tables ({@link #create(Path)}). */
         public TravelTime create() {
+            if (this != QSIM_FREE_FLOW) {
+                throw new IllegalStateException(label + " needs the backgroundTraffic directory: create(Path)");
+            }
             return new QSimFreeSpeedTravelTime(1.0);
+        }
+
+        /** {@link #BACKGROUND_PROFILE_MAX} over the C2 tables in {@code backgroundDir}. */
+        public TravelTime create(Path backgroundDir) {
+            if (this != BACKGROUND_PROFILE_MAX) {
+                throw new IllegalStateException(label + " takes no background directory: create()");
+            }
+            Map<Id<Link>, Double> profileMax = BackgroundTraffic.profileMaxLinkTimes(backgroundDir);
+            TravelTime freeFlow = QSIM_FREE_FLOW.create();
+            return (link, time, person, vehicle) -> Math.max(freeFlow.getLinkTravelTime(link, time, person, vehicle),
+                    profileMax.getOrDefault(link.getId(), 0.0));
         }
     }
 
@@ -93,6 +116,18 @@ public final class ReturnReserveCalculator {
     /** {@code V2_CONSERVATIVE.create()}. */
     public static TravelTime freeFlow() {
         return V2_CONSERVATIVE.create();
+    }
+
+    /** The conservative travel time of a run's {@code backgroundTraffic} value: off = {@link #V2_CONSERVATIVE}. */
+    public static ConservativeTravelTime conservativeFor(String backgroundTraffic) {
+        return BackgroundTraffic.isOn(backgroundTraffic) ? ConservativeTravelTime.BACKGROUND_PROFILE_MAX
+                : V2_CONSERVATIVE;
+    }
+
+    /** {@link #conservativeFor}{@code (backgroundTraffic)}, created (over the C2 tables when on). */
+    public static TravelTime conservativeTravelTime(String backgroundTraffic) {
+        ConservativeTravelTime c = conservativeFor(backgroundTraffic);
+        return c == V2_CONSERVATIVE ? c.create() : c.create(Path.of(backgroundTraffic.trim()));
     }
 
     /**

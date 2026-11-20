@@ -50,7 +50,7 @@ public final class DrtInputsFingerprint {
     public static final String FILE_SUFFIX = "drt_inputs.properties";
 
     /** Version of the prepared-artifact format/logic; bump on any preprocessing change. */
-    static final String ARTIFACT_VERSION = "v2-4";
+    static final String ARTIFACT_VERSION = "v2-5";
 
     private static final String K_ARTIFACT_VERSION = "artifactVersion";
     private static final String K_RUN_ID = "runId";
@@ -67,6 +67,9 @@ public final class DrtInputsFingerprint {
     private static final String K_REQUEST_OPEN = "drtRequestOpenS";
     private static final String K_LAST_PICKUP = "drtLastPickupS";
     private static final String K_WINDOW_FORMULA = "serviceWindow.formula";
+    private static final String K_BG_VERSION = "backgroundTraffic.bgVersion";
+    private static final String K_BG_DAILY_MAX = "backgroundTraffic.dailyMaxSha256";
+    private static final String K_BG_JSPRIT_TT = "backgroundTraffic.jspritTtSha256";
     private static final String K_DRT_STOPS = "drtStops";
     private static final String K_STOP_GENERATOR = "virtualStops.generator";
     private static final String K_STOP_FILE_HASH = "virtualStops.fileSha256";
@@ -218,7 +221,16 @@ public final class DrtInputsFingerprint {
                     + ";tick=" + DrtConfigComposer.REBALANCE_INTERVAL_S
                     + ";stop=" + ReturnReserveCalculator.MAX_RESIDUAL_STOP_S
                     + ";margin=" + ReturnReserveCalculator.MARGIN_S
-                    + ";travelTime=" + ReturnReserveCalculator.V2_CONSERVATIVE.label());
+                    + ";travelTime=" + ReturnReserveCalculator.conservativeFor(cfg.getBackgroundTraffic()).label());
+            // C3 (spec 4.10, ruling C2-M3): with backgroundTraffic the bound and reserve rest on the two C2
+            // travel-time tables; their content and version are what t_1 was computed from. Window off: no
+            // reserve is computed, background traffic changes no prepared artifact, so no key.
+            if (hagrid.lausitz.simulation.BackgroundTraffic.isOn(cfg.getBackgroundTraffic())) {
+                Path bg = Path.of(cfg.getBackgroundTraffic().trim());
+                m.put(K_BG_VERSION, hagrid.lausitz.simulation.BackgroundTraffic.bgVersionOrAbsent(bg));
+                m.put(K_BG_DAILY_MAX, sha256(bg.resolve(hagrid.lausitz.simulation.BackgroundTraffic.DAILY_MAX_FILE)));
+                m.put(K_BG_JSPRIT_TT, sha256(bg.resolve(hagrid.lausitz.simulation.BackgroundTraffic.JSPRIT_TT_FILE)));
+            }
         }
         // B7 (spec 4.3/4.7): drtStops=virtual writes drt-stops.xml + the coverage report, snaps the parcel
         // links by their drop-off node and shifts yard-gate parcel doors. Only with the switch on, so a door

@@ -263,6 +263,41 @@ class LausitzDrtPreprocessorTest {
         assertThat(xml).contains("t_0=\"18000.0\"").contains("t_1=\"" + end + "\"");
     }
 
+    @Test
+    @DisplayName("service window on + backgroundTraffic: reserve and bound from the C2 profile maximum, >= free flow")
+    void serviceWindowWithBackgroundTrafficRaisesTheReserve(@TempDir Path tmp) throws Exception {
+        Path[] in = writeInputs(tmp);
+        LausitzDrtPreprocessor.FleetTimes ff = LausitzDrtPreprocessor.run(in[0].toString(), in[1].toString(),
+                in[2].toString(), in[3].toString(), tmp.resolve("n1.xml.gz").toString(),
+                tmp.resolve("p1.xml.gz").toString(), tmp.resolve("f1.xml").toString(), 3, 8,
+                LausitzDrtPreprocessor.windowTimes(ServiceWindow.V2_REQUEST_OPEN_S, ServiceWindow.V2_LAST_PICKUP_S, ""));
+        // every car link of the fixture takes 10 min at its worst half hour
+        java.nio.file.Path bg = java.nio.file.Files.createDirectories(tmp.resolve("bg"));
+        StringBuilder daily = new StringBuilder("# BG_VERSION=bg-1\nlink;max_slot_tt_s;slot_start_s;n_slot\n");
+        for (Link l : buildFixtureNetwork().getLinks().values()) {
+            daily.append(l.getId()).append(";600.000;61200;3\n");
+        }
+        java.nio.file.Files.writeString(bg.resolve(hagrid.lausitz.simulation.BackgroundTraffic.DAILY_MAX_FILE), daily);
+        java.nio.file.Files.writeString(bg.resolve(hagrid.lausitz.simulation.BackgroundTraffic.JSPRIT_TT_FILE),
+                "# BG_VERSION=bg-1\nlink;mean_tt_s;n\n");
+        java.nio.file.Files.writeString(bg.resolve(hagrid.lausitz.simulation.BackgroundTraffic.MANIFEST_FILE),
+                "{\"bg_version\": \"bg-1\", \"mode\": \"run\", \"status\": \"ok\"}");
+        LausitzDrtPreprocessor.FleetTimes withBg = LausitzDrtPreprocessor.run(in[0].toString(), in[1].toString(),
+                in[2].toString(), in[3].toString(), tmp.resolve("n2.xml.gz").toString(),
+                tmp.resolve("p2.xml.gz").toString(), tmp.resolve("f2.xml").toString(), 3, 8,
+                LausitzDrtPreprocessor.windowTimes(ServiceWindow.V2_REQUEST_OPEN_S, ServiceWindow.V2_LAST_PICKUP_S,
+                        bg.toString()));
+        assertThat(withBg.bounds().returnReserveS()).isGreaterThan(ff.bounds().returnReserveS());
+        assertThat(withBg.bounds().maxJourneyBoundS()).isGreaterThan(ff.bounds().maxJourneyBoundS());
+        assertThat(withBg.serviceEnd()).isGreaterThan(ff.serviceEnd());
+        // off keeps the v2 free-flow bounds exactly (the 2-arg form is the state before the key)
+        LausitzDrtPreprocessor.FleetTimes legacy = LausitzDrtPreprocessor.run(in[0].toString(), in[1].toString(),
+                in[2].toString(), in[3].toString(), tmp.resolve("n3.xml.gz").toString(),
+                tmp.resolve("p3.xml.gz").toString(), tmp.resolve("f3.xml").toString(), 3, 8,
+                LausitzDrtPreprocessor.windowTimes(ServiceWindow.V2_REQUEST_OPEN_S, ServiceWindow.V2_LAST_PICKUP_S));
+        assertThat(legacy.bounds()).isEqualTo(ff.bounds());
+    }
+
     /** raw network, raw plans, service-area shapefile, depot CSV. */
     private Path[] writeInputs(Path tmp) throws Exception {
         Path rawNetFile = tmp.resolve("raw_network.xml.gz");

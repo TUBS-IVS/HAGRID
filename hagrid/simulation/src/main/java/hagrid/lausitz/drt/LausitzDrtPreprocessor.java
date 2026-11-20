@@ -80,19 +80,28 @@ public final class LausitzDrtPreprocessor {
      * The fleet times of the operating window (spec 2026-11-17 section 7.2): off ({@code lastPickup}
      * 86400) gives today's {@code (0, 86400)} without computing anything; on gives {@code t_0 =
      * requestOpen}, {@code t_1 = lastPickup + maxJourneyBound + returnReserve} with the bounds of
-     * {@link ReturnReserveCalculator#bounds} over v2's conservative travel time (free flow; Teilplan C
-     * passes a profile maximum there).
+     * {@link ReturnReserveCalculator#bounds} over v2's conservative travel time (free flow).
      */
     static FleetTimesSource windowTimes(double requestOpen, double lastPickup) {
+        return windowTimes(requestOpen, lastPickup, "");
+    }
+
+    /**
+     * As {@link #windowTimes(double, double)}, with the conservative travel time of {@code backgroundTraffic}
+     * ({@link ReturnReserveCalculator#conservativeTravelTime}): off (empty) = free flow, on = per link the
+     * maximum of the C2 daily-max slot, the C2 jsprit mean and free flow (Teilplan C task C3).
+     */
+    static FleetTimesSource windowTimes(double requestOpen, double lastPickup, String backgroundTraffic) {
         return (drtSubNet, area, ownDepots) -> {
             if (!ServiceWindow.isOn(lastPickup)) {
                 return new FleetTimes(ServiceWindow.OFF.requestOpen(), ServiceWindow.OFF.vehicleServiceEnd(), null);
             }
             ServiceWindow.Bounds b = ReturnReserveCalculator.bounds(drtSubNet, area, ownDepots,
-                    ReturnReserveCalculator.V2_CONSERVATIVE.create());
+                    ReturnReserveCalculator.conservativeTravelTime(backgroundTraffic));
             ServiceWindow w = ServiceWindow.of(requestOpen, lastPickup, b.maxJourneyBoundS(), b.returnReserveS());
-            LOG.info("DRT service window: requests {}-{} s, journey bound {} s, return reserve {} s -> fleet t_1 {} s",
-                    w.requestOpen(), w.lastPickup(), b.maxJourneyBoundS(), b.returnReserveS(), w.vehicleServiceEnd());
+            LOG.info("DRT service window: requests {}-{} s, journey bound {} s, return reserve {} s ({}) -> fleet t_1 {} s",
+                    w.requestOpen(), w.lastPickup(), b.maxJourneyBoundS(), b.returnReserveS(),
+                    ReturnReserveCalculator.conservativeFor(backgroundTraffic).label(), w.vehicleServiceEnd());
             return new FleetTimes(w.requestOpen(), w.vehicleServiceEnd(), b);
         };
     }
@@ -281,7 +290,7 @@ public final class LausitzDrtPreprocessor {
                 cfg.getRailTransitVehiclesFiltered(),
                 cfg.getFleetSize(),
                 capacity,
-                windowTimes(cfg.getDrtRequestOpenS(), cfg.getDrtLastPickupS()),
+                windowTimes(cfg.getDrtRequestOpenS(), cfg.getDrtLastPickupS(), cfg.getBackgroundTraffic()),
                 cfg.isPtBus()
         );
 

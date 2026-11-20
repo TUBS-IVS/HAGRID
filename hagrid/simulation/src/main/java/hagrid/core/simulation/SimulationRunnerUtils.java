@@ -163,7 +163,7 @@ public final class SimulationRunnerUtils {
             "accessEgressNative", "ptBus", "drtFare", "drtFareBSurchargeEur", "drtAscOffset",
             "parcelFareExempt", "paxStopTimes", "drtMaxDetourAlpha", "drtMaxAbsoluteDetourS",
             "drtMaxPickupDelayS", "drtRequestOpen", "drtLastPickup", "drtStops", "drtPaxMaxWalkM",
-            "chiGateForm", "depotLoading", "modularDispatch");
+            "chiGateForm", "depotLoading", "modularDispatch", "backgroundTraffic");
 
     /**
      * The passenger-side switch modules of a DRT run, added right after
@@ -385,6 +385,9 @@ public final class SimulationRunnerUtils {
         // the state before the key; drt_modular only (checked below).
         String modularDispatch = hagrid.lausitz.modular.ModularDispatchMode.fromKey(
                 map.getOrDefault("modularDispatch", "legacy")).key();
+        // Background traffic (spec 2026-11-17 section 4.10, Teilplan C task C3): the C2 output directory.
+        // Absent (default) = off, the state before the key: time-invariant network, free-flow B6 bounds.
+        String backgroundTraffic = map.getOrDefault("backgroundTraffic", "").trim();
         boolean drtWithFreight = bool(map.getOrDefault("freight", "true"), "freight");
         boolean kpiDashboard = bool(map.getOrDefault("kpiDashboard", "true"), "kpiDashboard");
         // chi-gate threshold (seconds): max acceptable DRIVE-only added vehicle time per parcel
@@ -580,6 +583,13 @@ public final class SimulationRunnerUtils {
                 }
             }
         }
+        // backgroundTraffic acts on the network of the Lausitz DRT scenario (DrtScenarioBuilder) and on the
+        // B6 bounds; the LMD baseline and Hannover never read it, so it is rejected there.
+        if (!drtConcept && !backgroundTraffic.isEmpty()) {
+            throw new IllegalArgumentException("backgroundTraffic=" + backgroundTraffic + " has no effect on concept '"
+                    + concept + "': it acts on the network of the Lausitz DRT concepts (drt_baseline,"
+                    + " drt_sharedUse, drt_modular) only. Remove the key.");
+        }
         // Parcel fares (final review of Teilplan B, I1/B2). parcelFareExempt acts on parcel_ persons, and
         // those exist only in drt_sharedUse with noParcels=false; set true elsewhere it would be recorded
         // without any effect. Under drtStops=virtual a 1c parcel rides door to door as ONE drt leg without
@@ -615,7 +625,7 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={}",
+        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={} backgroundTraffic={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
@@ -624,7 +634,7 @@ public final class SimulationRunnerUtils {
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
                 drtStops, Double.isNaN(drtPaxMaxWalkM) ? "(unset)" : drtPaxMaxWalkM, chiGateForm, depotLoading,
-                modularDispatch);
+                modularDispatch, backgroundTraffic.isEmpty() ? "(off)" : backgroundTraffic);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
@@ -635,7 +645,7 @@ public final class SimulationRunnerUtils {
                 incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
-                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch);
+                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, backgroundTraffic);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -1209,6 +1219,13 @@ public final class SimulationRunnerUtils {
                              transit search radius (v2: largest distance in the coverage report +
                              50 m); a passenger trip beyond it gets the walk fallback, counted in
                              drt_stop_access_fallbacks.csv. Rejected with drtStops=door
+              backgroundTraffic directory, absent (default) — DRT concepts: output directory of
+                             tools/lausitz/background/extract_background.py (--mode run, bg-1).
+                             On: time-variant network, the hourly residual flow capacities of
+                             background_nce.xml.gz (absolute, needs flowCapacityFactor 1), and the
+                             drtLastPickup bound/reserve per link from max(daily_max_tt, jsprit_link_tt,
+                             free flow). Absent: time-invariant network (the state before the key).
+                             Rejected on non-DRT concepts
               freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular
               kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard

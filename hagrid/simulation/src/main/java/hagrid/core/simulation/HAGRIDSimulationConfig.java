@@ -217,6 +217,17 @@ public class HAGRIDSimulationConfig {
     private final String modularDispatch;
 
     /**
+     * Key {@code backgroundTraffic} (spec 2026-11-17 section 4.10, Teilplan C task C3; see
+     * {@code hagrid.lausitz.simulation.BackgroundTraffic}), DRT concepts only: the output directory of the C2
+     * background extractor, or empty (default, off: time-invariant network, the state before the key).
+     */
+    private final String backgroundTraffic;
+
+    /** SHA-256 of the loaded change-event file and the C2 {@code bg_version}; set by the runner, null when off. */
+    private String backgroundTrafficNceSha256 = null;
+    private String backgroundTrafficBgVersion = null;
+
+    /**
      * The preprocessed bound and reserve of the operating window this run uses (window on only), set by
      * the runner from the inputs fingerprint ({@code ServiceWindow.boundsForRun}) and read by
      * {@code RunMetadataWriter}; null when off or not resolved yet.
@@ -957,8 +968,8 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the 1d key {@code modularDispatch} (spec 2026-11-17 section 4.8/10, audit
-     * MOD-01, Teilplan B task B10).
+     * Adds the 1d key {@code modularDispatch} (spec 2026-11-17 section 4.8/10, audit MOD-01, Teilplan B task
+     * B10); {@code backgroundTraffic} off.
      *
      * @param modularDispatch {@code modularDispatch}: {@code legacy} (default) or {@code v2}
      */
@@ -978,6 +989,41 @@ public class HAGRIDSimulationConfig {
                           double drtRequestOpenS, double drtLastPickupS,
                           String drtStops, double drtPaxMaxWalkM,
                           String chiGateForm, String depotLoading, String modularDispatch) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpenS, drtLastPickupS,
+                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, "");
+    }
+
+    /**
+     * Fullest form: adds the key {@code backgroundTraffic} (spec 2026-11-17 section 4.10, Teilplan C task C3).
+     *
+     * @param backgroundTraffic {@code backgroundTraffic}: output directory of the C2 extractor, or empty /
+     *                          null (default, off)
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
+                          boolean rideCongested, boolean accessEgressNative, boolean ptBus,
+                          String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
+                          boolean parcelFareExempt, String paxStopTimes,
+                          double drtMaxDetourAlpha, double drtMaxAbsoluteDetourS, double drtMaxPickupDelayS,
+                          double drtRequestOpenS, double drtLastPickupS,
+                          String drtStops, double drtPaxMaxWalkM,
+                          String chiGateForm, String depotLoading, String modularDispatch,
+                          String backgroundTraffic) {
+        this.backgroundTraffic = backgroundTraffic == null ? "" : backgroundTraffic.trim();
         this.modularDispatch = hagrid.lausitz.modular.ModularDispatchMode.fromKey(modularDispatch).key();
         this.chiGateForm = hagrid.lausitz.shareduse.ChiGateForm.fromKey(chiGateForm).key();
         this.depotLoading = hagrid.lausitz.shareduse.DepotLoading.fromKey(depotLoading).key();
@@ -1421,6 +1467,32 @@ public class HAGRIDSimulationConfig {
         return modularDispatch;
     }
 
+    /** Key {@code backgroundTraffic}: the C2 output directory, or empty (default, off). */
+    public String getBackgroundTraffic() {
+        return backgroundTraffic;
+    }
+
+    /** Whether {@code backgroundTraffic} is set (time-variant network with residual capacities). */
+    public boolean isBackgroundTrafficOn() {
+        return !backgroundTraffic.isEmpty();
+    }
+
+    /** SHA-256 of the change-event file this run loaded; null when off or not resolved yet. */
+    public String getBackgroundTrafficNceSha256() {
+        return backgroundTrafficNceSha256;
+    }
+
+    /** The C2 {@code bg_version} of the loaded output; null when off or not resolved yet. */
+    public String getBackgroundTrafficBgVersion() {
+        return backgroundTrafficBgVersion;
+    }
+
+    /** Records what the runner loaded for {@code backgroundTraffic} (read by {@code RunMetadataWriter}). */
+    public void setBackgroundTrafficProvenance(String nceSha256, String bgVersion) {
+        this.backgroundTrafficNceSha256 = nceSha256;
+        this.backgroundTrafficBgVersion = bgVersion;
+    }
+
     /** Key {@code drtStops}: {@code door} (default) or {@code virtual} (canonical spelling). */
     public String getDrtStops() {
         return drtStops;
@@ -1851,6 +1923,15 @@ public class HAGRIDSimulationConfig {
             checkFile(Path.of(getDrtFleetFile()), "DRT fleet file", missing);
             if (isVirtualStops()) {
                 checkFile(Path.of(getDrtStopsFile()), "virtual DRT stops (drtStops=virtual)", missing);
+            }
+            if (isBackgroundTrafficOn()) {
+                for (String f : new String[]{hagrid.lausitz.simulation.BackgroundTraffic.NCE_FILE,
+                        hagrid.lausitz.simulation.BackgroundTraffic.DAILY_MAX_FILE,
+                        hagrid.lausitz.simulation.BackgroundTraffic.JSPRIT_TT_FILE,
+                        hagrid.lausitz.simulation.BackgroundTraffic.MANIFEST_FILE}) {
+                    checkFile(Path.of(backgroundTraffic).resolve(f), "background traffic (backgroundTraffic) " + f,
+                            missing);
+                }
             }
             checkFile(Path.of(getDrtServiceAreaShapefile()), "DRT service area", missing);
             checkFile(Path.of(getLausitzBaseConfig()), "Lausitz base config", missing);

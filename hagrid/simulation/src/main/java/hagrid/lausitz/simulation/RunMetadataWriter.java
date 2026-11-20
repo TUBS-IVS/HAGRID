@@ -114,6 +114,13 @@ public final class RunMetadataWriter {
         m.put("drt_stops", cfg.isDrtScenario() ? cfg.getDrtStops() : null);
         m.put("drt_pax_max_walk_m", cfg.isDrtScenario() && Double.isFinite(cfg.getDrtPaxMaxWalkM())
                 ? cfg.getDrtPaxMaxWalkM() : null);
+        // background traffic (spec 2026-11-17 section 4.10, Teilplan C task C3): the C2 output directory and
+        // what the run loaded from it (SHA-256 of the change-event file, bg_version); null when off or non-DRT
+        boolean bg = cfg.isDrtScenario() && cfg.isBackgroundTrafficOn();
+        m.put("background_traffic", bg
+                ? java.nio.file.Path.of(cfg.getBackgroundTraffic()).toAbsolutePath().normalize().toString() : null);
+        m.put("background_traffic_nce_sha256", bg ? cfg.getBackgroundTrafficNceSha256() : null);
+        m.put("background_traffic_bg_version", bg ? cfg.getBackgroundTrafficBgVersion() : null);
         m.put("drt_with_freight", cfg.isDrtWithFreight());
         // I2/M5: chiThreshold/noParcels define the DRT_SHAREDUSE sweep point but are NOT part
         // of the runId — persisting them here is the only machine-readable binding between a
