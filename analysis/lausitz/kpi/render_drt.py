@@ -175,6 +175,13 @@ def _tiles(data):
         outside = _kpi(kpis, "drt_rejections_outside_window")
         if outside is not None:
             sub += " · davon " + _fmt_de(outside) + " außerhalb Betriebsfenster"
+            # review I3: on 1c the rate is pax-only (final iteration) while the window count
+            # is the stock plateau mean incl. parcel requests -- the sub-line names its basis
+            out_cov = render.coverage_label(kpis, "drt_rejections_outside_window")
+            mixed = _kpi(kpis, pax_only.CONTAMINATION_KPI) is not None
+            if mixed or out_cov != render.coverage_label(kpis, "drt_rejection_rate"):
+                sub += (" (" + ", ".join(x for x in (out_cov, "inkl. Paketanfragen" if mixed
+                                                     else "") if x) + ")")
         t.append(_ctile("drt_rejection_rate", _fmt_pct(v, 2), "Ablehnungsquote (alle Ablehnungen)",
                         sub,
                         tip=_tip_src("rejections/(rides+rejections) ueber ALLE Ablehnungen: "
@@ -186,8 +193,8 @@ def _tiles(data):
     v = _kpi(kpis, "drt_vehicles")
     if v is not None:
         t.append(_ctile("drt_vehicles", _fmt_de(v), "Fahrzeuge",
-                        tip="DVRP-Flotte aus der Flottendatei; alle Fahrzeuge mit Events "
-                            "im letzten Iteration."))
+                        tip="DVRP-Flotte (drt_vehicle_stats vehicles; Abdeckung: s. Zeile "
+                            "unter dem Wert)."))
 
     # 6b. Bedienspitze (spec 4.9, Task A16) -- events only. Replaces v1's
     # MATSim idle-vehicle minimum, which is deliberately not shown anywhere.
@@ -204,14 +211,17 @@ def _tiles(data):
 
     # 7. Fahrzeug-km [sub: drt_empty_ratio Leeranteil] -- B6b review I2: incl. the homing
     # residual when the run has it (v2), MATSim's drt_vehicle_km with "nicht verfügbar" on v1.
-    v, with_residual = render.vehicle_km_headline(kpis)
+    # C10a fix round 1 (review I1): one basis -- the final iteration (twin km + residual).
+    v, with_residual, vkm_name = render.vehicle_km_headline_row(kpis)
     if v is not None:
         empty_ratio = _kpi(kpis, "drt_empty_ratio")
         subs = [(_fmt_pct(empty_ratio) + " Leeranteil")] if empty_ratio is not None else []
+        km_final = _kpi(kpis, "drt_vehicle_km" + render.FINAL_TWIN_SUFFIX,
+                        _kpi(kpis, "drt_vehicle_km", float("nan")))
         if with_residual:
             label = "Fahrzeug-km inkl. Restweg"
-            tip = ("Fahrzeugkm aus MATSim drt_vehicle_stats (totalDistance, autoritativ: "
-                   + _fmt_de(_kpi(kpis, "drt_vehicle_km", float("nan")), 1) + " km) plus "
+            tip = ("Fahrzeugkm aus MATSim drt_vehicle_stats der letzten Iteration (totalDistance, "
+                   "autoritativ: " + _fmt_de(km_final, 1) + " km) plus "
                    "Heimfahrt-Restweg zum eigenen Depot bei Simulationsende ("
                    + _fmt_de(_kpi(kpis, "homing_residual_km", float("nan")), 1) + " km, nur noch "
                    "nicht befahrene Links, Freifluss: Untergrenze bei Stau).")
@@ -221,7 +231,7 @@ def _tiles(data):
             tip = ("Fahrzeugkm aus MATSim drt_vehicle_stats (totalDistance, autoritativ). "
                    "Heimfahrt-Restweg bei Simulationsende: nicht verfügbar (v1-Lauf ohne "
                    "drt_homing_residual.csv).")
-        t.append(_ctile((render.VEHICLE_KM_INCL_RESIDUAL if with_residual else "drt_vehicle_km"), _fmt_de(v, 1) + " km", label, " · ".join(subs), tip=tip)
+        t.append(_ctile(vkm_name, _fmt_de(v, 1) + " km", label, " · ".join(subs), tip=tip)
                  + _contamination_badge(kpis, "drt_vehicle_km"))
 
     # 8. Personen-km
@@ -365,7 +375,8 @@ def _tiles(data):
             per_ride = _kpi(kpis, "drt_cost_per_ride_placeholder")
             sub = ((_fmt_de(per_ride, 2) + " EUR/Fahrt • Currie/Fournier-Benchmark")
                    if per_ride is not None else "")
-            t.append(_ctile("drt_cost_bottom_up_placeholder", _fmt_de(v) + " EUR", "Kosten (Platzhalter)", sub, tip=_COST_TIP))
+            t.append(_ctile("drt_cost_bottom_up_placeholder", _fmt_de(v) + " EUR",
+                            "Kosten (Platzhalter)", sub, tip=_COST_TIP))
 
     # 22. Pooling-Quote [sub: sharing_factor]
     v = _kpi(kpis, "pooling_rate")

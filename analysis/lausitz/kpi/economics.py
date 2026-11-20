@@ -62,6 +62,26 @@ def _num(rows, name):
         return None
 
 
+#: Suffix of the final-iteration twins extract_drt emits next to plateau means (C10a).
+_TWIN = "_final_iteration"
+
+
+def _final_num(rows, name):
+    """`name` on the FINAL-ITERATION basis (C10a fix round 1, review I1): hours and energy
+    exist only for the last iteration, so every cost input must be the last iteration's too.
+    A canonical row that is a plateau mean is replaced by its `<name>_final_iteration` twin;
+    a canonical row that already is final-iteration (no plateau reached, or the Shared-Use
+    pax-only override) is used as it is."""
+    for r in rows:
+        if r["kpi_name"] == name:
+            if r.get("coverage") == "plateau":
+                twin = _num(rows, name + _TWIN)
+                if twin is not None:
+                    return twin
+            break
+    return _num(rows, name)
+
+
 # --------------------------------------------------------------------------
 # Legacy placeholder -- Hannover only. Do not extend.
 # --------------------------------------------------------------------------
@@ -77,7 +97,7 @@ def _legacy(all_rows, fleet_size):
         total = shift_h * (LABOUR_EUR_PER_H + VEHICLE_EUR_PER_H)
         rows.append(row("economic", "drt_cost_bottom_up_placeholder",
                         total, "EUR", "placeholder 25 EUR/veh-shift-h"))
-        rides = _get(all_rows, "drt_rides")
+        rides = _final_num(all_rows, "drt_rides")
         if rides:
             rows.append(row("economic", "drt_cost_per_ride_placeholder",
                             total / rides, "EUR/trip", "computed"))
@@ -107,7 +127,9 @@ SRC = ("cost_parameters.csv v0.7-draft; DIRECT OPERATING COST (driver hours, "
        "VHT basis = durH = drt_tour_hours_total (first-to-last task, dwell "
        "incl.), user decision 2026-08-28; assumes free driver swap, see "
        "cost_drivers_per_vehicle_min. COSTS ONLY: no fare revenue is netted "
-       "(revenue: fare_revenue_* rows from personMoney, passengers only)")
+       "(revenue: fare_revenue_* rows from personMoney, passengers only). ONE BASIS: "
+       "final iteration (hours/energy from its events; vehicles, km and rides from the "
+       "*_final_iteration twins of the plateau statistics)")
 
 
 def _lmd_type_counts(pf, expected_n):
@@ -137,9 +159,9 @@ def _direct_cost(all_rows, meta, pf, params):
     scenario = getattr(meta, "scenario", "") or ""
     rows, problems = [], []
 
-    drt_n = _num(all_rows, "drt_vehicles")
+    drt_n = _final_num(all_rows, "drt_vehicles")
     drt_vht = _num(all_rows, "drt_tour_hours_total")
-    drt_vkt = _num(all_rows, "drt_vehicle_km")
+    drt_vkt = _final_num(all_rows, "drt_vehicle_km")
     frt_n = _num(all_rows, "freight_vehicles")
     frt_vht = _num(all_rows, "freight_tour_hours")
     frt_vkt = _num(all_rows, "freight_vehicle_km")
@@ -254,7 +276,7 @@ def _direct_cost(all_rows, meta, pf, params):
     # the freight side -- 82 % of it here. The valid cross-arm comparison is
     # the daily SYSTEM total at matched service, which the calibration
     # established; that needs no allocation at all.
-    rides = _num(all_rows, "drt_rides")
+    rides = _final_num(all_rows, "drt_rides")
     # `parcels` below is the SEPARABILITY GATE only ("this arm carries parcels").
     # The EUR/parcel DENOMINATOR is `delivered` = parcels_delivered from
     # parcel_counts (Task A13, EMI-05: per delivered parcel, the same count in

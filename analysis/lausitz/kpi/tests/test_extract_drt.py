@@ -43,8 +43,9 @@ def test_extract_headline_kpis(tmp_path):
     base = {"kpi_group", "kpi_name", "value", "unit", "source"}
     for r in rows:
         assert set(r) in (base, base | {"coverage", "coverage_window"}), r
-    assert k["drt_rides"]["coverage"] == "plateau"
-    assert k["drt_rides"]["coverage_window"] == "150-150"   # fixture: one row, iteration 150
+    # fixture: one row, iteration 150 -- before the 226-250 window: no plateau (review M2)
+    assert k["drt_rides"]["coverage"] == "final_iteration"
+    assert k["drt_rides"]["coverage_window"] == "150"
     assert "coverage" not in k["modal_share_drt"]           # table default: final_iteration
 
 

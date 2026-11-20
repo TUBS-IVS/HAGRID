@@ -424,15 +424,20 @@ def parcel_counts(run_dir, prefix, arm, streams=None):
             "modular": _modular}[arm](run_dir, prefix, streams)
 
 
+#: The count KPIs kpi_rows emits, in ParcelCounts order (one constant: the coverage test
+#: checks these names against coverage.COVERAGE, C10a fix round 1 review M6).
+COUNT_KPIS = ("parcels_offered", "parcels_assigned", "parcels_delivered",
+              "parcels_delivered_on_time")
+
+
 def kpi_rows(pc, source):
     """The shared KPI rows of one ParcelCounts (kpi_group "freight"), plus a
     meta flag when a source was missing. A row whose input is None is OMITTED,
     never written as 0."""
     src = "parcel_counts: " + source
     out = []
-    for name, v in (("parcels_offered", pc.offered), ("parcels_assigned", pc.assigned),
-                    ("parcels_delivered", pc.delivered),
-                    ("parcels_delivered_on_time", pc.delivered_on_time)):
+    for name, v in zip(COUNT_KPIS, (pc.offered, pc.assigned, pc.delivered,
+                                    pc.delivered_on_time)):
         if v is not None:
             out.append(row("freight", name, v, "parcels", src))
     if pc.delivered is not None and pc.delivered_on_time is not None:

@@ -57,13 +57,15 @@ def _drt_run(tmp_path, iterations, rides_of=lambda it: 1000 + it, prefix="DRT_TE
     cs = [CS_HEADER] + ["%s;%d;%d;%d;1;%s;1322;%s;1036;%s;40;60;1200;%s;7500;1900;-0;%d;0"
                         % (prefix, it, rides_of(it), rides_of(it), 600 + it, 1100 + it, 700 + it,
                            10000 + it, it - 200) for it in iterations]
-    (d / (prefix + ".drt_customer_stats_drt.csv")).write_text("\n".join(cs) + "\n", encoding="utf-8")
+    (d / (prefix + ".drt_customer_stats_drt.csv")).write_text("\n".join(cs) + "\n",
+                                                            encoding="utf-8")
     vs = [VS_HEADER] + ["%s;%d;120;10368000;%d;5000000;0.1;100000000;400000;47000;838000;2.0;0.7;"
                         "0.07;8.16" % (prefix, it, 48000000 + 1000 * it) for it in iterations]
     (d / (prefix + ".drt_vehicle_stats_drt.csv")).write_text("\n".join(vs) + "\n", encoding="utf-8")
     sh = [SH_HEADER] + ["%s;%d;0.9;%s;9000;9171" % (prefix, it, 2.0 + it / 1000.0)
                         for it in iterations]
-    (d / (prefix + ".drt_sharing_metrics_drt.csv")).write_text("\n".join(sh) + "\n", encoding="utf-8")
+    (d / (prefix + ".drt_sharing_metrics_drt.csv")).write_text("\n".join(sh) + "\n",
+                                                             encoding="utf-8")
     meta = json.loads((d / "run_metadata.json").read_text(encoding="utf-8"))
     meta["matsim_iterations"] = max(iterations)
     (d / "run_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
@@ -95,7 +97,8 @@ def test_every_row_of_a_fixture_build_carries_a_valid_coverage(tmp_path):
             a, b = r["coverage_window"].split("-")
             assert int(a) <= int(b), r
         else:
-            assert r["coverage_window"].isdigit(), r
+            # the final iteration, or a whole-run range for a diagnostic sum
+            assert r["coverage_window"].replace("-", "").isdigit(), r
 
 
 def test_modular_build_with_events_carries_a_valid_coverage_on_every_row(tmp_path):
@@ -136,6 +139,63 @@ def test_per_iteration_drt_kpis_are_the_plateau_mean_over_226_to_250(tmp_path):
     assert "plateau_window" not in k      # the requested window is fully present
 
 
+def test_final_iteration_twins_sit_next_to_the_plateau_means(tmp_path):
+    """Review I1: the last row of each switched statistic, coverage final_iteration."""
+    d = _drt_run(tmp_path, range(220, 251))
+    k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "out")))
+    assert k["drt_rides_final_iteration"]["value"] == "1250"
+    assert k["drt_rejections_final_iteration"]["value"] == "50"
+    assert float(k["drt_vehicle_km_final_iteration"]["value"]) == pytest.approx(48250.0)
+    assert float(k["wait_median_final_iteration"]["value"]) == pytest.approx(950.0)
+    for n in ("drt_rides_final_iteration", "drt_vehicle_km_final_iteration"):
+        assert k[n]["coverage"] == "final_iteration" and k[n]["coverage_window"] == "250"
+
+
+def test_incl_residual_vehicle_km_is_on_the_final_iteration_basis(tmp_path):
+    d = _drt_run(tmp_path, range(220, 251))
+    (d / "drt_homing_residual.csv").write_text("vehicle;link;km;s\nv1;l1;2.5;100\n",
+                                               encoding="utf-8")
+    k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "out")))
+    incl = k["drt_vehicle_km_incl_homing_residual"]
+    assert float(incl["value"]) == pytest.approx(48250.0 + 2.5)    # last row + residual
+    assert incl["coverage"] == "final_iteration" and incl["coverage_window"] == "250"
+    html = (tmp_path / "out" / "kpi_dashboard.html").read_text(encoding="utf-8")
+    assert "48.252,5 km" in html
+
+
+def _cost_rows(km, rides, km_twin=None, rides_twin=None):
+    import economics  # noqa: F401
+    rows = [row("system", "drt_vehicles", 120, "vehicles", "s"),
+            row("system", "drt_vehicle_km", km, "km", "s"),
+            row("passenger", "drt_rides", rides, "trips", "s"),
+            row("system", "drt_tour_hours_total", 1900.0, "h", "events"),
+            row("environment", "total_energy_final", 500000.0, "MJ", "e")]
+    if km_twin is not None:
+        rows += [row("system", "drt_vehicles_final_iteration", 120, "vehicles", "s"),
+                 row("system", "drt_vehicle_km_final_iteration", km_twin, "km", "s"),
+                 row("passenger", "drt_rides_final_iteration", rides_twin, "trips", "s")]
+        for r in rows[:3]:
+            r["coverage"] = "plateau"
+    return rows
+
+
+def test_cost_model_reads_the_final_iteration_twins_not_the_plateau_means():
+    import economics
+    meta = load_run_meta(DRT_FIX)
+    one_basis = {r["kpi_name"]: r["value"]
+                 for r in economics.extract(_cost_rows(48000.0, 9000), 120, meta)}
+    with_twins = {r["kpi_name"]: r["value"]
+                  for r in economics.extract(_cost_rows(50000.0, 9500, 48000.0, 9000), 120, meta)}
+    assert one_basis["cost_total"] == pytest.approx(with_twins["cost_total"])
+    assert one_basis["cost_per_ride"] == pytest.approx(with_twins["cost_per_ride"])
+    assert one_basis["cost_maintenance"] == pytest.approx(with_twins["cost_maintenance"])
+    # and a canonical row that already is final (no twin) is used as it is
+    rows = _cost_rows(48000.0, 9000)
+    rows[1]["coverage"] = "final_iteration"
+    same = {r["kpi_name"]: r["value"] for r in economics.extract(rows, 120, meta)}
+    assert same["cost_total"] == pytest.approx(one_basis["cost_total"])
+
+
 def test_window_parameters_are_honoured(tmp_path):
     d = _drt_run(tmp_path, range(220, 251))
     k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "out",
@@ -144,22 +204,54 @@ def test_window_parameters_are_honoured(tmp_path):
     assert k["drt_rides"]["coverage_window"] == "241-250"
 
 
-def test_a_run_shorter_than_the_window_falls_back_to_its_final_iteration(tmp_path):
-    d = _drt_run(tmp_path, range(0, 4))           # smoke, maxIter=3
+def test_a_run_ending_before_the_window_has_no_plateau(tmp_path):
+    """Review M2: a smoke (maxIter=3) has no plateau -- its per-iteration KPIs are the last
+    row, labelled final_iteration (no "Plateau It. 3-3")."""
+    d = _drt_run(tmp_path, range(0, 4))
     k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "out")))
     assert k["drt_rides"]["value"] == "1003"      # the last row, unchanged (int stays int)
-    assert k["drt_rides"]["coverage_window"] == "3-3"
+    assert k["drt_rides"]["coverage"] == "final_iteration"
+    assert k["drt_rides"]["coverage_window"] == "3"
+    assert "drt_rides_final_iteration" not in k   # no twin: the canonical row IS final
     pw = k["plateau_window"]
-    assert pw["kpi_group"] == "meta" and pw["coverage"] == "plateau"
-    assert pw["coverage_window"] == "3-3"
-    assert "226-250" in pw["source"]
+    assert pw["kpi_group"] == "meta" and pw["coverage"] == "final_iteration"
+    assert "226-250" in pw["source"] and "no plateau" in pw["source"]
+    html = (tmp_path / "out" / "kpi_dashboard.html").read_text(encoding="utf-8")
+    assert "Plateau It. 3-3" not in html
 
 
 def test_window_clips_to_the_iterations_present():
     df = pd.DataFrame({"iteration": range(200, 241), "x": range(200, 241)})
     vals, win = coverage.plateau_mean(df)
-    assert win == (226, 240)
+    assert (win.a, win.b, win.n) == (226, 240, 15)
     assert vals["x"] == pytest.approx(sum(range(226, 241)) / 15.0)
+
+
+def test_window_deviations_are_flagged_runs_longer_gaps_and_duplicates():
+    """Review M3."""
+    longer = pd.DataFrame({"iteration": range(200, 301), "x": range(200, 301)})
+    _, win = coverage.plateau_mean(longer)
+    assert win.text == "226-250" and any("continues to iteration 300" in w
+                                         for w in win.deviations())
+    gap = pd.DataFrame({"iteration": [i for i in range(220, 251) if i != 240], "x": 1})
+    _, win = coverage.plateau_mean(gap)
+    assert win.gaps and any("24 of 25" in w for w in win.deviations())
+    # a resumed run appended iterations 240-250 again: the LAST row per iteration counts
+    its = list(range(220, 251)) + list(range(240, 251))
+    xs = [1.0] * 31 + [3.0] * 11
+    vals, win = coverage.plateau_mean(pd.DataFrame({"iteration": its, "x": xs}))
+    assert win.duplicates == 11 and win.n == 25
+    assert vals["x"] == pytest.approx((14 * 1.0 + 11 * 3.0) / 25)
+    assert any("duplicate" in w for w in win.deviations())
+    exact = pd.DataFrame({"iteration": range(220, 251), "x": 1})
+    assert coverage.plateau_mean(exact)[1].deviations() == []
+
+
+def test_plateau_window_meta_row_for_a_run_longer_than_the_window(tmp_path):
+    d = _drt_run(tmp_path, range(220, 261))
+    k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "out")))
+    assert k["drt_rides"]["coverage_window"] == "226-250"
+    assert "continues to iteration 260" in k["plateau_window"]["source"]
 
 
 def test_modestats_fallback_modal_share_is_a_plateau_mean(tmp_path):
@@ -222,7 +314,9 @@ def test_an_unmapped_kpi_fails(tmp_path):
 
 
 def _call_name(fn):
-    return fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else None)
+    if isinstance(fn, ast.Name):
+        return fn.id
+    return fn.attr if isinstance(fn, ast.Attribute) else None
 
 
 #: Call sites whose KPI name is a runtime variable. Each entry names the module constant or
@@ -236,6 +330,7 @@ _VARIABLE_SITES = {
     ("revenue.py", "missing"),         # revenue.MISSING_OLD_CACHE / MISSING_NO_EVENTS
     ("extract_modular.py", "_name"),   # peak_concurrent_swaps_<site>
     ("extract_shareduse.py", "key"),   # B7 provenance key loop (literal tuple, mapped)
+    ("extract_drt.py", "name"),        # walk-fallback diagnostic loop (literal tuple, mapped)
 }
 
 _KPI_FUNCS = ("row", "common_row", "add", "stat")
@@ -310,8 +405,9 @@ def test_every_kpi_name_in_the_extractor_sources_is_mapped():
 def test_the_names_behind_the_variable_call_sites_are_mapped():
     names = list(revenue.REVENUE_KPIS) + [revenue.MISSING_OLD_CACHE, revenue.MISSING_NO_EVENTS,
                                           revenue.TARIFF_NOT_IN_RUN, revenue.UNKNOWN_PURPOSE]
-    names += ["parcels_offered", "parcels_assigned", "parcels_delivered",
-              "parcels_delivered_on_time", "peak_concurrent_swaps_hoy_nord",
+    import parcel_counts
+    names += list(parcel_counts.COUNT_KPIS) + ["peak_concurrent_swaps_hoy_nord",
+              "pax_walk_fallback_routings_beyond_radius", "pax_walk_fallback_routings_same_stop",
               extract_drt.MODULAR_CONTAMINATION_KPI, pax_only.CONTAMINATION_KPI]
     for n in names:
         assert coverage.coverage_of(n) in coverage.VALUES, n
@@ -325,8 +421,7 @@ def test_plateau_is_only_given_to_per_iteration_statistics():
         "wait_p95", "wait_below_10min", "wait_below_15min", "in_vehicle_time_mean",
         "detour_factor", "drt_passengers", "drt_trip_distance_mean",
         "drt_rejections_outside_window", "drt_rejections_excl_window",
-        "drt_rejection_rate_excl_window", "pax_walk_fallback_beyond_radius",
-        "pax_walk_fallback_same_stop", "drt_vehicles", "drt_vehicle_km", "drt_empty_ratio",
+        "drt_rejection_rate_excl_window", "drt_vehicles", "drt_vehicle_km", "drt_empty_ratio",
         "drt_passenger_km", "drt_dp_over_dt", "pooling_rate", "sharing_factor",
         "plateau_window"}
 
@@ -343,7 +438,30 @@ def test_board_table_shows_a_coverage_marker_per_kpi(tmp_path):
     data = render.load_run_data(out)
     table = render.render_kpi_table(data.kpis)
     n_rows = table.count("<tr><td>")
-    assert n_rows == table.count("Plateau It. ") + table.count("Iteration 250")
+    assert n_rows == table.count("<td>Plateau It. ") + table.count("<td>Iteration ")
+
+
+def test_comparison_headline_bars_carry_the_basis_and_compare_like_for_like(tmp_path):
+    """Review I3: when one arm's drt_rides is final-iteration (1c pax-only), every arm is
+    shown on the final-iteration basis (twins) and every bar label names it."""
+    base = build(_drt_run(tmp_path / "a", range(220, 251)), no_events=True,
+                 out_dir=tmp_path / "out_a")
+    d = _drt_run(tmp_path / "b", range(220, 251))
+    shutil.copy(FIX / "shareduse" / "SHAREDUSE_TEST.shareduse_channel_stats.csv",
+                d / "DRT_TEST.shareduse_channel_stats.csv")
+    su = build(d, no_events=True, out_dir=tmp_path / "out_b")
+    runs = [{"label": "base", "scenario": "DRT_BASELINE", "data": render.load_run_data(base)},
+            {"label": "su", "scenario": "DRT_SHAREDUSE", "data": render.load_run_data(su)}]
+    html = render.render_comparison_page(runs, title="t")
+    i = html.index('"label": "DRT-Fahrten"')
+    chart = html[html.rindex("mk(", 0, i):html.index("));", i)]
+    assert "base \\u00b7 Iteration 250" in chart and "su \\u00b7 Iteration 250" in chart
+    assert "1250" in chart                      # base on its final-iteration twin, not 1238
+    assert "Plateau" not in chart
+    # a chart whose rows share a basis keeps it and still names it
+    i = html.index('"label": "DRT-Fahrzeug-km')
+    chart = html[html.rindex("mk(", 0, i):html.index("));", i)]
+    assert "\\u00b7 Iteration 250" in chart and "48250" in chart
 
 
 def test_board_tolerates_a_kpis_long_without_coverage_columns():
@@ -379,23 +497,84 @@ def test_window_rejections_are_reported_apart_from_the_others(tmp_path):
     assert "außerhalb Betriebsfenster" in html
 
 
+def test_window_split_is_withheld_when_the_files_cover_different_iterations(tmp_path):
+    """Review M5."""
+    d = _drt_run(tmp_path, range(220, 251))
+    _window_stats(d, "DRT_TEST", [(it, 10) for it in range(220, 249)])
+    k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "out")))
+    assert "drt_rejections_excl_window" not in k
+    assert "not the same iterations" in k["window_rejection_split_unavailable"]["source"]
+
+
+def test_negative_window_split_is_withheld(tmp_path):
+    d = _drt_run(tmp_path, range(220, 251))
+    _window_stats(d, "DRT_TEST", [(it, 500) for it in range(220, 251)])
+    k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "out")))
+    assert "drt_rejections_excl_window" not in k
+    assert "drt_rejection_rate_excl_window" not in k
+    assert k["window_rejection_split_unavailable"]["value"] == "1"
+    assert float(k["drt_rejections_outside_window"]["value"]) == pytest.approx(500.0)
+
+
+def test_rejection_tile_sub_line_names_its_basis_on_shared_use(tmp_path):
+    d = _drt_run(tmp_path, range(220, 251))
+    _window_stats(d, "DRT_TEST", [(it, 10) for it in range(220, 251)])
+    shutil.copy(FIX / "shareduse" / "SHAREDUSE_TEST.shareduse_channel_stats.csv",
+                d / "DRT_TEST.shareduse_channel_stats.csv")
+    build(d, no_events=True, out_dir=tmp_path / "out")
+    html = (tmp_path / "out" / "kpi_dashboard.html").read_text(encoding="utf-8")
+    assert "außerhalb Betriebsfenster (Plateau It. 226-250, inkl. Paketanfragen)" in html
+
+
 def test_without_the_window_file_no_split_rows_and_the_label_still_says_all(tmp_path):
     k = _by_name(_long_rows(build(DRT_FIX, no_events=True, out_dir=tmp_path)))
     assert "drt_rejections_outside_window" not in k
     assert "all rejections" in k["drt_rejection_rate"]["source"]
 
 
-def test_virtual_stop_walk_fallbacks_become_kpi_rows(tmp_path):
+def _write_trips(d, rows):
+    with gzip.open(d / "DRT_TEST.output_trips.csv.gz", "wt", encoding="utf-8", newline="") as f:
+        f.write("trip_id;person;main_mode;modes\n")
+        for i, (person, mm, modes) in enumerate(rows):
+            f.write("t%d;%s;%s;%s\n" % (i, person, mm, modes))
+
+
+def test_walk_fallback_trips_are_counted_in_the_final_iteration_plans(tmp_path):
+    """Review I2: trips with main_mode drt but no drt leg in output_trips (final iteration);
+    the Java routing counter only as a whole-run diagnostic sum."""
     d = _drt_run(tmp_path, range(220, 251))
-    lines = ["iteration;beyond_radius;same_stop"] + ["%d;%d;%d" % (it, it - 220, 2)
+    _write_trips(d, [("p1", "drt", "walk-drt-walk"), ("p2", "drt", "walk"),
+                     ("p3", "drt", "walk"), ("p4", "car", "car"),
+                     ("parcel_9", "drt", "walk")])            # a parcel walk is not a pax one
+    lines = ["iteration;beyond_radius;same_stop"] + ["%d;%d;%d" % (it, 1 if it < 226 else 0, 0)
                                                      for it in range(220, 251)]
     (d / "DRT_TEST.drt_stop_access_fallbacks.csv").write_text("\n".join(lines) + "\n",
                                                                encoding="utf-8")
     k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "out")))
-    assert float(k["pax_walk_fallback_beyond_radius"]["value"]) == pytest.approx(18.0)
-    assert float(k["pax_walk_fallback_same_stop"]["value"]) == pytest.approx(2.0)
-    assert k["pax_walk_fallback_same_stop"]["coverage"] == "plateau"
-    assert "routing" in k["pax_walk_fallback_beyond_radius"]["source"]
+    fb = k["pax_walk_fallback_trips"]
+    assert fb["value"] == "2"
+    assert fb["coverage"] == "final_iteration" and fb["coverage_window"] == "250"
+    diag = k["pax_walk_fallback_routings_beyond_radius"]
+    assert diag["value"] == "6"                     # summed over the whole run, not ~0
+    assert diag["coverage"] == "final_iteration" and diag["coverage_window"] == "220-250"
+    assert "WHOLE-RUN DIAGNOSTIC" in diag["source"]
+    assert "pax_walk_fallback_beyond_radius" not in k
+    assert "pax_walk_fallback_trips" in k["modal_share_drt"]["source"]
+
+
+def test_planned_mode_share_is_a_plateau_family_next_to_modal_share(tmp_path):
+    """Controller ruling M1: modal_share_* (output_trips, pax only) stays primary."""
+    d = _drt_run(tmp_path, range(220, 251))
+    ms = ["iteration;car;drt"] + ["%d;%s;%s" % (it, 0.9 if it < 226 else 0.8,
+                                                0.1 if it < 226 else 0.2) for it in range(220, 251)]
+    (d / "DRT_TEST.modestats.csv").write_text("\n".join(ms) + "\n", encoding="utf-8")
+    k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "out")))
+    p = k["planned_mode_share_drt"]
+    assert float(p["value"]) == pytest.approx(0.2)
+    assert p["coverage"] == "plateau" and p["coverage_window"] == "226-250"
+    assert "geplante Fahrten inkl. Paketpersonen (1c/1d)" in p["source"]
+    assert k["modal_share_drt"]["coverage"] == "final_iteration"
+    assert "output_trips" in k["modal_share_drt"]["source"]
 
 
 def test_detour_factor_label_says_the_cap_is_an_insertion_constraint(tmp_path):
@@ -472,6 +651,37 @@ def test_retimer_repairs_sum_the_carrier_attribute_absent_is_zero(tmp_path):
     _routed_carriers(sib / "carriers" / "DRT_TEST_lmd_carriers_routed.xml", [None, None])
     rows = extract_freight._retimer_rows(d, "DRT_TEST")
     assert rows[0]["value"] == 0
+
+
+def _git_ok():
+    import subprocess
+    try:
+        return subprocess.run(["git", "cat-file", "-e", "687f15d^{commit}"], cwd=str(KPI_DIR),
+                              capture_output=True).returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+@pytest.mark.skipif(not _git_ok(), reason="needs the lausitz-v2 git history")
+def test_retimer_repairs_are_n_a_for_runs_routed_before_c6(tmp_path):
+    """Review M4: 687f15d predates the repair check (5b1171a), 05a563e contains it."""
+    import extract_freight
+    d = tmp_path / "run"
+    shutil.copytree(DRT_FIX, d)
+    _set_meta(d, code_commit="687f15d5a4581da3dcd602c10addecdce144cf7c")
+    r = extract_freight._retimer_rows(d, "DRT_TEST")[0]
+    assert r["kpi_name"] == "retimer_repairs" and r["value"] != r["value"]   # nan
+    assert r["source"].startswith("n/a: routed before the repair check")
+    _set_meta(d, code_commit="05a563e0ca990c38329b12a48310c4e693a9c9b0")
+    r = extract_freight._retimer_rows(d, "DRT_TEST")[0]
+    assert r["value"] == 0 and "vor C6" not in r["source"]
+
+
+def test_retimer_repairs_without_a_commit_say_0_may_mean_before_c6(tmp_path):
+    import extract_freight
+    r = extract_freight._retimer_rows(DRT_FIX, "DRT_TEST")[0]
+    assert r["value"] == 0
+    assert "0 = keine Reparatur oder vor C6 geroutet" in r["source"]
 
 
 def test_retimer_repairs_without_a_routed_file_fall_back_to_output_carriers(tmp_path):

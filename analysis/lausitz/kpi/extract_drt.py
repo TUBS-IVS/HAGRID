@@ -161,13 +161,25 @@ _MARKER_SOURCE = (
 )
 
 
+#: Note on every output_trips modal share (review I2): MATSim's walk fallback keeps routing
+#: mode drt, so a walked "drt" trip is inside modal_share_drt.
+_MODAL_SRC = ("output_trips (no parcel persons; final iteration; walk-fallback trips with "
+              "main_mode drt but no drt leg count as drt, see pax_walk_fallback_trips)")
+
+#: Source of the planned_mode_share_* family (controller ruling M1).
+_PLANNED_SRC = ("modestats: geplante Fahrten inkl. Paketpersonen (1c/1d) -- planned trips of "
+                "the selected plans, parcel persons included on 1c/1d; NOT the cross-arm "
+                "modal_share_* definition (output_trips, pax only)")
+
+
 def _modal_share_rows(trips, modestats_file, plateau_first=coverage.PLATEAU_FIRST,
                       plateau_last=coverage.PLATEAU_LAST):
     """`modal_share_*` for EVERY arm from one source: output_trips without parcel
     persons (audit KPI-02). Baseline has none, 1c/1d carry parcel_ persons whose single
     trip is always `drt`; the shares are recomputed together so they sum to 1. Where
     parcel persons exist the old all-persons set stays visible as `*_incl_parcels`.
-    output_trips is the final iteration (coverage final_iteration).
+    output_trips is the final iteration (coverage final_iteration); it stays the primary,
+    cross-arm definition (controller ruling M1).
 
     modestats is the fallback only for a trips file without person/main_mode columns
     (reduced fixtures); it is written per iteration, so that fallback is the plateau mean
@@ -180,8 +192,7 @@ def _modal_share_rows(trips, modestats_file, plateau_first=coverage.PLATEAU_FIRS
     if "main_mode" in trips.columns and len(trips):
         pax, parcels = pax_only.split_parcels(trips, "person")
         if len(pax):
-            out = [row("system", "modal_share_" + str(m), float(v), "share",
-                       "output_trips (no parcel persons)")
+            out = [row("system", "modal_share_" + str(m), float(v), "share", _MODAL_SRC)
                    for m, v in pax["main_mode"].value_counts(normalize=True).items()]
             if len(parcels):
                 out += [row("system", "modal_share_" + str(m) + pax_only.INCL_SUFFIX,
@@ -190,7 +201,22 @@ def _modal_share_rows(trips, modestats_file, plateau_first=coverage.PLATEAU_FIRS
             return out
     ms, win = coverage.plateau_mean(pd.read_csv(modestats_file, sep=";"),
                                     plateau_first, plateau_last)
-    return [_plateau(row("system", "modal_share_" + m, float(ms[m]), "share", "modestats"), win)
+    return [coverage.mark(row("system", "modal_share_" + m, float(ms[m]), "share", "modestats"),
+                          win)
+            for m in ms.index if m != "iteration"]
+
+
+def _planned_mode_share_rows(modestats_file, plateau_first, plateau_last):
+    """`planned_mode_share_<mode>`: the plateau family from modestats (controller ruling M1),
+    next to the primary output_trips modal_share_*. Absent modestats -> no rows."""
+    if modestats_file is None or not Path(modestats_file).exists():
+        return []
+    df = pd.read_csv(modestats_file, sep=";")
+    if "iteration" not in df.columns:
+        return []
+    ms, win = coverage.plateau_mean(df, plateau_first, plateau_last)
+    return [coverage.mark(row("system", "planned_mode_share_" + str(m), float(ms[m]), "share",
+                              _PLANNED_SRC), win)
             for m in ms.index if m != "iteration"]
 
 
@@ -203,14 +229,10 @@ def modal_share_rows(run_dir, prefix):
     return _modal_share_rows(trips, None)
 
 
-def _plateau(r, win):
-    """Mark one row as a plateau mean over the window `win` = (a, b)."""
-    r[coverage.COVERAGE_KEY] = coverage.PLATEAU
-    r[coverage.WINDOW_KEY] = coverage.window_text(win)
-    return r
-
-
 #: Source text of the headline rejection rate: which rejections it counts (Teilplan B carry B6a).
+#: drt_customer_stats `rejections` counts every rejected request sequence, the validator's
+#: outside_drt_service_window rejections included (verified in the MATSim sources, see
+#: _window_rejection_rows).
 _REJECTION_RATE_SRC = ("computed: rejections/(rides+rejections) of drt_customer_stats (count "
                        "columns, not the rounded rejectionRate) over all rejections "
                        "incl. outside_drt_service_window when the operating window is on "
@@ -222,6 +244,9 @@ _DETOUR_SRC = ("computed: drt_customer_stats distance_m_mean / directDistance_m_
                "on the planned ride; realized rides can exceed it (Gate B: 33 % of rides in the "
                "detour arm, 42 % without the cap)")
 
+#: Appended to the source of a plateau-averaged median / p95 (review note).
+_MEAN_OF = " (plateau: mean of the per-iteration %s)"
+
 
 def _stats_file(run_dir, prefix, name):
     """A per-iteration handler CSV in the run dir: `<prefix>.<name>` (MATSim's
@@ -232,50 +257,109 @@ def _stats_file(run_dir, prefix, name):
     return None
 
 
-def _window_rejection_rows(run_dir, prefix, rides, rejections, plateau_first, plateau_last):
+def _window_rejection_rows(run_dir, prefix, rides, rejections, cs_win, plateau_first,
+                           plateau_last):
     """Rejections with cause outside_drt_service_window apart from the others (B6a carry),
-    from drt_service_window_stats.csv (window on only; absent -> no rows). Plateau means over
-    the same window as drt_customer_stats, so `drt_rejections_excl_window` is a difference of
-    two means of the same iterations. Every drt request is counted (on a Shared-Use run the
-    parcel requests too, like the stock drt_rejections)."""
+    from drt_service_window_stats.csv (window on only; absent -> no rows).
+
+    Why `rejections - outside` is the in-window rest (review M5, MATSim 2025.0 sources in
+    external/matsim-libs/contribs): DefaultPassengerEngine creates the DrtRequest -- which
+    emits DrtRequestSubmittedEvent (drt/.../DrtRequestCreator.java:84-86) -- BEFORE it
+    validates (dvrp/.../DefaultPassengerEngine.java:174-181, "must come before
+    validateAndSubmitRequest"); a validator rejection is a PassengerRequestRejectedEvent with
+    the validator's cause (dvrp/.../InternalPassengerHandling.java:67-75; HAGRID's validator
+    adds outside_drt_service_window, ServiceWindowRequestValidator.java:31-37, bound in
+    ServiceWindowModule.java:80). DrtEventSequenceCollector attaches it to the submitted
+    sequence (drt/.../DrtEventSequenceCollector.java:270-273) and drt_customer_stats writes
+    the number of rejected sequences as `rejections`
+    (drt/.../DrtAnalysisControlerListener.java:207-213). ServiceWindowStats counts the same
+    events by that cause (ServiceWindowStats.java:54-57), one per request. So the window
+    rejections are a subset of `rejections` in every iteration.
+
+    Guards: both files must provide the same iterations (same Window rows), else the split
+    is withheld with a meta row; a negative rest (impossible by the chain above, i.e. a
+    sign of a Java-side change) is withheld the same way, never published. Every drt
+    request is counted (on a Shared-Use run the parcel requests too, like the stock
+    drt_rejections)."""
     f = _stats_file(run_dir, prefix, "drt_service_window_stats.csv")
     if f is None:
         return []
     ws, win = coverage.plateau_mean(pd.read_csv(f, sep=";"), plateau_first, plateau_last)
     outside = coverage.number(ws["requests_rejected_outside_window"])
-    other = coverage.number(rejections - outside)
     src = ("drt_service_window_stats requests_rejected_outside_window (cause "
            "outside_drt_service_window)")
-    return [
-        _plateau(row("passenger", "drt_rejections_outside_window", outside, "requests", src), win),
-        _plateau(row("passenger", "drt_rejections_excl_window", other, "requests",
-                     "drt_customer_stats rejections - drt_rejections_outside_window (requests "
-                     "inside the window without a feasible insertion)"), win),
-        _plateau(row("passenger", "drt_rejection_rate_excl_window",
-                     other / max(1, rides + other), "share",
-                     "computed: drt_rejections_excl_window / (rides + drt_rejections_excl_window)"
-                     " -- requests inside the operating window only"), win),
+    out = [coverage.mark(row("passenger", "drt_rejections_outside_window", outside, "requests",
+                             src), win)]
+    problem = None
+    if cs_win is not None and not win.same_rows(cs_win):
+        problem = ("drt_service_window_stats covers iterations %s (%d rows), drt_customer_stats "
+                   "%s (%d rows): not the same iterations" % (win.text, win.n, cs_win.text,
+                                                               cs_win.n))
+    elif rejections - outside < 0:
+        problem = ("rejections %s < outside-window rejections %s -- drt_customer_stats would "
+                   "not contain the validator rejections (Java-side change?)"
+                   % (rejections, outside))
+    if problem is not None:
+        out.append(row("meta", "window_rejection_split_unavailable", 1, "flag",
+                       "drt_rejections_excl_window / drt_rejection_rate_excl_window withheld: "
+                       + problem))
+        return out
+    other = coverage.number(rejections - outside)
+    out += [
+        coverage.mark(row("passenger", "drt_rejections_excl_window", other, "requests",
+                          "drt_customer_stats rejections - drt_rejections_outside_window "
+                          "(requests inside the window without a feasible insertion)"), win),
+        coverage.mark(row("passenger", "drt_rejection_rate_excl_window",
+                          other / max(1, rides + other), "share",
+                          "computed: drt_rejections_excl_window / (rides + "
+                          "drt_rejections_excl_window) -- requests inside the operating "
+                          "window only"), win),
     ]
+    return out
 
 
-def _walk_fallback_rows(run_dir, prefix, plateau_first, plateau_last):
-    """Passenger walk fallbacks under drtStops=virtual (B7 carry), from
-    drt_stop_access_fallbacks.csv (written only with virtual stops; absent -> no rows)."""
+def _walk_fallback_rows(run_dir, prefix, trips):
+    """Passenger walk fallbacks (B7 carry, review I2).
+
+    `pax_walk_fallback_trips`: passenger trips of the final iteration's output_trips with
+    main_mode drt but no drt leg -- MATSim's walk fallback keeps routing mode drt, so these
+    are the fallbacks held in the selected plans (and counted inside modal_share_drt).
+    Every DRT run with main_mode/modes columns (door stops can fall back too).
+
+    The Java counter drt_stop_access_fallbacks.csv (drtStops=virtual only) counts ROUTING
+    CALLS of each iteration's replanning; with innovation off in the plateau it is ~0 by
+    construction, so it is published only as a whole-run diagnostic: the sum over all its
+    iterations, coverage final_iteration with the iteration range as window."""
+    out = []
+    if {"main_mode", "modes"} <= set(trips.columns):
+        pax, _parcels = pax_only.split_parcels(trips, "person")
+        fb = pax[(pax["main_mode"] == "drt")
+                 & ~pax["modes"].astype(str).str.contains("drt", regex=False)]
+        out.append(row("passenger", "pax_walk_fallback_trips", int(len(fb)), "trips",
+                       "output_trips (final iteration): passenger trips with main_mode drt "
+                       "but no drt leg (MATSim walk fallback, routing mode drt kept); "
+                       "included in modal_share_drt"))
     f = _stats_file(run_dir, prefix, "drt_stop_access_fallbacks.csv")
-    if f is None:
-        return []
-    fb, win = coverage.plateau_mean(pd.read_csv(f, sep=";"), plateau_first, plateau_last)
-    src = ("drt_stop_access_fallbacks (drtStops=virtual): main-mode drt routing calls of the "
-           "iteration's replanning without a route, replaced by MATSim's walk fallback (the "
-           "trip statistics count such a trip as drt); routing calls, not trips held in plans")
-    return [
-        _plateau(row("passenger", "pax_walk_fallback_beyond_radius",
-                     coverage.number(fb["beyond_radius"]), "routings",
-                     src + " -- no virtual stop within drtPaxMaxWalkM"), win),
-        _plateau(row("passenger", "pax_walk_fallback_same_stop",
-                     coverage.number(fb["same_stop"]), "routings",
-                     src + " -- start and end share their nearest stop"), win),
-    ]
+    if f is not None:
+        df = pd.read_csv(f, sep=";")
+        if len(df) and "iteration" in df.columns:
+            df = df[~df["iteration"].astype(int).duplicated(keep="last")]
+            it = df["iteration"].astype(int)
+            rng = "%d-%d" % (int(it.min()), int(it.max()))
+            src = ("drt_stop_access_fallbacks (drtStops=virtual), WHOLE-RUN DIAGNOSTIC: main-mode "
+                   "drt routing calls without a route (walk fallback), summed over iterations "
+                   + rng + "; routing calls of the replanning, not trips (see "
+                   "pax_walk_fallback_trips)")
+            for col, name, why in (
+                    ("beyond_radius", "pax_walk_fallback_routings_beyond_radius",
+                     "no virtual stop within drtPaxMaxWalkM"),
+                    ("same_stop", "pax_walk_fallback_routings_same_stop",
+                     "start and end share their nearest stop")):
+                r = row("passenger", name, int(df[col].sum()), "routings", src + " -- " + why)
+                r[coverage.COVERAGE_KEY] = coverage.FINAL_ITERATION
+                r[coverage.WINDOW_KEY] = rng
+                out.append(r)
+    return out
 
 
 def _route_modes(schedule_file):
@@ -371,23 +455,44 @@ def _homing_residual_rows(run_dir, drt_vehicle_km):
         row("system", "homing_residual_hours", sum(r["s"] for r in res.values()) / 3600.0, "h",
             _RESIDUAL_SRC + " [included in drt_drive_hours_total and drt_tour_hours_total]"),
         row("system", "drt_vehicle_km_incl_homing_residual", drt_vehicle_km + km, "km",
-            "drt_vehicle_stats totalDistance (plateau mean) + homing_residual_km of the final "
-            "iteration (links not yet entered at the sim end, free flow: a lower bound under "
-            "congestion)"),
+            "drt_vehicle_stats totalDistance of the FINAL iteration (last row, one basis with "
+            "the residual) + homing_residual_km (links not yet entered at the sim end, free "
+            "flow: a lower bound under congestion)"),
     ]
 
 
 def _plateau_window_rows(win, first, last):
-    """`meta/plateau_window` when the plateau window used differs from the one requested
-    (the run ends before `last` or starts after `first`): value = iterations averaged, so a
-    single-iteration "plateau" of a smoke or a 150-iteration v1 run is visible as such."""
-    if win is None or win == (first, last):
+    """`meta/plateau_window` whenever the window used deviates from the requested one (review
+    M3): no plateau (run ends before `first`), a partial window, a run continuing after
+    `last`, gaps inside the window, duplicate iteration rows. Value = iterations averaged."""
+    if win is None:
         return []
-    a, b = win
-    r = row("meta", "plateau_window", b - a + 1, "iterations",
-            "requested plateau window %d-%d, used %d-%d (the run's iterations inside the "
-            "window; none there -> its final iteration alone)" % (first, last, a, b))
-    return [_plateau(r, win)]
+    why = win.deviations()
+    if not why:
+        return []
+    r = row("meta", "plateau_window", win.n, "iterations",
+            "requested plateau window %d-%d: " % (first, last) + "; ".join(why))
+    return [coverage.mark(r, win)]
+
+
+#: Source of a final-iteration twin (review I1): the last row of the plateau statistic.
+_TWIN_SRC = ("%s, last row = final iteration (twin of the plateau mean; the basis of the cost "
+             "model and of like-for-like comparisons with final-iteration values)")
+
+
+def _customer_twins(last):
+    """Final-iteration twins of the drt_customer_stats KPIs the cost model and the comparison
+    headline need (review I1/I3). Only emitted when the canonical rows are plateau means."""
+    rides, rej = coverage.number(last["rides"]), coverage.number(last["rejections"])
+    src = _TWIN_SRC % "drt_customer_stats"
+    return [
+        row("passenger", "drt_rides_final_iteration", rides, "trips", src),
+        row("passenger", "drt_rejections_final_iteration", rej, "requests", src),
+        row("passenger", "drt_rejection_rate_final_iteration", rej / max(1, rides + rej),
+            "share", src + "; all rejections incl. outside_drt_service_window"),
+        row("passenger", "wait_mean_final_iteration", float(last["wait_average"]), "s", src),
+        row("passenger", "wait_median_final_iteration", float(last["wait_median"]), "s", src),
+    ]
 
 
 def extract(run_dir, prefix, fleet_file=None, recon=None, modular=False,
@@ -409,13 +514,15 @@ def extract(run_dir, prefix, fleet_file=None, recon=None, modular=False,
         return run_dir / (prefix + suffix)
 
     def plateau(*rs):
-        return [_plateau(r, win) for r in rs]
+        return [coverage.mark(r, win) for r in rs]
 
     rows = []
 
-    cs, win = coverage.plateau_mean(pd.read_csv(p(".drt_customer_stats_drt.csv"), sep=";"),
-                                    plateau_first, plateau_last)
+    cs_df = pd.read_csv(p(".drt_customer_stats_drt.csv"), sep=";")
+    cs, win = coverage.plateau_mean(cs_df, plateau_first, plateau_last)
+    cs_win = win
     rows += _plateau_window_rows(win, plateau_first, plateau_last)
+    averaged = win is not None and win.reached and win.n > 1
     rides, rejections = coverage.number(cs["rides"]), coverage.number(cs["rejections"])
     rows += plateau(
         row("passenger", "drt_rides", rides, "trips", "drt_customer_stats"),
@@ -423,8 +530,10 @@ def extract(run_dir, prefix, fleet_file=None, recon=None, modular=False,
         row("passenger", "drt_rejection_rate",
             rejections / max(1, rides + rejections), "share", _REJECTION_RATE_SRC),
         row("passenger", "wait_mean", float(cs["wait_average"]), "s", "drt_customer_stats"),
-        row("passenger", "wait_median", float(cs["wait_median"]), "s", "drt_customer_stats"),
-        row("passenger", "wait_p95", float(cs["wait_p95"]), "s", "drt_customer_stats"),
+        row("passenger", "wait_median", float(cs["wait_median"]), "s",
+            "drt_customer_stats" + (_MEAN_OF % "medians" if averaged else "")),
+        row("passenger", "wait_p95", float(cs["wait_p95"]), "s",
+            "drt_customer_stats" + (_MEAN_OF % "p95" if averaged else "")),
         row("passenger", "wait_below_10min",
             float(cs["percentage_WT_below_10"]) / 100.0, "share", "drt_customer_stats"),
         row("passenger", "wait_below_15min",
@@ -442,11 +551,13 @@ def extract(run_dir, prefix, fleet_file=None, recon=None, modular=False,
         rows += plateau(row("passenger", "drt_trip_distance_mean",
                             float(cs["distance_m_mean"]) / 1000.0,
                             "km", "drt_customer_stats"))
-    rows += _window_rejection_rows(run_dir, prefix, rides, rejections, plateau_first, plateau_last)
-    rows += _walk_fallback_rows(run_dir, prefix, plateau_first, plateau_last)
+    if win is not None and win.reached:
+        rows += _customer_twins(coverage.final_row(cs_df))
+    rows += _window_rejection_rows(run_dir, prefix, rides, rejections, cs_win, plateau_first,
+                                   plateau_last)
 
-    vs, win = coverage.plateau_mean(pd.read_csv(p(".drt_vehicle_stats_drt.csv"), sep=";"),
-                                    plateau_first, plateau_last)
+    vs_df = pd.read_csv(p(".drt_vehicle_stats_drt.csv"), sep=";")
+    vs, win = coverage.plateau_mean(vs_df, plateau_first, plateau_last)
     rows += plateau(
         row("system", "drt_vehicles", coverage.number(vs["vehicles"]), "vehicles",
             "drt_vehicle_stats"),
@@ -456,7 +567,17 @@ def extract(run_dir, prefix, fleet_file=None, recon=None, modular=False,
             float(vs["totalPassengerDistanceTraveled"]) / 1000.0, "km", "drt_vehicle_stats"),
         row("system", "drt_dp_over_dt", float(vs["d_p/d_t"]), "ratio", "drt_vehicle_stats"),
     )
-    rows += _homing_residual_rows(run_dir, float(vs["totalDistance"]) / 1000.0)
+    km_final = float(vs["totalDistance"]) / 1000.0
+    if win is not None and win.reached:
+        vs_last = coverage.final_row(vs_df)
+        km_final = float(vs_last["totalDistance"]) / 1000.0
+        rows += [
+            row("system", "drt_vehicles_final_iteration", coverage.number(vs_last["vehicles"]),
+                "vehicles", _TWIN_SRC % "drt_vehicle_stats"),
+            row("system", "drt_vehicle_km_final_iteration", km_final, "km",
+                _TWIN_SRC % "drt_vehicle_stats totalDistance"),
+        ]
+    rows += _homing_residual_rows(run_dir, km_final)
 
     sh, win = coverage.plateau_mean(pd.read_csv(p(".drt_sharing_metrics_drt.csv"), sep=";"),
                                     plateau_first, plateau_last)
@@ -467,6 +588,8 @@ def extract(run_dir, prefix, fleet_file=None, recon=None, modular=False,
 
     trips = pd.read_csv(p(".output_trips.csv.gz"), sep=";")
     rows += _modal_share_rows(trips, p(".modestats.csv"), plateau_first, plateau_last)
+    rows += _planned_mode_share_rows(p(".modestats.csv"), plateau_first, plateau_last)
+    rows += _walk_fallback_rows(run_dir, prefix, trips)
 
     drt_trips = trips[trips["modes"].str.contains("drt", na=False)]
     feeder = drt_trips["modes"].str.contains("pt", na=False)

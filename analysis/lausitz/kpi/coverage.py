@@ -11,16 +11,23 @@ Every row of kpis_long.csv carries one of two coverage values:
   event-based KPI (the events are written for the last iteration only: revenues, service
   peak, vehicle-time reconstruction, emissions, parcel counts), every output file of the
   last iteration (output_trips/legs, carriers, final-iteration handler snapshots such as
-  modular_tour_stats.csv and shareduse_channel_stats.csv), the preprocessing provenance
-  (iteration-invariant, so trivially the last iteration's value) and every value derived
-  from at least one non-plateau input (cost model, drt_vehicle_km_incl_homing_residual).
+  modular_tour_stats.csv and shareduse_channel_stats.csv) and the preprocessing provenance
+  (iteration-invariant, so trivially the last iteration's value).
+
+One basis per value (fix round 1, review I1): a value derived from other KPIs uses ONE
+basis. Hours and energy exist only for the last iteration, so the cost model and
+drt_vehicle_km_incl_homing_residual read the final-iteration TWINS of the plateau
+statistics (`<name>_final_iteration`, the last row of the same CSV), never the plateau
+means. The twins also give the comparison page a like-for-like basis.
 
 The window actually used is the second column, ``coverage_window``: ``"a-b"`` for a
 plateau row (the first and last iteration present in the file inside the requested
-window), the final iteration number for a final_iteration row. A run that does not reach
-the requested window (smokes with maxIter=3, v1 runs with 150 iterations) falls back to
-its final iteration alone (``"150-150"``) -- the value is then exactly the last-row value
-the extractors published before C10a -- and ``meta/plateau_window`` says so.
+window), the final iteration number for a final_iteration row. A run that ends before the
+window starts (smokes with maxIter=3, v1 runs with 150 iterations) has no plateau: its
+per-iteration KPIs are the last row and are labelled ``final_iteration`` (review M2).
+``meta/plateau_window`` flags every window that deviates from the requested one: no
+plateau, a partial window, a run continuing after it, gaps inside it and duplicate
+iteration rows (a resumed run appending to the CSVs; the last row per iteration is kept).
 
 `COVERAGE` is the single KPI -> coverage table. `coverage_of` raises for a KPI it does not
 know: the KPI suite checks every row of the fixture builds and every literal KPI name in
@@ -49,8 +56,15 @@ COVERAGE = {
     # rejections split by the operating window (drt_service_window_stats, per iteration)
     "drt_rejections_outside_window": _P, "drt_rejections_excl_window": _P,
     "drt_rejection_rate_excl_window": _P,
-    # passenger walk fallbacks under drtStops=virtual (drt_stop_access_fallbacks, per iteration)
-    "pax_walk_fallback_beyond_radius": _P, "pax_walk_fallback_same_stop": _P,
+    # final-iteration twins of the plateau statistics (last row; one basis for derived values)
+    "drt_rides_final_iteration": _F, "drt_rejections_final_iteration": _F,
+    "drt_rejection_rate_final_iteration": _F, "wait_mean_final_iteration": _F,
+    "wait_median_final_iteration": _F, "drt_vehicles_final_iteration": _F,
+    "drt_vehicle_km_final_iteration": _F,
+    # passenger walk fallbacks: trips held in the final plans (output_trips) and the Java
+    # routing counter as a whole-run sum (drt_stop_access_fallbacks; window = its iterations)
+    "pax_walk_fallback_trips": _F,
+    "pax_walk_fallback_routings_beyond_radius": _F, "pax_walk_fallback_routings_same_stop": _F,
     # --- drt_vehicle_stats / drt_sharing_metrics (per iteration) ------------------------
     "drt_vehicles": _P, "drt_vehicle_km": _P, "drt_empty_ratio": _P,
     "drt_passenger_km": _P, "drt_dp_over_dt": _P,
@@ -149,6 +163,7 @@ COVERAGE = {
     "service_profile_unknown_task_hours": _F, "service_profile_no_windows": _F,
     "parcel_contaminated_kpis": _F,
     "drt_off_control": _F, "background_traffic": _F, "retimer_repairs_unavailable": _F,
+    "window_rejection_split_unavailable": _F,
     # describes the plateau window itself (requested vs used) -> plateau, with that window
     "plateau_window": _P,
 }
@@ -156,6 +171,7 @@ COVERAGE = {
 #: Name prefixes of KPI families whose members are run-specific (modes, districts, sites,
 #: price bands, profile categories). Checked after the exact table.
 PREFIX_COVERAGE = (
+    ("planned_mode_share_", _P),     # modestats (per iteration), incl. parcel persons
     ("modal_share_", _F),            # output_trips; the modestats fallback overrides to plateau
     ("district_parcels_", _F), ("district_segments_", _F),
     ("peak_concurrent_swaps_", _F),
@@ -215,31 +231,90 @@ def resolve(r, final_iteration):
         raise ValueError("invalid coverage %r for %s" % (cov, r["kpi_name"]))
     win = r.get(WINDOW_KEY)
     if win is None:
-        win = str(final_iteration) if (cov == FINAL_ITERATION and final_iteration is not None) else ""
+        known = cov == FINAL_ITERATION and final_iteration is not None
+        win = str(final_iteration) if known else ""
     return cov, str(win)
 
 
 # --------------------------------------------------------------------------- plateau window
 
-def plateau_rows(df, first=PLATEAU_FIRST, last=PLATEAU_LAST):
-    """(rows inside the window, (a, b)) of a per-iteration statistics frame.
+class Window:
+    """The plateau window one per-iteration CSV actually provided.
 
-    The window clips to the iterations present: rows with first <= iteration <= last, and
-    (a, b) = the first and last of them. A run that has none (it ends before `first`) gets
-    its final iteration alone. A frame without an `iteration` column (never written by
-    MATSim, only by reduced fixtures) is treated as one final row: (last row, None)."""
+    `first`/`last`: requested. `a`/`b`: first and last iteration inside it (None when the
+    run has none there). `final`: the CSV's last iteration. `n`: rows averaged.
+    `duplicates`: iteration rows dropped because the iteration occurred again later."""
+
+    def __init__(self, first, last, a, b, final, n, duplicates):
+        self.first, self.last, self.a, self.b = first, last, a, b
+        self.final, self.n, self.duplicates = final, n, duplicates
+
+    @property
+    def reached(self):
+        return self.a is not None
+
+    @property
+    def gaps(self):
+        return self.reached and self.n != self.b - self.a + 1
+
+    @property
+    def coverage(self):
+        return PLATEAU if self.reached else FINAL_ITERATION
+
+    @property
+    def text(self):
+        return ("%d-%d" % (self.a, self.b)) if self.reached else str(self.final)
+
+    def same_rows(self, other):
+        return (other is not None and (self.a, self.b, self.n, self.final)
+                == (other.a, other.b, other.n, other.final))
+
+    def deviations(self):
+        """Why the window differs from the requested one ([] = exactly as requested)."""
+        out = []
+        if not self.reached:
+            out.append("the run ends at iteration %d, before the window starts: no plateau, "
+                       "the last row is used (final_iteration)" % self.final)
+        elif (self.a, self.b) != (self.first, self.last):
+            out.append("partial window: used %d-%d" % (self.a, self.b))
+        if self.reached and self.final > self.last:
+            out.append("the run continues to iteration %d after the window" % self.final)
+        if self.gaps:
+            out.append("%d of %d iterations present inside %d-%d"
+                       % (self.n, self.b - self.a + 1, self.a, self.b))
+        if self.duplicates:
+            out.append("%d duplicate iteration rows dropped (resumed run? the last row per "
+                       "iteration is kept)" % self.duplicates)
+        return out
+
+
+def _dedup(df):
+    it = df["iteration"].astype(int)
+    keep = ~it.duplicated(keep="last")
+    return df[keep], int((~keep).sum())
+
+
+def plateau_rows(df, first=PLATEAU_FIRST, last=PLATEAU_LAST):
+    """(rows inside the window, Window) of a per-iteration statistics frame.
+
+    Duplicate iterations keep their last row. The window clips to the iterations present;
+    a run that has none there gets its final iteration alone, with Window.reached False.
+    A frame without an `iteration` column (never written by MATSim, only by reduced
+    fixtures) is treated as one final row: (last row, None)."""
     if "iteration" not in df.columns:
         return df.tail(1), None
+    df, dups = _dedup(df)
     it = df["iteration"].astype(int)
+    final = int(it.max())
     sel = df[(it >= first) & (it <= last)]
     if sel.empty:
-        sel = df[it == it.max()]
+        return df[it == final], Window(first, last, None, None, final, 1, dups)
     used = sel["iteration"].astype(int)
-    return sel, (int(used.min()), int(used.max()))
+    return sel, Window(first, last, int(used.min()), int(used.max()), final, len(sel), dups)
 
 
 def plateau_mean(df, first=PLATEAU_FIRST, last=PLATEAU_LAST):
-    """(values, (a, b)): the column means over the window rows.
+    """(values, Window): the column means over the window rows.
 
     One row in the window -> that row unchanged (ints stay ints, so a run that does not
     reach the window publishes byte-identical values to the old last-row read)."""
@@ -249,9 +324,29 @@ def plateau_mean(df, first=PLATEAU_FIRST, last=PLATEAU_LAST):
     return sel.mean(numeric_only=True), win
 
 
+def final_row(df):
+    """The last iteration's row (duplicates: the last one) -- the final-iteration twin."""
+    if "iteration" not in df.columns:
+        return df.iloc[-1]
+    df, _ = _dedup(df)
+    it = df["iteration"].astype(int)
+    return df[it == it.max()].iloc[-1]
+
+
+def mark(r, win):
+    """Set coverage + window of one row from the Window its value came from (mutates).
+    win None (CSV without an iteration column) -> final_iteration, writer's window."""
+    if win is None:
+        r[COVERAGE_KEY] = FINAL_ITERATION
+        return r
+    r[COVERAGE_KEY] = win.coverage
+    r[WINDOW_KEY] = win.text
+    return r
+
+
 def window_text(win):
-    """"a-b" for the coverage_window column; None (no iteration column) -> None."""
-    return None if win is None else "%d-%d" % win
+    """"a-b" (plateau) or "N" (no plateau) for the coverage_window column; None -> None."""
+    return None if win is None else win.text
 
 
 def number(v):

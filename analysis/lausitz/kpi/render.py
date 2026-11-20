@@ -238,13 +238,51 @@ RESIDUAL_NOT_AVAILABLE = "Restweg nicht verfügbar"
 VEHICLE_KM_PLAIN_TITLE = "DRT-Fahrzeug-km"
 
 
-def vehicle_km_headline(kpis):
-    """(km, includes_residual): drt_vehicle_km_incl_homing_residual when present and finite, else
-    (drt_vehicle_km, False); (None, False) without either row."""
+#: Suffix of the final-iteration twins of plateau statistics (extract_drt, C10a fix round 1).
+FINAL_TWIN_SUFFIX = "_final_iteration"
+
+
+def vehicle_km_headline_row(kpis):
+    """(km, includes_residual, kpi_name) of the vehicle-km HEADLINE, on ONE basis: the final
+    iteration (C10a fix round 1, review I1). drt_vehicle_km_incl_homing_residual (final-
+    iteration km + residual) when present and finite; else the final-iteration twin
+    drt_vehicle_km_final_iteration; else drt_vehicle_km (then final_iteration anyway, or a
+    CSV without twins -- its marker says which). (None, False, None) without a row."""
     incl = _kpi(kpis, VEHICLE_KM_INCL_RESIDUAL)
     if incl is not None and incl == incl:
-        return incl, True
-    return _kpi(kpis, "drt_vehicle_km"), False
+        return incl, True, VEHICLE_KM_INCL_RESIDUAL
+    twin = _kpi(kpis, "drt_vehicle_km" + FINAL_TWIN_SUFFIX)
+    if twin is not None:
+        return twin, False, "drt_vehicle_km" + FINAL_TWIN_SUFFIX
+    v = _kpi(kpis, "drt_vehicle_km")
+    return v, False, ("drt_vehicle_km" if v is not None else None)
+
+
+def vehicle_km_headline(kpis):
+    """(km, includes_residual) -- see vehicle_km_headline_row."""
+    v, incl, _name = vehicle_km_headline_row(kpis)
+    return v, incl
+
+
+def _coverage_of_row(kpis, name):
+    """The `coverage` column of a KPI row ("" when absent or the CSV predates it)."""
+    if kpis.empty or "coverage" not in kpis.columns:
+        return ""
+    m = kpis[kpis["kpi_name"] == name]
+    if not len(m) or pd.isna(m.iloc[0]["coverage"]):
+        return ""
+    return str(m.iloc[0]["coverage"])
+
+
+def headline_value(kpis, name, final_basis=False):
+    """(value, coverage marker) of one headline KPI. `final_basis`: the like-for-like
+    final-iteration value -- the canonical row when it already is final_iteration, else its
+    `<name>_final_iteration` twin; (None, "") when the run has neither (review I3)."""
+    if not final_basis or _coverage_of_row(kpis, name) != coverage.PLATEAU:
+        return _kpi(kpis, name), coverage_label(kpis, name)
+    twin = name + FINAL_TWIN_SUFFIX
+    v = _kpi(kpis, twin)
+    return (v, coverage_label(kpis, twin)) if v is not None else (None, "")
 
 
 #: E5: door==1 / locker==0 is true BY CONSTRUCTION in this study phase (no
@@ -804,17 +842,26 @@ def render_comparison_page(runs, title, config_checks=None):
     for idx, (name, label, scale, unit) in enumerate(HEADLINE_KPIS):
         labels, values, slots = [], [], []
         any_residual = False
+        # C10a fix round 1 (review I3): one basis per chart. When the runs' rows differ in
+        # coverage (1c pax-only = final iteration, Baseline/1d = plateau), every run is shown
+        # on the final-iteration basis (its twin); every bar label names its basis.
+        covs = {_coverage_of_row(r["data"].kpis, name) for r in runs
+                if _kpi(r["data"].kpis, name) is not None}
+        final_basis = len(covs - {""}) > 1
         for i, r in enumerate(runs):
             run_label = r["label"]
             if name == "drt_vehicle_km":
-                v, with_residual = vehicle_km_headline(r["data"].kpis)
+                v, with_residual, vname = vehicle_km_headline_row(r["data"].kpis)
+                cov = coverage_label(r["data"].kpis, vname) if vname else ""
                 any_residual = any_residual or (v is not None and with_residual)
                 if v is not None and not with_residual:
                     run_label += " (" + RESIDUAL_NOT_AVAILABLE + ")"
             else:
-                v = _kpi(r["data"].kpis, name)
+                v, cov = headline_value(r["data"].kpis, name, final_basis)
             if v is None:
                 continue
+            if cov:
+                run_label += " \u00b7 " + cov
             labels.append(run_label)
             values.append(round(v * scale, 3))
             slots.append(_slot(r, i))

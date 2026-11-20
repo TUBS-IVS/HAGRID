@@ -198,7 +198,8 @@ def _retimer_rows(run_dir, prefix):
     import carriers_parse
     import run_paths
     candidates = [
-        run_paths.hagrid_output_dir(run_dir, prefix) / "carriers" / (prefix + "_lmd_carriers_routed.xml"),
+        (run_paths.hagrid_output_dir(run_dir, prefix) / "carriers"
+         / (prefix + "_lmd_carriers_routed.xml")),
         Path(run_dir) / (prefix + ".output_carriers.xml.gz"),
     ]
     misses = []
@@ -212,9 +213,49 @@ def _retimer_rows(run_dir, prefix):
             misses.append(cand.name + " (" + type(e).__name__ + ")")
             continue
         total = sum(carriers_parse.attr_int(c.attrs, RETIMER_REPAIRS_ATTRIBUTE) for c in carriers)
-        return [row("freight", "retimer_repairs", total, "tours",
-                    "carrier attribute " + RETIMER_REPAIRS_ATTRIBUTE + " summed over " + cand.name
-                    + " (absent = 0): shifted LMD tours the retimer moved to a new departure "
-                    "after the re-route check (check exists since lausitz-v2 C6)")]
+        src = ("carrier attribute " + RETIMER_REPAIRS_ATTRIBUTE + " summed over " + cand.name
+               + " (absent = 0): shifted LMD tours the retimer moved to a new departure after "
+               "the re-route check")
+        checked, why = _retimer_check_present(run_dir)
+        if checked is False:
+            # review M4: no repair check existed -> n/a, never a measured-looking 0
+            return [row("freight", "retimer_repairs", float("nan"), "tours",
+                        "n/a: routed before the repair check (lausitz-v2 C6, "
+                        + RETIMER_CHECK_COMMIT + "): " + why)]
+        if checked is None:
+            src += ("; 0 = keine Reparatur oder vor C6 geroutet (" + why
+                    + ": cannot tell whether the run had the C6 repair check)")
+        return [row("freight", "retimer_repairs", total, "tours", src)]
     return [row("meta", "retimer_repairs_unavailable", 1, "flag",
                 "no readable routed carriers XML: " + "; ".join(misses))]
+
+
+#: The commit that introduced the retimer's re-route check and the attribute (Task C6).
+RETIMER_CHECK_COMMIT = "5b1171a"
+
+
+def _retimer_check_present(run_dir):
+    """(True | False | None, reason): does the run's code contain the C6 repair check?
+    Decided from run_metadata `code_commit` with `git merge-base --is-ancestor` in the
+    repository this module lives in. None when the metadata has no commit ("unknown", older
+    writers) or git cannot answer (no git, commit not in the local history)."""
+    import re
+    import subprocess
+    from run_meta import read_metadata_json
+    try:
+        commit = str((read_metadata_json(run_dir) or {}).get("code_commit") or "")
+    except Exception:  # noqa: BLE001 - a label must not abort the build
+        commit = ""
+    if not re.fullmatch(r"[0-9a-f]{7,40}", commit):
+        return None, "run_metadata code_commit " + (repr(commit) if commit else "missing")
+    try:
+        rc = subprocess.run(["git", "merge-base", "--is-ancestor", RETIMER_CHECK_COMMIT, commit],
+                            cwd=str(Path(__file__).resolve().parent), capture_output=True,
+                            timeout=20).returncode
+    except Exception as e:  # noqa: BLE001
+        return None, "git not usable (" + type(e).__name__ + ")"
+    if rc == 0:
+        return True, "code_commit " + commit[:10] + " contains " + RETIMER_CHECK_COMMIT
+    if rc == 1:
+        return False, "code_commit " + commit[:10] + " predates " + RETIMER_CHECK_COMMIT
+    return None, "code_commit " + commit[:10] + " unknown to the local git history"

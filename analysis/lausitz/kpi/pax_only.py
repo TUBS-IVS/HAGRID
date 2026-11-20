@@ -104,6 +104,12 @@ UNCORRECTABLE = (
     "drt_rejections_outside_window",
     "drt_rejections_excl_window",
     "drt_rejection_rate_excl_window",
+    # C10a fix round 1: final-iteration twins of the stock drt_customer_stats rows
+    "drt_rides_final_iteration",
+    "drt_rejections_final_iteration",
+    "drt_rejection_rate_final_iteration",
+    "wait_mean_final_iteration",
+    "wait_median_final_iteration",
 )
 
 #: Name of the meta provenance row `apply_overrides` appends when any pax-only
