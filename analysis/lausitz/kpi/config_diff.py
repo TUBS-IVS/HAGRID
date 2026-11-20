@@ -13,6 +13,7 @@ Run-tag substrings and machine-specific path prefixes are normalised away, so on
 parameter differences remain. Exit code 1 if any substantive difference is found.
 """
 import argparse
+import gzip
 import re
 import sys
 
@@ -41,8 +42,10 @@ COSMETIC = ('controller/outputDirectory',)
 
 
 def params(path):
-    """Map 'module/parameterset/param' -> list of normalised values."""
-    with open(path, encoding='utf-8', errors='replace') as fh:
+    """Map 'module/parameterset/param' -> list of normalised values. A path ending in .gz is
+    read gzip-compressed."""
+    opener = gzip.open if str(path).endswith('.gz') else open
+    with opener(path, 'rt', encoding='utf-8', errors='replace') as fh:
         text = fh.read()
     out, stack = {}, []
     for m in NODE_RE.finditer(text):

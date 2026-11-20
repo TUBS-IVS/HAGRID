@@ -223,6 +223,14 @@ public class HAGRIDSimulationConfig {
      */
     private final String backgroundTraffic;
 
+    /**
+     * Key {@code drtOff} (spec 2026-11-17 section 4.11, Teilplan C task C9), {@code drt_baseline} only: the
+     * control arm without DRT (no DRT mode, no DRT feeder, no fleet file, drt not in mode choice; pt fares,
+     * scoring, population, background traffic and the Baseline freight unchanged). Default false = the state
+     * before the key.
+     */
+    private final boolean drtOff;
+
     /** SHA-256 of the loaded change-event file and the C2 {@code bg_version}; set by the runner, null when off. */
     private String backgroundTrafficNceSha256 = null;
     private String backgroundTrafficBgVersion = null;
@@ -1001,7 +1009,8 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the key {@code backgroundTraffic} (spec 2026-11-17 section 4.10, Teilplan C task C3).
+     * Adds the key {@code backgroundTraffic} (spec 2026-11-17 section 4.10, Teilplan C task C3); {@code drtOff}
+     * off.
      *
      * @param backgroundTraffic {@code backgroundTraffic}: output directory of the C2 extractor, or empty /
      *                          null (default, off)
@@ -1023,6 +1032,72 @@ public class HAGRIDSimulationConfig {
                           String drtStops, double drtPaxMaxWalkM,
                           String chiGateForm, String depotLoading, String modularDispatch,
                           String backgroundTraffic) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpenS, drtLastPickupS,
+                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, backgroundTraffic, false);
+    }
+
+    /**
+     * Fullest form: adds the key {@code drtOff} (spec 2026-11-17 section 4.11, Teilplan C task C9).
+     *
+     * @param drtOff {@code drtOff}: true = control arm without DRT ({@code drt_baseline}, fleet 0, every DRT-only
+     *               value at its default); false (default) = the state before the key
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
+                          boolean rideCongested, boolean accessEgressNative, boolean ptBus,
+                          String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
+                          boolean parcelFareExempt, String paxStopTimes,
+                          double drtMaxDetourAlpha, double drtMaxAbsoluteDetourS, double drtMaxPickupDelayS,
+                          double drtRequestOpenS, double drtLastPickupS,
+                          String drtStops, double drtPaxMaxWalkM,
+                          String chiGateForm, String depotLoading, String modularDispatch,
+                          String backgroundTraffic, boolean drtOff) {
+        if (drtOff) {
+            // The parser rejects the keys themselves (SimulationRunnerUtils.parseScenario); this guards a
+            // programmatic config: every DRT-only value must be its default, or it would be recorded without
+            // effect (or hit a DRT group that does not exist).
+            boolean baseline;
+            try {
+                baseline = HagridConfig.Scenario.valueOf(concept.toUpperCase()) == HagridConfig.Scenario.DRT_BASELINE;
+            } catch (IllegalArgumentException | NullPointerException ex) {
+                baseline = false;
+            }
+            List<String> bad = new ArrayList<>();
+            if (!baseline) bad.add("concept=" + concept + " (drt_baseline only)");
+            if (fleetSize != 0) bad.add("fleetSize=" + fleetSize + " (must be 0)");
+            if (!"pt".equals(drtFare)) bad.add("drtFare=" + drtFare);
+            if (drtAscOffset != 0.0) bad.add("drtAscOffset=" + drtAscOffset);
+            if (parcelFareExempt) bad.add("parcelFareExempt=true");
+            if (!"legacy".equals(paxStopTimes)) bad.add("paxStopTimes=" + paxStopTimes);
+            if (drtMaxDetourAlpha != 0.0) bad.add("drtMaxDetourAlpha=" + drtMaxDetourAlpha);
+            if (drtMaxAbsoluteDetourS != 0.0) bad.add("drtMaxAbsoluteDetourS=" + drtMaxAbsoluteDetourS);
+            if (drtMaxPickupDelayS != hagrid.lausitz.drt.DrtConfigComposer.PICKUP_DELAY_OFF) {
+                bad.add("drtMaxPickupDelayS=" + drtMaxPickupDelayS);
+            }
+            if (hagrid.lausitz.drt.ServiceWindow.isOn(drtLastPickupS) || drtRequestOpenS != 0.0) {
+                bad.add("drtRequestOpen/drtLastPickup=" + drtRequestOpenS + "/" + drtLastPickupS);
+            }
+            if (!"door".equals(drtStops)) bad.add("drtStops=" + drtStops);
+            if (!bad.isEmpty()) {
+                throw new IllegalArgumentException("drtOff=true (control run without DRT) does not go with "
+                        + String.join(", ", bad));
+            }
+        }
+        this.drtOff = drtOff;
         this.backgroundTraffic = backgroundTraffic == null ? "" : backgroundTraffic.trim();
         this.modularDispatch = hagrid.lausitz.modular.ModularDispatchMode.fromKey(modularDispatch).key();
         this.chiGateForm = hagrid.lausitz.shareduse.ChiGateForm.fromKey(chiGateForm).key();
@@ -1465,6 +1540,11 @@ public class HAGRIDSimulationConfig {
     /** Key {@code modularDispatch}: {@code legacy} (default) or {@code v2} (canonical spelling). */
     public String getModularDispatch() {
         return modularDispatch;
+    }
+
+    /** Key {@code drtOff}: true = control run without DRT ({@code drt_baseline} only); false (default). */
+    public boolean isDrtOff() {
+        return drtOff;
     }
 
     /** Key {@code backgroundTraffic}: the C2 output directory, or empty (default, off). */
@@ -1920,7 +2000,9 @@ public class HAGRIDSimulationConfig {
         if (isDrtScenario()) {
             checkFile(Path.of(getDrtNetworkClipped()), "DRT network (clipped)", missing);
             checkFile(Path.of(getPassengerPlansClipped()), "Passenger plans (clipped)", missing);
-            checkFile(Path.of(getDrtFleetFile()), "DRT fleet file", missing);
+            if (!drtOff) {   // drtOff: no fleet, PrepareLausitzDrtInputs writes no fleet file
+                checkFile(Path.of(getDrtFleetFile()), "DRT fleet file", missing);
+            }
             if (isVirtualStops()) {
                 checkFile(Path.of(getDrtStopsFile()), "virtual DRT stops (drtStops=virtual)", missing);
             }

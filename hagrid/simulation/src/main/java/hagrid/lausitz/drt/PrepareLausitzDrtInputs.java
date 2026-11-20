@@ -64,7 +64,8 @@ public final class PrepareLausitzDrtInputs {
             LausitzDrtPreprocessor.run(cfg);
             LOG.info("[{}] DRT network   -> {}", cfg.getRunId(), cfg.getDrtNetworkClipped());
             LOG.info("[{}] Pax plans     -> {}", cfg.getRunId(), cfg.getPassengerPlansClipped());
-            LOG.info("[{}] Fleet file    -> {}", cfg.getRunId(), cfg.getDrtFleetFile());
+            LOG.info("[{}] Fleet file    -> {}", cfg.getRunId(),
+                    cfg.isDrtOff() ? "(none, drtOff)" : cfg.getDrtFleetFile());
         }
     }
 }

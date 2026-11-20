@@ -84,7 +84,12 @@ public final class RunMetadataWriter {
         m.put("matsim_iterations", cfg.getMaxIterations());
         m.put("jsprit_iterations", cfg.getJspritIterations());
         m.put("fleet_size", cfg.isDrtScenario() ? cfg.getFleetSize() : null);
-        m.put("drt_threads", cfg.isDrtScenario() ? cfg.getDrtThreads() : null);
+        // drtOff (spec 2026-11-17 section 4.11, Teilplan C task C9): the control run without DRT. Every key that
+        // describes the DRT fleet, its optimiser or its fares is null there (`drt` below), so a value never
+        // suggests an effect it did not have; fleet_size stays (0 is what the run had).
+        m.put("drt_off", cfg.isDrtScenario() ? cfg.isDrtOff() : null);
+        boolean drt = cfg.isDrtScenario() && !cfg.isDrtOff();
+        m.put("drt_threads", drt ? cfg.getDrtThreads() : null);
         // Model-fidelity switches DRT-02/DRT-03/DRT-04 act on the passenger population of the DRT
         // concepts only (parseScenario rejects them elsewhere); null on any other concept, so a
         // programmatic config can never record "true" for a switch that had no effect. Plus the
@@ -96,23 +101,23 @@ public final class RunMetadataWriter {
         m.put("pt_bus", cfg.isDrtScenario() ? cfg.isPtBus() : null);
         // Lausitz v2 fares (spec 2026-11-17 section 4.2, KPI-04); the surcharge only where tariff B
         // charged it, so a value never suggests an effect it did not have.
-        m.put("drt_fare", cfg.isDrtScenario() ? cfg.getDrtFare() : null);
+        m.put("drt_fare", drt ? cfg.getDrtFare() : null);
         m.put("drt_fare_b_surcharge_eur",
-                cfg.isDrtScenario() && cfg.getDrtFare().equals("B") ? cfg.getDrtFareBSurchargeEur() : null);
-        m.put("drt_asc_offset", cfg.isDrtScenario() ? cfg.getDrtAscOffset() : null);
-        m.put("parcel_fare_exempt", cfg.isDrtScenario() ? cfg.isParcelFareExempt() : null);
+                drt && cfg.getDrtFare().equals("B") ? cfg.getDrtFareBSurchargeEur() : null);
+        m.put("drt_asc_offset", drt ? cfg.getDrtAscOffset() : null);
+        m.put("parcel_fare_exempt", drt ? cfg.isParcelFareExempt() : null);
         // passenger stop times (spec 2026-11-17 section 4.4): legacy = 60 s, harmann = 28/18 s
-        m.put("pax_stop_times", cfg.isDrtScenario() ? cfg.getPaxStopTimes() : null);
+        m.put("pax_stop_times", drt ? cfg.getPaxStopTimes() : null);
         // passenger detour limit (spec 2026-11-17 section 4.12): 0 = off; parcels keep the default set
-        m.put("drt_max_detour_alpha", cfg.isDrtScenario() ? cfg.getDrtMaxDetourAlpha() : null);
-        m.put("drt_max_absolute_detour_s", cfg.isDrtScenario() ? cfg.getDrtMaxAbsoluteDetourS() : null);
+        m.put("drt_max_detour_alpha", drt ? cfg.getDrtMaxDetourAlpha() : null);
+        m.put("drt_max_absolute_detour_s", drt ? cfg.getDrtMaxAbsoluteDetourS() : null);
         // passenger pickup-delay bound: null when off (+Infinity, not valid JSON) or non-DRT
-        m.put("drt_max_pickup_delay_s", cfg.isDrtScenario() && Double.isFinite(cfg.getDrtMaxPickupDelayS())
+        m.put("drt_max_pickup_delay_s", drt && Double.isFinite(cfg.getDrtMaxPickupDelayS())
                 ? cfg.getDrtMaxPickupDelayS() : null);
         // stops (spec 2026-11-17 sections 4.3, 4.7): door (default) / virtual; the passenger router radius
         // only with virtual (with door it is the native maxWalkDistance of today, null here)
-        m.put("drt_stops", cfg.isDrtScenario() ? cfg.getDrtStops() : null);
-        m.put("drt_pax_max_walk_m", cfg.isDrtScenario() && Double.isFinite(cfg.getDrtPaxMaxWalkM())
+        m.put("drt_stops", drt ? cfg.getDrtStops() : null);
+        m.put("drt_pax_max_walk_m", drt && Double.isFinite(cfg.getDrtPaxMaxWalkM())
                 ? cfg.getDrtPaxMaxWalkM() : null);
         // background traffic (spec 2026-11-17 section 4.10, Teilplan C task C3): the C2 output directory and
         // what the run loaded from it (SHA-256 of the change-event file, bg_version); null when off or non-DRT
@@ -174,18 +179,18 @@ public final class RunMetadataWriter {
         // Only DRT runs install the return-to-depot rebalancing; null elsewhere.
         // With the DRT operating window (spec 7.2) the run's window: off = ServiceWindow.OFF (the values
         // above), on = rebuilt from the bounds the runner resolved (null if it never did).
-        ServiceWindow.Bounds bounds = cfg.isDrtScenario() && cfg.isServiceWindowOn() ? cfg.getServiceWindowBounds() : null;
-        ServiceWindow window = !cfg.isDrtScenario() ? null
+        ServiceWindow.Bounds bounds = drt && cfg.isServiceWindowOn() ? cfg.getServiceWindowBounds() : null;
+        ServiceWindow window = !drt ? null
                 : !cfg.isServiceWindowOn() ? ServiceWindow.OFF
                 : bounds == null ? null
                 : ServiceWindow.of(cfg, bounds.maxJourneyBoundS(), bounds.returnReserveS());
-        m.put("drt_request_open_s", cfg.isDrtScenario() ? cfg.getDrtRequestOpenS() : null);
-        m.put("drt_last_pickup_s", cfg.isDrtScenario() ? cfg.getDrtLastPickupS() : null);
+        m.put("drt_request_open_s", drt ? cfg.getDrtRequestOpenS() : null);
+        m.put("drt_last_pickup_s", drt ? cfg.getDrtLastPickupS() : null);
         m.put("drt_max_journey_bound_s", bounds == null ? null : bounds.maxJourneyBoundS());
         m.put("drt_return_reserve_s", bounds == null ? null : bounds.returnReserveS());
         m.put("homing_start_s", window == null ? null : window.homingStart());
         m.put("service_end_s", window == null ? null : window.vehicleServiceEnd());
-        m.put("rebalancing_interval_s", cfg.isDrtScenario() ? DrtConfigComposer.REBALANCE_INTERVAL_S : null);
+        m.put("rebalancing_interval_s", drt ? DrtConfigComposer.REBALANCE_INTERVAL_S : null);
         m.put("sim_end_s", simEndS);
         m.put("code_commit", gitHead(new HagridPaths().getPipelineRoot()));
         m.put("jar_sha256", JarFingerprint.ofRunningCode().orElse("none"));

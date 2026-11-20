@@ -115,7 +115,8 @@ public final class LausitzDrtPreprocessor {
      * @param depotCsv       path to the LMD depot CSV ({@code provider;x;y} header, one depot per row)
      * @param drtNetworkOut  output path for the drt-augmented network
      * @param plansOut       output path for the clipped person plans
-     * @param fleetOut       output path for the DVRP fleet file
+     * @param fleetOut       output path for the DVRP fleet file; null = no fleet file at all (runner key
+     *                       {@code drtOff}, the control run without DRT; {@code fleetSize} is then ignored)
      * @param fleetSize      number of DRT vehicles
      * @param capacity       seating capacity per vehicle
      * @param serviceBegin   service-window start (seconds from midnight)
@@ -172,6 +173,11 @@ public final class LausitzDrtPreprocessor {
             ownDepotByStartLink.put(depotLink, depotLink);
         }
         FleetTimes fleetTimes = times.resolve(drtSubNet, area, ownDepotByStartLink);
+        if (fleetOut == null) {
+            // drtOff: network and plans exactly as with DRT (same scenario), but no fleet
+            LOG.info("drtOff: no DRT fleet file written (control run without DRT)");
+            return fleetTimes;
+        }
         DrtFleetGenerator.writeFromDepots(drtSubNet, depots, fleetSize, capacity,
                 fleetTimes.serviceBegin(), fleetTimes.serviceEnd(), Path.of(fleetOut));
         return fleetTimes;
@@ -276,6 +282,11 @@ public final class LausitzDrtPreprocessor {
 
         // Service times of the fleet: one source for the fleet file and the run (ServiceWindow.forRun
         // reads the bounds written to the fingerprint below). Off: (0, 86400) as before the keys.
+        // drtOff (spec 4.11, task C9): no fleet file. A fleet file left by an earlier DRT preparation of the same
+        // run id is removed, so the run directory cannot suggest a fleet the run does not have.
+        if (cfg.isDrtOff() && Files.deleteIfExists(Path.of(cfg.getDrtFleetFile()))) {
+            LOG.info("drtOff: removed the stale DRT fleet file {} of an earlier preparation", cfg.getDrtFleetFile());
+        }
         FleetTimes fleetTimes = run(
                 cfg.getLausitzNetworkRaw(),
                 cfg.getPassengerPlansRaw(),
@@ -283,7 +294,7 @@ public final class LausitzDrtPreprocessor {
                 cfg.getLmdDepotCsv(),
                 cfg.getDrtNetworkClipped(),
                 cfg.getPassengerPlansClipped(),
-                cfg.getDrtFleetFile(),
+                cfg.isDrtOff() ? null : cfg.getDrtFleetFile(),
                 cfg.getLausitzTransitScheduleRaw(),
                 cfg.getLausitzTransitVehiclesRaw(),
                 cfg.getRailScheduleFiltered(),

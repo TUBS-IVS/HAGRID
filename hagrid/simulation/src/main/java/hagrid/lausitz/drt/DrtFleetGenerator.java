@@ -68,7 +68,10 @@ public final class DrtFleetGenerator {
     public static void writeFromDepots(Network net, List<Coord> depotCoords, int fleetSize,
                                        int capacity, double serviceBegin, double serviceEnd, Path out) {
         if (fleetSize < 1) {
-            throw new IllegalArgumentException("fleetSize must be >= 1, got " + fleetSize);
+            // A fleet of 0 is never written: the run without DRT is the runner key drtOff, whose preparation
+            // writes no fleet file at all (LausitzDrtPreprocessor with fleetOut == null).
+            throw new IllegalArgumentException("fleetSize must be >= 1, got " + fleetSize
+                    + " (a run without DRT is drtOff=true, which writes no fleet file)");
         }
         if (depotCoords == null || depotCoords.isEmpty()) {
             throw new IllegalArgumentException("need at least one depot coordinate");

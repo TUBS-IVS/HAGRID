@@ -146,6 +146,42 @@ public final class DrtConfigComposer {
                     multi.getModalElements().stream().map(DrtConfigGroup::getMode).toList());
         }
 
+        composeQsimAndDrtScoring(config);
+
+        // Staging activity + drt scoring/routing params (core helper, not Lausitz-specific).
+        DrtConfigs.adjustMultiModeDrtConfig(multi, config.scoring(), config.routing());
+
+        // Offer drt in mode choice.
+        List<String> modes = new ArrayList<>(List.of(config.subtourModeChoice().getModes()));
+        if (!modes.contains(TransportMode.drt)) {
+            modes.add(TransportMode.drt);
+            config.subtourModeChoice().setModes(modes.toArray(new String[0]));
+        }
+    }
+
+    /**
+     * Runner key {@code drtOff} (spec 2026-11-17 section 4.11, Teilplan C task C9): the non-DRT half of
+     * {@link #composeConfig}, so that the control arm differs from the DRT arm only in the DRT sections. Adds
+     * no dvrp group, no DRT mode and does not offer drt in mode choice; keeps what {@link #composeConfig} sets
+     * outside them - the qsim start-time interpretation, the drt leg-mode scoring params and the
+     * {@code drt interaction} activity params (inert without a drt leg), in the same order - so qsim and
+     * scoring stay identical to the DRT arm.
+     */
+    public static void composeConfigWithoutDrt(Config config) {
+        if (config.getModules().containsKey(MultiModeDrtConfigGroup.GROUP_NAME)
+                || config.getModules().containsKey(DvrpConfigGroup.GROUP_NAME)) {
+            throw new IllegalStateException("drtOff: the config already carries a DRT/DVRP group - the control"
+                    + " run without DRT cannot be composed on top of it");
+        }
+        composeQsimAndDrtScoring(config);
+        // the staging-activity entry of DrtConfigs.adjustMultiModeDrtConfig, for the one mode the DRT arm has
+        DrtConfigGroup stagingOnly = new DrtConfigGroup();
+        stagingOnly.setMode(TransportMode.drt);
+        DrtConfigs.adjustDrtConfig(stagingOnly, config.scoring(), config.routing());
+    }
+
+    /** The qsim and scoring part of {@link #composeConfig}, shared with {@link #composeConfigWithoutDrt}. */
+    private static void composeQsimAndDrtScoring(Config config) {
         // DynAgents need only the start time.
         config.qsim().setSimStarttimeInterpretation(QSimConfigGroup.StarttimeInterpretation.onlyUseStarttime);
 
@@ -161,16 +197,6 @@ public final class DrtConfigComposer {
             }
             drtParams.setMarginalUtilityOfTraveling(-0.0);
             scoring.addModeParams(drtParams);
-        }
-
-        // Staging activity + drt scoring/routing params (core helper, not Lausitz-specific).
-        DrtConfigs.adjustMultiModeDrtConfig(multi, config.scoring(), config.routing());
-
-        // Offer drt in mode choice.
-        List<String> modes = new ArrayList<>(List.of(config.subtourModeChoice().getModes()));
-        if (!modes.contains(TransportMode.drt)) {
-            modes.add(TransportMode.drt);
-            config.subtourModeChoice().setModes(modes.toArray(new String[0]));
         }
     }
 
@@ -530,6 +556,33 @@ public final class DrtConfigComposer {
                     faresComposed, ptScoringPresent);
             return false;
         }
+    }
+
+    /**
+     * Runner key {@code drtOff} (spec 2026-11-17 section 4.11, Teilplan C task C9): the fare half of
+     * {@link #installModules(Controler, DrtFareSettings)} without DVRP, DRT and the rebalancing/homing modules
+     * - the very same {@link #installFares} the DRT arm runs, so pt pays (and is refunded by the daily cap)
+     * exactly as there. The PtAndDrtFareModule and its handler read only the pt fare and pt scoring config,
+     * no DRT group.
+     *
+     * @return as {@link #installFares(Controler, DrtFareSettings)}
+     * @throws IllegalStateException when the config carries a DRT mode or a dvrp group (the control run must
+     *                               be composed with {@link #composeConfigWithoutDrt})
+     */
+    public static boolean installFaresWithoutDrt(Controler controler, DrtFareSettings fares) {
+        return installFaresWithoutDrt(controler.getConfig(), controler::addOverridingModule, fares);
+    }
+
+    /** {@link #installFaresWithoutDrt(Controler, DrtFareSettings)} with the Controler split out (test seam). */
+    static boolean installFaresWithoutDrt(Config config,
+            java.util.function.Consumer<org.matsim.core.controler.AbstractModule> addOverridingModule,
+            DrtFareSettings fares) {
+        if (config.getModules().containsKey(MultiModeDrtConfigGroup.GROUP_NAME)
+                || config.getModules().containsKey(DvrpConfigGroup.GROUP_NAME)) {
+            throw new IllegalStateException("drtOff: fares-only installation on a config with a DRT/DVRP group ("
+                    + config.getModules().keySet() + ") - a run with DRT installs its fares via installModules");
+        }
+        return installFares(config, addOverridingModule, fares);
     }
 
     /**

@@ -163,7 +163,17 @@ public final class SimulationRunnerUtils {
             "accessEgressNative", "ptBus", "drtFare", "drtFareBSurchargeEur", "drtAscOffset",
             "parcelFareExempt", "paxStopTimes", "drtMaxDetourAlpha", "drtMaxAbsoluteDetourS",
             "drtMaxPickupDelayS", "drtRequestOpen", "drtLastPickup", "drtStops", "drtPaxMaxWalkM",
-            "chiGateForm", "depotLoading", "modularDispatch", "backgroundTraffic");
+            "chiGateForm", "depotLoading", "modularDispatch", "backgroundTraffic", "drtOff");
+
+    /**
+     * Keys that act on the DRT fleet, its optimiser or its fares only. With {@code drtOff=true} there is no
+     * DRT, so each of them is rejected when present (any value, the default included) instead of being
+     * recorded without effect. {@code fleetSize} is handled separately (0 is allowed, it is the drtOff default).
+     */
+    static final java.util.List<String> DRT_ONLY_KEYS = java.util.List.of(
+            "drtThreads", "drtFare", "drtFareBSurchargeEur", "drtAscOffset", "parcelFareExempt", "paxStopTimes",
+            "drtMaxDetourAlpha", "drtMaxAbsoluteDetourS", "drtMaxPickupDelayS", "drtRequestOpen", "drtLastPickup",
+            "drtStops", "drtPaxMaxWalkM");
 
     /**
      * The passenger-side switch modules of a DRT run, added right after
@@ -296,6 +306,34 @@ public final class SimulationRunnerUtils {
             throw new IllegalArgumentException("Invalid date (use yyyy-MM-dd): " + map.get("date"), ex);
         }
 
+        // Control arm without DRT (spec 2026-11-17 section 4.11, Teilplan C task C9). Checked before every other
+        // key, so a DRT-only key fails with the drtOff message, not with its own value check.
+        boolean drtOff = bool(map.getOrDefault("drtOff", "false"), "drtOff");
+        if (drtOff) {
+            boolean baseline;
+            try {
+                baseline = hagrid.core.HagridConfig.Scenario.valueOf(concept.toUpperCase())
+                        == hagrid.core.HagridConfig.Scenario.DRT_BASELINE;
+            } catch (IllegalArgumentException ex) {
+                baseline = false;
+            }
+            if (!baseline) {
+                throw new IllegalArgumentException("drtOff=true is only valid with concept=drt_baseline (the control"
+                        + " arm 'same scenario, no DRT'), not with concept '" + concept + "'.");
+            }
+            if (map.getOrDefault("tag", "").isBlank()) {
+                throw new IllegalArgumentException("drtOff=true requires a non-blank tag: the run id is"
+                        + " CONCEPT_date[_tag], so without one the control run would take the DRT Baseline's run id"
+                        + " and output directory (e.g. tag=nodrt).");
+            }
+            for (String key : DRT_ONLY_KEYS) {
+                if (map.containsKey(key)) {
+                    throw new IllegalArgumentException(key + "=" + map.get(key) + " has no effect with drtOff=true:"
+                            + " the control run has no DRT fleet, optimiser or DRT fare. Remove the key.");
+                }
+            }
+        }
+
         int maxIter      = nonNegInt(map.getOrDefault("maxIter", "150"), "maxIter");
         int jspritIter   = positiveInt(map.getOrDefault("jspritIter", "100"), "jspritIter");
         boolean zoneCaching = bool(map.getOrDefault("zoneCaching", "false"), "zoneCaching");
@@ -307,7 +345,16 @@ public final class SimulationRunnerUtils {
 
         StudyArea studyArea = StudyArea.valueOf(
                 map.getOrDefault("studyArea", "HANNOVER").trim().toUpperCase());
-        int fleetSize = positiveInt(map.getOrDefault("fleetSize", "50"), "fleetSize");
+        // fleetSize 0 only with drtOff (its default there); drtOff with a fleet > 0 is rejected.
+        int fleetSize = nonNegInt(map.getOrDefault("fleetSize", drtOff ? "0" : "50"), "fleetSize");
+        if (drtOff && fleetSize != 0) {
+            throw new IllegalArgumentException("fleetSize=" + fleetSize + " has no effect with drtOff=true: the"
+                    + " control run has no DRT fleet. Remove the key (or set fleetSize=0).");
+        }
+        if (!drtOff && fleetSize == 0) {
+            throw new IllegalArgumentException("fleetSize must be positive: 0. A run without DRT is the control arm"
+                    + " drtOff=true (concept=drt_baseline), which writes no fleet file.");
+        }
         // DrtConfigGroup.numberOfThreads. Default 12 = what production got on a 12-core-capped JVM
         // (MATSim's own default is the machine's core count, which made runs machine-dependent).
         int drtThreads = positiveInt(map.getOrDefault("drtThreads",
@@ -625,7 +672,7 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={} backgroundTraffic={}",
+        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={} backgroundTraffic={} drtOff={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
@@ -634,7 +681,7 @@ public final class SimulationRunnerUtils {
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
                 drtStops, Double.isNaN(drtPaxMaxWalkM) ? "(unset)" : drtPaxMaxWalkM, chiGateForm, depotLoading,
-                modularDispatch, backgroundTraffic.isEmpty() ? "(off)" : backgroundTraffic);
+                modularDispatch, backgroundTraffic.isEmpty() ? "(off)" : backgroundTraffic, drtOff);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
@@ -645,7 +692,7 @@ public final class SimulationRunnerUtils {
                 incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
-                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, backgroundTraffic);
+                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, backgroundTraffic, drtOff);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -823,6 +870,25 @@ public final class SimulationRunnerUtils {
             // DRT-03 switch: no-op when off; when on, ride routes on the congested car travel time
             // with the car travel disutility (the two bindings of the native LausitzScenario).
             hagrid.lausitz.simulation.RideCongested.install(controler, cfg);
+            if (cfg.isDrtOff()) {
+                // Control arm without DRT (spec 4.11, task C9): no DVRP/DRT modules, no passenger switch
+                // modules (all at their defaults, the parser rejects them), only the pt fares - the same fare
+                // modules installModules adds, so pt pays and is capped exactly as in the DRT arm.
+                hagrid.lausitz.drt.DrtConfigComposer.installFaresWithoutDrt(controler,
+                        hagrid.lausitz.drt.fare.DrtFareSettings.of(cfg));
+                hagrid.lausitz.simulation.SimEndRecorder simEnd =
+                        hagrid.lausitz.simulation.SimEndRecorder.install(controler);
+                if (carrierModules) {
+                    hagrid.lausitz.freight.FreightRunComposer.installCarrierModules(controler, scenario);
+                }
+                LOG.info("drtOff CONTROL run '{}' without DRT (no DRT fleet, no DRT feeder, drt not in mode"
+                        + " choice){}.", cfg.getRunId(), carrierModules ? " + LMD carriers" : ", no freight");
+                controler.run();
+                logDuration("Simulation '" + cfg.getRunId() + "'", t0);
+                writeRunMetadataSafely(cfg, jspritCache, t0, simEnd);
+                KpiDashboardTrigger.triggerSafely(cfg);
+                return;
+            }
             java.util.List<org.matsim.api.core.v01.Coord> depots =
                     hagrid.lausitz.drt.DrtDepotReader.readCoords(java.nio.file.Path.of(cfg.getLmdDepotCsv()));
             // Service end and homing start have ONE source (audit DRT-01): ServiceWindow.forRun - off,
@@ -1135,7 +1201,8 @@ public final class SimulationRunnerUtils {
               uTurnPenalty   score penalty per U-turn (default 1.0)
               studyArea      HANNOVER or LAUSITZ_HOYERSWERDA (default HANNOVER; Lausitz concepts
                              default to LAUSITZ_HOYERSWERDA)
-              fleetSize      DRT fleet size in vehicles (default 50; only used for DRT concepts)
+              fleetSize      DRT fleet size in vehicles (default 50; only used for DRT concepts;
+                             0 only with drtOff=true, where it is the default)
               seed           MATSim global random seed (default 1337; vary for error-band replicates)
               drtThreads     DRT optimiser thread count, DrtConfigGroup.numberOfThreads (default 12;
                              positive int; runtime setting, not part of the DRT inputs fingerprint)
@@ -1231,6 +1298,16 @@ public final class SimulationRunnerUtils {
                              links. Absent: time-invariant network, jsprit on free flow (the state before
                              the key).
                              Rejected on non-DRT concepts
+              drtOff         true/false (default false) — drt_baseline only: control run without DRT
+                             (same scenario, no DRT): no DRT mode, no DRT feeder to the rail stops
+                             (walk access stays), no fleet file (fleet 0), drt not in mode choice; pt
+                             fares incl. the daily cap, scoring, population, backgroundTraffic, ptBus
+                             and the LMD freight unchanged. Needs a tag; set it for
+                             PrepareLausitzDrtInputs and the run alike. Rejected with fleetSize > 0
+                             and with every DRT-only key (drtThreads, drtFare, drtFareBSurchargeEur,
+                             drtAscOffset, parcelFareExempt, paxStopTimes, drtMaxDetourAlpha,
+                             drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
+                             drtStops, drtPaxMaxWalkM)
               freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular
               kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard

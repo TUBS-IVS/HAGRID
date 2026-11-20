@@ -51,9 +51,10 @@ public final class DrtScenarioBuilder {
      */
     public static Scenario build(HAGRIDSimulationConfig cfg) {
         String backgroundTraffic = cfg.getBackgroundTraffic();
+        boolean drtOff = cfg.isDrtOff();
         return build(cfg, (base, net, plans, area, fleet, rail, railVeh, vehTypes, out, runId, lastIt, seed, threads) ->
                 build(base, net, plans, area, fleet, rail, railVeh, vehTypes, out, runId, lastIt, seed, threads,
-                        backgroundTraffic));
+                        backgroundTraffic, drtOff));
     }
 
     /** The seed- and thread-aware path-based overload, as a seam for {@link #build(HAGRIDSimulationConfig, PathBuild)}. */
@@ -78,7 +79,7 @@ public final class DrtScenarioBuilder {
                 cfg.getDrtNetworkClipped(),
                 cfg.getPassengerPlansClipped(),
                 cfg.getDrtServiceAreaShapefile(),
-                cfg.getDrtFleetFile(),
+                cfg.isDrtOff() ? null : cfg.getDrtFleetFile(),   // drtOff: no fleet file
                 cfg.getRailScheduleFiltered(),
                 cfg.getRailTransitVehiclesFiltered(),
                 cfg.getLausitzVehicleTypes(),
@@ -220,11 +221,28 @@ public final class DrtScenarioBuilder {
                                  String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
                                  String outputDir, String runId, int lastIteration, long seed,
                                  int drtThreads, String backgroundTraffic) {
+        return build(baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile, railScheduleFile,
+                railTransitVehiclesFile, vehicleTypesFile, outputDir, runId, lastIteration, seed, drtThreads,
+                backgroundTraffic, false);
+    }
+
+    /**
+     * As the {@code backgroundTraffic} overload, plus the switch {@code drtOff} (spec 2026-11-17 section 4.11,
+     * Teilplan C task C9): on, the config is composed without DRT ({@link LausitzDrtConfigurator#build} with
+     * drtOff; {@code fleetFile} must be null) - network, plans, transit schedule (rail stops still tagged for DRT
+     * access, which no mode reads then), seed and background traffic exactly as with DRT. Off: the
+     * {@code backgroundTraffic} overload exactly.
+     */
+    public static Scenario build(String baseConfigPath, String drtNetworkFile, String plansFile,
+                                 String serviceAreaShp, String fleetFile,
+                                 String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
+                                 String outputDir, String runId, int lastIteration, long seed,
+                                 int drtThreads, String backgroundTraffic, boolean drtOff) {
 
         Config config = LausitzDrtConfigurator.build(
                 baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile,
                 railScheduleFile, railTransitVehiclesFile, vehicleTypesFile,
-                outputDir, runId, lastIteration, drtThreads);
+                outputDir, runId, lastIteration, drtThreads, drtOff);
         config.global().setRandomSeed(seed);
         BackgroundTraffic.apply(config, backgroundTraffic);
 
