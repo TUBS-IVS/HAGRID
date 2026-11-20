@@ -12,8 +12,14 @@ import java.util.List;
  * output path is deliberately not a component: where a result is written never changes what it is.
  *
  * <p>Component types are limited to what {@link JspritCacheKey} can encode: {@link Path} (hashed by
- * content, a {@code .shp} as its whole sidecar family), {@link Variant}, {@code int}/{@link Integer}
- * and {@code List<String>}. {@code null} means "not applicable to this variant".
+ * content, a {@code .shp} as its whole sidecar family), {@link Variant}, {@code int}/{@link Integer},
+ * {@code List<String>} and {@link String} (as a JSON string literal). {@code null} means "not applicable
+ * to this variant" or "switched off".
+ *
+ * <p>Task C5: {@code backgroundProfile} is the C2 table {@code jsprit_link_tt.csv} (congested static link
+ * travel times for jsprit, {@link CongestedStaticTravelTime}), {@code profileSettings} what else decides how
+ * it is applied (kind, C2 version, delivery window, {@code min_obs}, area mask rule and area hash, see
+ * {@link CongestedStaticTravelTime#profile}). Both are {@code null} (free flow, the state before) or both set.
  */
 public record LmdPreprocessInputs(
         Variant variant,
@@ -25,13 +31,30 @@ public record LmdPreprocessInputs(
         int jspritIterations,
         Integer maxTourDurationSeconds,
         List<String> openDepots,
-        Integer maxJobsPerDistrict) {
+        Integer maxJobsPerDistrict,
+        Path backgroundProfile,
+        String profileSettings) {
 
     /** Which preprocessing produced the carriers: LMD baseline (vans) or 1d modular (capsules). */
     public enum Variant { BASELINE, MODULAR }
 
     public LmdPreprocessInputs {
         openDepots = openDepots == null ? null : List.copyOf(openDepots);
+        if ((backgroundProfile == null) != (profileSettings == null)) {
+            throw new IllegalArgumentException("backgroundProfile and profileSettings are set together or not at all,"
+                    + " got " + backgroundProfile + " / " + profileSettings);
+        }
+    }
+
+    /** This computation with jsprit on the congested static link times of {@code profile} (Task C5). */
+    public LmdPreprocessInputs withBackgroundProfile(Path profile, String settings) {
+        return new LmdPreprocessInputs(variant, demandShp, depotCsv, network, vehicleTypes, serviceAreaShp,
+                jspritIterations, maxTourDurationSeconds, openDepots, maxJobsPerDistrict, profile, settings);
+    }
+
+    /** {@link #withBackgroundProfile(Path, String)} from {@link CongestedStaticTravelTime#profile}; {@code null} = off. */
+    public LmdPreprocessInputs withBackgroundProfile(CongestedStaticTravelTime.Profile profile) {
+        return profile == null ? this : withBackgroundProfile(profile.table(), profile.settings());
     }
 
     public static LmdPreprocessInputs baseline(String demandShp, String depotCsv, String networkFile,
@@ -39,7 +62,7 @@ public record LmdPreprocessInputs(
                                                String serviceAreaShp) {
         return new LmdPreprocessInputs(Variant.BASELINE, Path.of(demandShp), Path.of(depotCsv),
                 Path.of(networkFile), Path.of(vehicleTypesFile), optionalPath(serviceAreaShp),
-                jspritIterations, null, null, null);
+                jspritIterations, null, null, null, null, null);
     }
 
     /**
@@ -54,7 +77,7 @@ public record LmdPreprocessInputs(
         return new LmdPreprocessInputs(Variant.MODULAR, Path.of(demandShp), Path.of(depotCsv),
                 Path.of(networkFile), Path.of(vanTypesFile), optionalPath(serviceAreaShp),
                 jspritIterations, maxTourDurationSeconds,
-                openDepots == null ? List.of() : openDepots, maxJobsPerDistrict);
+                openDepots == null ? List.of() : openDepots, maxJobsPerDistrict, null, null);
     }
 
     private static Path optionalPath(String path) {

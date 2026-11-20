@@ -36,6 +36,9 @@ import java.util.Map;
  *       ({@code max_slot_tt_s}, the worst half-hour slot of the day) and {@value #JSPRIT_TT_FILE}
  *       ({@code mean_tt_s}); {@code ReturnReserveCalculator} takes the maximum with the QSim free flow
  *       (ruling C2-M3).</li>
+ *   <li><b>jsprit</b> (task C5, {@code hagrid.lausitz.freight.CongestedStaticTravelTime}): the offline LMD
+ *       tour planning on {@code max(mean_tt_s, free flow)} of {@value #JSPRIT_TT_FILE}, static in time,
+ *       masked by the service area ({@link #jspritMeanTravelTimes}, {@link #jspritObservations}).</li>
  *   <li><b>Provenance</b> ({@link #provenance}): SHA-256 of the change-event file and {@code bg_version} of
  *       {@value #MANIFEST_FILE}, recorded in {@code run_metadata.json}.</li>
  * </ul>
@@ -183,8 +186,26 @@ public final class BackgroundTraffic {
         return out;
     }
 
+    /**
+     * Task C5: {@value #JSPRIT_TT_FILE} as {@code link -> mean_tt_s} (the static jsprit travel time), with the
+     * checks of {@link #profileMaxLinkTimes}.
+     */
+    public static Map<Id<Link>, Double> jspritMeanTravelTimes(Path jspritTable) {
+        return readTable(jspritTable, JSPRIT_TT_HEADER, 1);
+    }
+
+    /** Task C5: {@value #JSPRIT_TT_FILE} as {@code link -> n} (traversals behind the mean). */
+    public static Map<Id<Link>, Double> jspritObservations(Path jspritTable) {
+        return readTable(jspritTable, JSPRIT_TT_HEADER, 2);
+    }
+
     /** {@code link -> second column} of a C2 table, after its {@code # BG_VERSION} line and header. */
     static Map<Id<Link>, Double> readTable(Path file, String header) {
+        return readTable(file, header, 1);
+    }
+
+    /** {@code link -> column} of a C2 table, after its {@code # BG_VERSION} line and header. */
+    private static Map<Id<Link>, Double> readTable(Path file, String header, int column) {
         Map<Id<Link>, Double> out = new HashMap<>();
         try (BufferedReader r = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             String version = null;
@@ -216,12 +237,14 @@ public final class BackgroundTraffic {
                 String[] f = line.split(";", -1);
                 double tt;
                 try {
-                    tt = Double.parseDouble(f[1]);
+                    tt = Double.parseDouble(f[column]);
                 } catch (RuntimeException e) {
-                    throw new IllegalStateException(file + ":" + lineNo + ": no travel time in '" + line + "'", e);
+                    throw new IllegalStateException(file + ":" + lineNo + ": no value in column " + column + " of '"
+                            + line + "'", e);
                 }
                 if (!Double.isFinite(tt) || tt < 0.0) {
-                    throw new IllegalStateException(file + ":" + lineNo + ": travel time " + tt + " is not finite and >= 0");
+                    throw new IllegalStateException(file + ":" + lineNo + ": value " + tt + " in column " + column
+                            + " is not finite and >= 0");
                 }
                 if (out.put(Id.createLinkId(f[0]), tt) != null) {
                     throw new IllegalStateException(file + ":" + lineNo + ": link " + f[0] + " listed twice");
@@ -253,7 +276,8 @@ public final class BackgroundTraffic {
         }
     }
 
-    private static JsonNode manifest(Path dir) {
+    /** The parsed {@value #MANIFEST_FILE} of a C2 output (no checks; call {@link #checkOutput} first). */
+    public static JsonNode manifest(Path dir) {
         try {
             return new ObjectMapper().readTree(dir.resolve(MANIFEST_FILE).toFile());
         } catch (IOException e) {

@@ -29,6 +29,7 @@ import org.matsim.core.config.ConfigUtils;
 import org.matsim.core.network.NetworkUtils;
 import org.matsim.core.network.algorithms.NetworkCleaner;
 import org.matsim.core.network.algorithms.TransportModeNetworkFilter;
+import org.matsim.core.router.util.TravelTime;
 import org.matsim.core.scenario.MutableScenario;
 import org.matsim.core.scenario.ScenarioUtils;
 import org.matsim.core.utils.gis.GeoFileReader;
@@ -137,9 +138,23 @@ public final class LausitzFreightPreprocessor {
     public static JspritCacheResult run(String demandShp, String depotCsv, String networkFile,
                                         String vehicleTypesFile, String carriersOut, int jspritIterations,
                                         String serviceAreaShp, Path cacheDir) {
+        return run(demandShp, depotCsv, networkFile, vehicleTypesFile, carriersOut, jspritIterations,
+                serviceAreaShp, cacheDir, null);
+    }
+
+    /**
+     * Same as {@link #run(String, String, String, String, String, int, String, Path)} with the switch
+     * {@code backgroundTraffic} (Task C5): when set (a C2 output directory), jsprit plans on the congested static
+     * link travel times of its {@code jsprit_link_tt.csv} ({@link CongestedStaticTravelTime}, masked by the
+     * service area); absent or blank, the freight default free flow - byte-identical to the state before.
+     */
+    public static JspritCacheResult run(String demandShp, String depotCsv, String networkFile,
+                                        String vehicleTypesFile, String carriersOut, int jspritIterations,
+                                        String serviceAreaShp, Path cacheDir, String backgroundTraffic) {
         JspritPlanCache cache = JspritPlanCache.fromSystem(cacheDir);   // a typo in -Dhagrid.jsprit.cache fails here
         LmdPreprocessInputs in = LmdPreprocessInputs.baseline(demandShp, depotCsv, networkFile,
-                vehicleTypesFile, jspritIterations, serviceAreaShp);
+                vehicleTypesFile, jspritIterations, serviceAreaShp)
+                .withBackgroundProfile(CongestedStaticTravelTime.profile(backgroundTraffic, serviceAreaShp));
         // hashed BEFORE step 1 reads anything; produce() hashes again and refuses the cache on a change
         JspritCacheKey keyBeforeReading = cache.keyBeforeReading(in);
 
@@ -198,7 +213,8 @@ public final class LausitzFreightPreprocessor {
                     target -> {
                         routeWithDurationCap(carriers, network, vehicleTypes, in.jspritIterations(),
                                 HAGRIDRouterUtils.MAXROUTEDURATION,
-                                c -> new Random(TOUR_RETIME_SEED + c.getId().toString().hashCode()));
+                                c -> new Random(TOUR_RETIME_SEED + c.getId().toString().hashCode()),
+                                jspritTravelTime(in, network));
                         writeRouted(carriers, target, "LMD carriers");
                     });
         } catch (IOException e) {
@@ -252,9 +268,24 @@ public final class LausitzFreightPreprocessor {
                                                String vanTypesFile, String carriersOut, int jspritIterations,
                                                String serviceAreaShp, int maxTourDurationSeconds,
                                                List<String> openDepots, int maxJobsPerDistrict, Path cacheDir) {
+        return runModular(demandShp, depotCsv, networkFile, vanTypesFile, carriersOut, jspritIterations,
+                serviceAreaShp, maxTourDurationSeconds, openDepots, maxJobsPerDistrict, cacheDir, null);
+    }
+
+    /**
+     * Same as {@link #runModular(String, String, String, String, String, int, String, int, List, int, Path)}
+     * with the switch {@code backgroundTraffic} (Task C5), as in
+     * {@link #run(String, String, String, String, String, int, String, Path, String)}.
+     */
+    public static JspritCacheResult runModular(String demandShp, String depotCsv, String networkFile,
+                                               String vanTypesFile, String carriersOut, int jspritIterations,
+                                               String serviceAreaShp, int maxTourDurationSeconds,
+                                               List<String> openDepots, int maxJobsPerDistrict, Path cacheDir,
+                                               String backgroundTraffic) {
         JspritPlanCache cache = JspritPlanCache.fromSystem(cacheDir);
         LmdPreprocessInputs in = LmdPreprocessInputs.modular(demandShp, depotCsv, networkFile, vanTypesFile,
-                jspritIterations, serviceAreaShp, maxTourDurationSeconds, openDepots, maxJobsPerDistrict);
+                jspritIterations, serviceAreaShp, maxTourDurationSeconds, openDepots, maxJobsPerDistrict)
+                .withBackgroundProfile(CongestedStaticTravelTime.profile(backgroundTraffic, serviceAreaShp));
         JspritCacheKey keyBeforeReading = cache.keyBeforeReading(in);   // before step 1, see run()
 
         // 1. network — same car sub-network derivation as run() (see carNetwork()).
@@ -305,7 +336,7 @@ public final class LausitzFreightPreprocessor {
                     },
                     target -> {
                         routeWithDurationCap(carriers, network, capsuleTypes, in.jspritIterations(),
-                                in.maxTourDurationSeconds());
+                                in.maxTourDurationSeconds(), null, jspritTravelTime(in, network));
                         writeRouted(carriers, target, "modular carriers");
                     });
         } catch (IOException e) {
@@ -449,10 +480,27 @@ public final class LausitzFreightPreprocessor {
     static void routeWithDurationCap(Carriers carriers, Network network, CarrierVehicleTypes vehicleTypes,
                                      int jspritIterations, int maxRouteDurationSeconds,
                                      java.util.function.Function<Carrier, Random> tourRetimeRng) {
-        NetworkBasedTransportCosts netBasedCosts = NetworkBasedTransportCosts.Builder
+        routeWithDurationCap(carriers, network, vehicleTypes, jspritIterations, maxRouteDurationSeconds,
+                tourRetimeRng, null);
+    }
+
+    /**
+     * Same as {@link #routeWithDurationCap(Carriers, Network, CarrierVehicleTypes, int, int, java.util.function.Function)}
+     * with the link travel time jsprit, the router and the retimer's re-route plan on: {@code null} keeps the
+     * freight default free flow (the builder is not touched - byte-identical), a {@link CongestedStaticTravelTime}
+     * the congested static times (Task C5).
+     */
+    static void routeWithDurationCap(Carriers carriers, Network network, CarrierVehicleTypes vehicleTypes,
+                                     int jspritIterations, int maxRouteDurationSeconds,
+                                     java.util.function.Function<Carrier, Random> tourRetimeRng,
+                                     TravelTime travelTime) {
+        NetworkBasedTransportCosts.Builder costsBuilder = NetworkBasedTransportCosts.Builder
                 .newInstance(network, vehicleTypes.getVehicleTypes().values())
-                .setTimeSliceWidth(1800)
-                .build();
+                .setTimeSliceWidth(1800);
+        if (travelTime != null) {
+            costsBuilder.setTravelTime(travelTime);
+        }
+        NetworkBasedTransportCosts netBasedCosts = costsBuilder.build();
         int iters = Math.max(1, jspritIterations);
         for (Carrier carrier : selectCarriersToRoute(carriers)) {
             int serviceCount = carrier.getServices().size();
@@ -470,6 +518,22 @@ public final class LausitzFreightPreprocessor {
             carrier.addPlan(plan);
             carrier.setSelectedPlan(plan);
         }
+    }
+
+    /**
+     * The jsprit link travel time of {@code in} (Task C5): {@code null} (freight default free flow) without a
+     * background profile, else the congested static times of {@link LmdPreprocessInputs#backgroundProfile()},
+     * masked by the service area.
+     */
+    static TravelTime jspritTravelTime(LmdPreprocessInputs in, Network network) {
+        if (in.backgroundProfile() == null) {
+            return null;
+        }
+        if (in.serviceAreaShp() == null) {
+            throw new IllegalStateException("backgroundProfile without a service area: the area mask is missing");
+        }
+        LOG.info("jsprit plans on congested static link travel times ({})", in.profileSettings());
+        return CongestedStaticTravelTime.read(in.backgroundProfile(), network, in.serviceAreaShp());
     }
 
     /** Step 6: write the routed carriers, creating the run's carriers/ directory first. */

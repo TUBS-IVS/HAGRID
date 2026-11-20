@@ -780,12 +780,13 @@ public final class SimulationRunnerUtils {
             hagrid.lausitz.freight.JspritCacheResult jspritCache = null;
             if (carrierModules) {
                 // 1. offline jsprit routing - the exact same call the LMD_BASELINE uses,
-                //    clipped to the SAME service-area shapefile (identical geography).
+                //    clipped to the SAME service-area shapefile (identical geography). backgroundTraffic
+                //    (Task C5): jsprit on the congested static link times of the C2 output; absent = free flow.
                 jspritCache = hagrid.lausitz.freight.LausitzFreightPreprocessor.run(
                         cfg.getLmdDemandShapefile(), cfg.getLmdDepotCsv(),
                         cfg.getLausitzNetworkRaw(), cfg.getLmdVehicleTypes(),
                         cfg.getLmdCarriersRouted(), cfg.getJspritIterations(),
-                        cfg.getDrtServiceAreaShapefile(), cfg.getJspritCacheDir());
+                        cfg.getDrtServiceAreaShapefile(), cfg.getJspritCacheDir(), cfg.getBackgroundTraffic());
             } else if (modular) {
                 // jsprit YES (capsule type + tour cap), CarrierModule NO (design §3.4). Always
                 // runs regardless of the freight flag — 1d needs the LMD trio unconditionally.
@@ -793,7 +794,8 @@ public final class SimulationRunnerUtils {
                         cfg.getLmdDemandShapefile(), cfg.getLmdDepotCsv(), cfg.getLausitzNetworkRaw(),
                         cfg.getLmdVehicleTypes(), cfg.getLmdCarriersRouted(), cfg.getJspritIterations(),
                         cfg.getDrtServiceAreaShapefile(), cfg.getMaxTourDurationSeconds(),
-                        cfg.getOpenDepots(), cfg.getMaxJobsPerDistrict(), cfg.getJspritCacheDir());
+                        cfg.getOpenDepots(), cfg.getMaxJobsPerDistrict(), cfg.getJspritCacheDir(),
+                        cfg.getBackgroundTraffic());
                 LOG.info("DRT_MODULAR: jsprit tours routed (cap {}s, openDepots={}, "
                         + "maxJobsPerDistrict={}); freight flag ignored - the DRT fleet executes "
                         + "them (no CarrierModule).", cfg.getMaxTourDurationSeconds(),
@@ -1224,7 +1226,10 @@ public final class SimulationRunnerUtils {
                              On: time-variant network, the hourly residual flow capacities of
                              background_nce.xml.gz (absolute, needs flowCapacityFactor 1), and the
                              drtLastPickup bound/reserve per link from max(daily_max_tt, jsprit_link_tt,
-                             free flow). Absent: time-invariant network (the state before the key).
+                             free flow), and offline jsprit (drt_baseline with freight, drt_modular) on the
+                             static congested times max(jsprit_link_tt, free flow) of the service-area
+                             links. Absent: time-invariant network, jsprit on free flow (the state before
+                             the key).
                              Rejected on non-DRT concepts
               freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular

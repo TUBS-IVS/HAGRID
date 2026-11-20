@@ -35,6 +35,7 @@ class JspritCacheKeyTest {
         write(dir.resolve("depots.csv"), "provider;x;y\n");
         write(dir.resolve("net.xml.gz"), "net");
         write(dir.resolve("vans.xml"), "vans");
+        write(dir.resolve("jsprit_link_tt.csv"), "# BG_VERSION=bg-1\nlink;mean_tt_s;n\nl1;120.0;50\n");
         return new Fixture(dir);
     }
 
@@ -53,7 +54,13 @@ class JspritCacheKeyTest {
             return LmdPreprocessInputs.modular(s("demand.shp"), s("depots.csv"), s("net.xml.gz"),
                     s("vans.xml"), 100, s("area.shp"), 10800, List.of("a", "b"), 300);
         }
+        /** Task C5: the baseline with the congested static jsprit profile. */
+        LmdPreprocessInputs baselineWithProfile(String settings) {
+            return baseline().withBackgroundProfile(p("jsprit_link_tt.csv"), settings);
+        }
     }
+
+    static final String SETTINGS = "kind=jsprit_link_tt;bg_version=bg-1;min_obs=10";
 
     static JspritCacheKey key(LmdPreprocessInputs in) throws IOException {
         return JspritCacheKey.of(in, "fp-1", p -> null, "java-1");
@@ -104,7 +111,17 @@ class JspritCacheKeyTest {
                 new Case("code fingerprint", f -> key(f.baseline()),
                         f -> JspritCacheKey.of(f.baseline(), "fp-2", p -> null, "java-1")),
                 new Case("java runtime", f -> key(f.baseline()),
-                        f -> JspritCacheKey.of(f.baseline(), "fp-1", p -> null, "java-2")));
+                        f -> JspritCacheKey.of(f.baseline(), "fp-1", p -> null, "java-2")),
+                // Task C5: the congested static jsprit profile (file + settings)
+                new Case("background profile set", f -> key(f.baseline()), f -> key(f.baselineWithProfile(SETTINGS))),
+                new Case("background profile settings", f -> key(f.baselineWithProfile(SETTINGS)),
+                        f -> key(f.baselineWithProfile(SETTINGS.replace("min_obs=10", "min_obs=5")))),
+                new Case("background profile file content", f -> key(f.baselineWithProfile(SETTINGS)), f -> {
+                    write(f.p("jsprit_link_tt.csv"), "# BG_VERSION=bg-1\nlink;mean_tt_s;n\nl1;121.0;50\n");
+                    return key(f.baselineWithProfile(SETTINGS));
+                }),
+                new Case("modular background profile set", f -> key(f.modular()),
+                        f -> key(f.modular().withBackgroundProfile(f.p("jsprit_link_tt.csv"), SETTINGS))));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -189,6 +206,39 @@ class JspritCacheKeyTest {
         LmdPreprocessInputs none = LmdPreprocessInputs.modular(f.s("demand.shp"), f.s("depots.csv"),
                 f.s("net.xml.gz"), f.s("vans.xml"), 100, f.s("area.shp"), 10800, List.of(), 300);
         assertThat(key(none).components().get("open_depots")).as("the empty list stays []").isEqualTo("[]");
+    }
+
+    @Test
+    void backgroundProfileIsEncodedByContentAndSettingsAsAJsonString() throws IOException {
+        Fixture f = stage(tmp.resolve("in"));
+        JspritCacheKey off = key(f.baseline());
+        assertThat(off.components().get("background_profile")).isEqualTo(JspritCacheKey.NONE);
+        assertThat(off.components().get("profile_settings")).isEqualTo(JspritCacheKey.NONE);
+        JspritCacheKey on = key(f.baselineWithProfile(SETTINGS));
+        assertThat(on.components().get("background_profile")).startsWith("sha256:");
+        assertThat(on.components().get("profile_settings")).isEqualTo("\"" + SETTINGS + "\"");
+        // same content in another folder: same key (the path never enters)
+        Fixture g = stage(tmp.resolve("elsewhere").resolve("deeper"));
+        assertThat(key(g.baselineWithProfile(SETTINGS)).fullHash()).isEqualTo(on.fullHash());
+    }
+
+    /** A String component cannot forge a manifest line: a newline in it stays inside the JSON string. */
+    @Test
+    void stringEncodingCannotForgeAManifestLine() throws IOException {
+        Fixture f = stage(tmp.resolve("in"));
+        JspritCacheKey plain = key(f.baselineWithProfile(SETTINGS));
+        JspritCacheKey forged = key(f.baselineWithProfile(SETTINGS + "\ncode=fp-1"));
+        assertThat(forged.canonicalText().lines().count()).isEqualTo(plain.canonicalText().lines().count());
+        assertThat(forged.components().get("profile_settings")).contains("\\n");
+    }
+
+    @Test
+    void profileAndSettingsAreSetTogetherOrNotAtAll() throws IOException {
+        Fixture f = stage(tmp.resolve("in"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> f.baseline().withBackgroundProfile(
+                f.p("jsprit_link_tt.csv"), null)).isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> f.baseline().withBackgroundProfile(
+                null, SETTINGS)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
