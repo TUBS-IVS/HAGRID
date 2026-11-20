@@ -416,14 +416,36 @@ def test_e2_daily_max_independent_of_window_and_threshold(tmp_path):
         sc.ev.pass_link(H(10, i), H(10, i, 10), 'x%d' % k, sc.veh('x%d_car' % k), 'LC'); k += 1
     for i in range(3):                   # ... and 3 congested at 17:00 -> 7 < min-obs 10
         sc.ev.pass_link(H(17, i), H(17, i, 60), 'x%d' % k, sc.veh('x%d_car' % k), 'LC'); k += 1
-    sc.run()
+    sc.run()                             # default --min-obs 10: LC (7 obs) below the jsprit threshold
     js = {r['link'] for r in sc.csv('jsprit_link_tt.csv')}
     dm = {r['link']: r for r in sc.csv('daily_max_tt.csv')}
-    assert 'LB' not in js and 'LC' not in js
+    assert 'LC' not in js
     assert float(dm['LB']['max_slot_tt_s']) == 30.0
     assert int(dm['LB']['slot_start_s']) == H(22) and int(dm['LB']['n_slot']) == 3
     assert float(dm['LC']['max_slot_tt_s']) == 60.0
     assert int(dm['LC']['slot_start_s']) == H(17) and int(dm['LC']['n_slot']) == 3
+    # --min-obs 1: only the delivery window can keep LB (3 obs after 21:00) out of the jsprit file
+    sc.run(out='o_min1', extra=['--min-obs', '1'])
+    js1 = {r['link']: r for r in sc.csv('jsprit_link_tt.csv')}
+    assert 'LB' not in js1
+    assert int(js1['LC']['n']) == 7
+    assert 'LB' in {r['link'] for r in sc.csv('daily_max_tt.csv')}
+
+
+def test_day_boundary_series_runs_past_24h(tmp_path):
+    """Controller ruling I1: qsim endTime is 36:00, background after 24:00 belongs to the same day."""
+    sc = Scenario(tmp_path)
+    for i in range(20):                  # LE (cap 100): 20 pcu at 25:00
+        sc.ev.pass_link(H(25, i), H(25, i, 20), 'x%d' % i, sc.veh('x%d_car' % i), 'LE')
+    for i in range(3):                   # slow slot at 25:00 on LC
+        sc.ev.pass_link(H(25, i), H(25, i) + 90, 'y%d' % i, sc.veh('y%d_car' % i), 'LC')
+    sc.run()
+    le = [(st, v) for l, st, v in sc.nce() if l == 'LE']
+    assert le == [('25:00:00', pytest.approx(80 / 3600)), ('26:00:00', 100.0 / 3600.0)]
+    assert float(sc.flow()[('LE', 25)]['pcu_nonresident']) == 20.0
+    dm = {r['link']: r for r in sc.csv('daily_max_tt.csv')}
+    assert int(dm['LC']['slot_start_s']) == H(25) and float(dm['LC']['max_slot_tt_s']) == 90.0
+    assert 'LC' not in {r['link'] for r in sc.csv('jsprit_link_tt.csv')}
 
 
 def test_e2_slot_below_min_obs_slot_ignored(tmp_path):
@@ -514,6 +536,31 @@ def test_g_departure_arrival_reentry_and_hour_boundary(tmp_path):
     assert c['reconciled'] is True
 
 
+def test_g_vehicle_aborts_closes_the_open_entry(tmp_path):
+    sc = Scenario(tmp_path)
+    ev = sc.ev
+    a = sc.veh('a1_car')
+    ev.vet(H(8), 'xa', 'L1', a)
+    ev.left(H(8, 0, 5), 'L1', a)
+    ev.ent(H(8, 0, 5), 'L2', a)              # stuck on L2 ...
+    ev._add('time="%.1f" type="vehicle aborts" person="xa" link="L2" vehicle="%s" networkMode="car" '
+            'relativePosition="1.0"' % (H(8, 30), a))
+    ev.vet(H(10), 'r1', 'L2', a)             # ... later the same vehicle with a resident driver
+    ev.left(H(10, 0, 5), 'L2', a)
+    ev.ent(H(10, 0, 5), 'L3', a)
+    ev.vlt(H(10, 0, 20), 'r1', 'L3', a)
+    sc.run(extra=['--min-obs-slot', '1'])
+    c = sc.manifest()['counters']
+    assert c['n_vehicle_aborts'] == 1
+    assert c['n_open_at_end'] == 0           # the abort closed the entry, not the end of the file
+    assert (c['n_entered'], c['n_left'], c['n_paired']) == (2, 2, 0)
+    assert c['n_entered_unclosed'] == 2 and c['n_left_unopened'] == 2 and c['n_unpaired'] == 4
+    assert c['reconciled'] is True
+    f = sc.flow()
+    assert float(f[('L2', 10)]['pcu_resident']) == 1.0   # no traversal pair L2 08:00 -> 10:00
+    assert 'L2' not in {r['link'] for r in sc.csv('daily_max_tt.csv')}
+
+
 # ---------------------------------------------------------------- (h) jsprit travel time
 
 def test_h_jsprit_window_mean_area_and_daily_max(tmp_path):
@@ -593,6 +640,50 @@ def test_manifest_hashes_version_and_area(tmp_path):
     assert m['parameters']['floor'] == 0.10 and m['parameters']['slice_s'] == 1800
     # L1, L2, L3 (spans both features), LB, LC, LS, LE, LF, LZERO are inside; LOUT, LRAIL not
     assert m['area']['n_links'] == 9
+    with open(TOOL, 'rb') as f:
+        assert m['tool_sha256'] == hashlib.sha256(f.read()).hexdigest()
+    head = subprocess.run(['git', '-C', os.path.dirname(TOOL), 'rev-parse', 'HEAD'],
+                          capture_output=True, text=True).stdout.strip()
+    assert m['git_head'] == (head or 'unknown')
+    assert 'post_processing' not in m
+
+
+def test_nce_gzip_header_is_deterministic(tmp_path):
+    sc = Scenario(tmp_path)
+    sc.ev.pass_link(H(8, 1), H(8, 1, 20), 'x1', sc.veh('x1_car'), 'LE')
+    sc.run()
+    with open(os.path.join(sc.out, 'background_nce.xml.gz'), 'rb') as f:
+        head = f.read(10)
+    assert head[:2] == b'\x1f\x8b'
+    assert head[3] & 0x08 == 0                           # no FNAME field
+    assert struct.unpack('<I', head[4:8])[0] == 0        # MTIME = 0
+
+
+def _unknown_type_scenario(tmp_path, n_known):
+    sc = Scenario(tmp_path)
+    for i in range(n_known):
+        sc.ev.pass_link(H(8) + i, H(8) + i + 5, 'x%d' % i, sc.veh('x%d_car' % i), 'L1')
+    # 'ghost_car' is not in the vehicles file: pcu falls back to the type named like its networkMode
+    sc.ev.pass_link(H(9), H(9) + 5, 'xg', 'ghost_car', 'L1')
+    return sc
+
+
+def test_unknown_vehicle_type_small_share_is_counted(tmp_path):
+    sc = _unknown_type_scenario(tmp_path, 2000).run()
+    u = sc.manifest()['vehicles_unknown_type']
+    assert u['n'] == 1 and u['examples'] == ['ghost_car']
+    assert u['bg_pcu'] == 2.0                            # LOUT + L1
+    assert u['share_of_bg_flow'] == pytest.approx(2.0 / 4002.0)
+    assert sc.manifest()['status'] == 'ok'
+
+
+def test_unknown_vehicle_type_share_above_limit_aborts(tmp_path):
+    sc = _unknown_type_scenario(tmp_path, 100)
+    sc.run(expect_rc=2)
+    m = sc.manifest()
+    assert m['status'] == 'aborted_unknown_vehicle_types'
+    assert m['vehicles_unknown_type']['share_of_bg_flow'] == pytest.approx(2.0 / 202.0)
+    assert not os.path.exists(os.path.join(sc.out, 'background_nce.xml.gz'))
 
 
 def test_rerun_is_byte_identical(tmp_path):

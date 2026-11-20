@@ -23,8 +23,12 @@ python -u extract_background.py --events <events.xml.gz> --vehicles <allVehicles
   `output_network` as `--network` and a separate `--out`.
 - `--residents`: the clipped population our run simulates (person ids = residents). The clip happens
   in `PrepareLausitzDrtInputs`, so take the prepared `*_drt_population.xml.gz` of a run.
-- Exit codes: 0 ok, 2 input error, 3 = links missing from `--network` carry more than
-  `--max-unknown-share` of the background flow (only `manifest.json` is written then).
+- Exit codes: 0 ok, 2 input error (also: vehicles missing from `--vehicles` carry more than 0.1 %
+  of the background PCU; their PCU falls back to the type named like their network mode, else 1.0),
+  3 = links missing from `--network` carry more than `--max-unknown-share` of the background flow.
+  On exit 2 for unknown vehicle types and on exit 3 only `manifest.json` is written.
+- Provenance: `manifest.json` records `tool_sha256` (this file) and `git_head` (HEAD of the repository
+  that holds the tool, `unknown` for a copied snapshot). Run the tool from the repository.
 - The real extraction takes tens of minutes. Run it in the background with a log file.
 
 ## Partition
@@ -50,7 +54,12 @@ a resident and then by a non-resident is classified per trip.
   reported in the manifest.
 - **Travel time**: complete `entered link` -> `left link` pairs on the same link only, binned at the
   entry time. A traversal across an hour boundary belongs to the entry hour. Residents and background
-  vehicles count. Transit vehicles (stop dwell on the link) and bikes do not.
+  vehicles count. Transit vehicles (stop dwell on the link) and bikes do not. In the VSP run
+  transit runs only on `pt_` links, so this exclusion has no effect on this data.
+- **Day boundary**: hours are not wrapped at 24:00. Our run uses the native config with qsim
+  `endTime` 36:00:00, so background after 24:00 belongs to the same simulated day. The change-event
+  series runs to one hour after the last background hour (e.g. 25:00 reduced, 26:00 back to
+  `cap/3600`), and slots after 24:00 count for `daily_max_tt.csv` like any other slot.
 - **Service area** = car links whose from-node and to-node both lie inside the union of all
   shapefile features (3,058 links on the Lausitz network, the same set as the 17.11. pre-check).
   The `.prj` must be ETRS89 / UTM 32N (EPSG:25832). The tool also checks that the network bbox
@@ -58,8 +67,10 @@ a resident and then by a non-resident is classified per trip.
 
 ## Outputs (`BG_VERSION = "bg-1"`)
 
-Every CSV starts with the line `# BG_VERSION=bg-1`. Readers must skip lines that start with `#`.
-The header row follows. The XML carries the version as a comment.
+Every CSV starts with the line `# BG_VERSION=bg-1`. Readers skip lines that start with `#`; the
+header row follows. The XML carries the version as a comment. The tool writes the NCE gzip with
+mtime 0 and no file name in the header, so a rerun on the same inputs is byte-identical (C3 records
+the file's SHA-256).
 
 | file | content |
 |---|---|

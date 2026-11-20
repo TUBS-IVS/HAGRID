@@ -36,6 +36,7 @@ import math
 import os
 import re
 import struct
+import subprocess
 import sys
 import time
 from array import array
@@ -43,7 +44,8 @@ from array import array
 BG_VERSION = 'bg-1'
 DELIVERY_START_S = 7.5 * 3600.0   # hagrid.lausitz.DeliveryDay.START_S
 DELIVERY_END_S = 21.0 * 3600.0    # hagrid.lausitz.DeliveryDay.END_S
-AREA_RULE = 'car links whose from- and to-node both lie inside the union of all shapefile features'
+MAX_UNKNOWN_TYPE_SHARE = 0.001   # vehicles missing from --vehicles: share of the background PCU
+AREA_RULE ='car links whose from- and to-node both lie inside the union of all shapefile features'
 HOURS0 = 48
 
 CLS_BIKE, CLS_RES, CLS_BG, CLS_PT_SIM, CLS_PT_BG = 'bike', 'res', 'bg', 'pt_sim', 'pt_bg'
@@ -66,6 +68,17 @@ def sha256_file(path):
         for chunk in iter(lambda: f.read(1 << 22), b''):
             h.update(chunk)
     return h.hexdigest()
+
+
+def git_head():
+    """HEAD of the repository that contains this tool, or 'unknown' (e.g. a copied snapshot)."""
+    try:
+        r = subprocess.run(['git', '-C', os.path.dirname(os.path.abspath(__file__)), 'rev-parse', 'HEAD'],
+                           capture_output=True, text=True, timeout=30)
+        head = r.stdout.strip()
+        return head if r.returncode == 0 and head else 'unknown'
+    except (OSError, subprocess.SubprocessError):
+        return 'unknown'
 
 
 class HashingReader(object):
@@ -305,6 +318,7 @@ class Acc(object):
         self.partition = {}  # departure key -> [vehicle, class, pcu_car_links]
         self.n_dup_departures = 0
         self.unknown_type_vehicles = set()
+        self.unknown_type_bg_pcu = 0.0   # background outflow of vehicles missing from --vehicles
         self.c = dict(n_entered=0, n_left=0, n_paired=0, n_left_unopened=0, n_entered_unclosed=0,
                       n_left_link_mismatch=0, n_left_no_driver=0, n_bike_link_events=0,
                       n_vehicle_enters_traffic=0, n_vehicle_leaves_traffic=0, n_vehicle_aborts=0,
@@ -391,6 +405,8 @@ class Acc(object):
                 self.c['n_left_link_mismatch'] += 1
                 self.c['n_entered_unclosed'] += 1
         # outflow
+        if (cls == CLS_BG or cls == CLS_PT_BG) and veh in self.unknown_type_vehicles:
+            self.unknown_type_bg_pcu += pcu
         L = self.links.get(link)
         if L is None:
             self.unknown_pcu[cls] += pcu
@@ -506,15 +522,16 @@ def stream_events(path, acc):
 
 # ------------------------------------------------------------------ outputs
 
-def residual_series(cap_vph, bg, floor):
-    """Full hourly series from hour 0 to one hour after the last background hour.
+def residual_series(cap_vph, bg, floor, min_hours=0):
+    """Full hourly series from hour 0 to one hour after the last background hour (at least
+    min_hours long). The single place where the floor is applied.
     Returns list of (hour, pcu_bg, residual_vph, clamped)."""
     last = -1
     for h in range(len(bg)):
         if bg[h] > 0:
             last = h
     out = []
-    for h in range(last + 2):
+    for h in range(max(last + 2, min_hours)):
         p = bg[h] if h < len(bg) else 0.0
         r = cap_vph - p
         clamped = r < floor * cap_vph
@@ -544,26 +561,19 @@ def write_outputs(out, acc, net, floor, min_obs, min_obs_slot):
             if any(x > 0 for x in bg):
                 skipped.append(link)
             continue
-        series = residual_series(cap_vph, bg, floor)
+        # hours after the last background hour have r == cap_vph == prev: no extra events
+        series = residual_series(cap_vph, bg, floor, len(res))
         prev = cap_vph
-        for h, p, r, clamped in series:
+        for h, pb, r, clamped in series:
             if r != prev:
                 nce.append((h * 3600, link, r / 3600.0))
             prev = r
             if clamped:
-                floor_hours.append((link, h, p, cap_vph))
-        n = max(len(bg), len(res))
-        for h in range(n):
-            pb = bg[h] if h < len(bg) else 0.0
+                floor_hours.append((link, h, pb, cap_vph))
             pr = res[h] if h < len(res) else 0.0
-            if pb <= 0 and pr <= 0:
-                continue
-            r = cap_vph - pb
-            cl = r < floor * cap_vph
-            if cl:
-                r = floor * cap_vph
-            flow_rows.append('%s;%d;%s;%s;%s;%s;%d\n' % (link, h, fmt_num(pb), fmt_num(pr), fmt_num(cap_vph),
-                                                         fmt_num(r), 1 if cl else 0))
+            if pb > 0 or pr > 0:
+                flow_rows.append('%s;%d;%s;%s;%s;%s;%d\n' % (link, h, fmt_num(pb), fmt_num(pr), fmt_num(cap_vph),
+                                                             fmt_num(r), 1 if clamped else 0))
     for _, _, v in nce:
         if not (v > 0) or math.isinf(v):
             raise AssertionError('non-positive flowCapacity in change events: %r' % v)
@@ -725,6 +735,7 @@ def _run(a, t_start):
     bg_total = bg_unknown + sum(acc.car_pcu[c] + acc.noncar_pcu[c] for c in BACKGROUND)
     res_total = acc.unknown_pcu[CLS_RES] + acc.car_pcu[CLS_RES] + acc.noncar_pcu[CLS_RES]
     unk_share = bg_unknown / bg_total if bg_total > 0 else 0.0
+    unk_type_share = acc.unknown_type_bg_pcu / bg_total if bg_total > 0 else 0.0
     top_unknown = sorted(acc.unknown_ids.items(), key=lambda kv: -kv[1])[:20]
 
     c = acc.c
@@ -758,6 +769,7 @@ def _run(a, t_start):
                                                    if k in acc.partition and acc.partition[k][0] != v)
     manifest = {
         'bg_version': BG_VERSION, 'tool': 'tools/lausitz/background/extract_background.py',
+        'tool_sha256': sha256_file(os.path.abspath(__file__)), 'git_head': git_head(),
         'mode': a.mode, 'status': 'ok',
         'parameters': {'floor': a.floor, 'slice_s': a.slice, 'min_obs': a.min_obs,
                        'min_obs_slot': a.min_obs_slot, 'max_unknown_share': a.max_unknown_share,
@@ -776,11 +788,20 @@ def _run(a, t_start):
                      'noncar_links': {k: round(v, 3) for k, v in acc.noncar_pcu.items()},
                      'unknown_links': {k: round(v, 3) for k, v in acc.unknown_pcu.items()}},
         'vehicles_unknown_type': {'n': len(acc.unknown_type_vehicles),
-                                  'examples': sorted(acc.unknown_type_vehicles)[:10]},
+                                  'examples': sorted(acc.unknown_type_vehicles)[:10],
+                                  'bg_pcu': round(acc.unknown_type_bg_pcu, 3),
+                                  'share_of_bg_flow': unk_type_share,
+                                  'max_share': MAX_UNKNOWN_TYPE_SHARE},
         'transit': transit,
         'area_traversals': area_summary(acc),
     }
     mpath = os.path.join(a.out, 'manifest.json')
+    if unk_type_share > MAX_UNKNOWN_TYPE_SHARE:
+        manifest['status'] = 'aborted_unknown_vehicle_types'
+        with open(mpath, 'w', encoding='ascii') as f:
+            json.dump(manifest, f, indent=1, sort_keys=False)
+        raise InputError('vehicles missing from --vehicles carry %.4f %% of the background flow (> %.4f %%), '
+                         'see %s' % (100 * unk_type_share, 100 * MAX_UNKNOWN_TYPE_SHARE, mpath))
     if unk_share > a.max_unknown_share:
         manifest['status'] = 'aborted_unknown_link_share'
         with open(mpath, 'w', encoding='ascii') as f:
