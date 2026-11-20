@@ -474,8 +474,12 @@ public final class LausitzFreightPreprocessor {
      * Same as {@link #routeWithDurationCap(Carriers, Network, CarrierVehicleTypes, int, int)} plus an
      * optional per-carrier RNG factory for {@link LmdTourRetimer}: when non-null, every routed plan's
      * wave-template clone tours are staggered onto individual per-tour departures and the plan is
-     * re-routed so leg times stay consistent with the shifted departures. LMD_BASELINE {@code run()}
-     * passes the factory; the modular path deliberately does not (no waves there by design C4).
+     * re-routed so leg times stay consistent with the shifted departures; the re-routed tours are then
+     * checked against the duration cap, 21:00 and the service windows and repaired by a later (cap) or
+     * earlier (21:00, windows) departure, or the preprocessing aborts
+     * ({@link LmdTourRetimer#validateAndRepair}, Task C6).
+     * LMD_BASELINE {@code run()} passes the factory; the modular path deliberately does not (no waves
+     * there by design C4).
      */
     static void routeWithDurationCap(Carriers carriers, Network network, CarrierVehicleTypes vehicleTypes,
                                      int jspritIterations, int maxRouteDurationSeconds,
@@ -502,6 +506,7 @@ public final class LausitzFreightPreprocessor {
         }
         NetworkBasedTransportCosts netBasedCosts = costsBuilder.build();
         int iters = Math.max(1, jspritIterations);
+        int retimerRepairs = 0;
         for (Carrier carrier : selectCarriersToRoute(carriers)) {
             int serviceCount = carrier.getServices().size();
             VehicleRoutingProblem vrp = HAGRIDRouterUtils.createRoutingProblem(carrier, network, netBasedCosts);
@@ -514,9 +519,17 @@ public final class LausitzFreightPreprocessor {
             if (tourRetimeRng != null) {
                 LmdTourRetimer.retime(carrier, plan, tourRetimeRng.apply(carrier), maxRouteDurationSeconds);
                 NetworkRouter.routePlan(plan, netBasedCosts);
+                // Task C6: the shift can change window waiting and so the tour duration - check the re-routed
+                // tours against cap, 21:00 and service windows; repair by a new departure or abort
+                retimerRepairs += LmdTourRetimer.validateAndRepair(carrier, plan, netBasedCosts,
+                        maxRouteDurationSeconds);
             }
             carrier.addPlan(plan);
             carrier.setSelectedPlan(plan);
+        }
+        if (tourRetimeRng != null) {
+            LOG.info("LMD tour retimer: {} shifted tour(s) repaired after the re-route check (carrier attribute {}"
+                    + " where > 0)", retimerRepairs, LmdTourRetimer.REPAIRS_ATTRIBUTE);
         }
     }
 
@@ -566,7 +579,8 @@ public final class LausitzFreightPreprocessor {
      * jsprit does not run, so that warning would be missing from the console although the cached
      * plan carries the same unassigned stops. Reads the {@code unassignedJobs} /
      * {@code unassignedParcels} / {@code unassignedJobsAsString} attributes of the carriers the
-     * replay just read and logs them; it changes nothing.
+     * replay just read and logs them; it changes nothing. Logs the {@link LmdTourRetimer#REPAIRS_ATTRIBUTE}
+     * count (Task C6) the same way.
      */
     static void warnUnassignedOnCacheHit(Carriers replayed) {
         for (Carrier carrier : replayed.getCarriers().values()) {
@@ -577,6 +591,11 @@ public final class LausitzFreightPreprocessor {
                         carrier.getId(), jobs.intValue(), carrier.getServices().size(),
                         carrier.getAttributes().getAttribute("unassignedParcels"),
                         carrier.getAttributes().getAttribute("unassignedJobsAsString"));
+            }
+            if (carrier.getAttributes().getAttribute(LmdTourRetimer.REPAIRS_ATTRIBUTE) instanceof Number repairs
+                    && repairs.intValue() > 0) {
+                LOG.warn("Carrier {} (plan served from the jsprit cache): the tour retimer had repaired {} shifted"
+                        + " tour(s) by a new departure", carrier.getId(), repairs.intValue());
             }
         }
     }
