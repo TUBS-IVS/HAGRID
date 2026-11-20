@@ -16,7 +16,8 @@ Two steps:
 
 Conventions (the same as extract_background.py, and as the Java tool writes them):
   * driver from 'vehicle enters traffic' (person in the residents file), dropped at
-    'vehicle leaves traffic' / 'vehicle aborts'; bikes (networkMode bike) are left out.
+    'vehicle leaves traffic' / 'vehicle aborts'; bikes are left out (the extractor's predicate:
+    networkMode of the event OR networkMode of the vehicle type == bike; types from the C2 inputs).
   * traversal = complete 'entered link' -> 'left link' pair on the same link, binned at the
     entry hour (hours are not wrapped at 24:00).
   * an entry still open when its vehicle aborts (or when the file ends) is a censored traversal:
@@ -29,14 +30,18 @@ Checks (Task C4 brief):
   * area-wide (service-area car links, the 3,058 of the pre-check), every hour 06-20: traversal-
     weighted mean of tt / free flow, |replay - VSP| <= 0.01;
   * bottlenecks -25971409, -128990803, -180243114: mean travel time over the peak 15-17 h
-    (entry hours 15, 16, 17 pooled) within +-25 % of VSP;
+    (the spec's "Spitze 15-17 h" = entry hours 15, 16 and 17, pooled) within +-25 % of VSP;
   * traversals per hour (area-wide, 06-20 h) within +-2 % of VSP;
   * completed trips >= 99.5 % of the VSP trips;
   * every reported value finite.
-  Missing traversals must not improve the fit: where the replay has fewer traversals than VSP in an
-  hour (or at a bottleneck in the peak), the missing ones are imputed at both ends of the range seen
-  in that hour (link-hour means of both sides; bottleneck: free flow up to the largest link-hour mean
-  of the day) and the worse deviation is the one checked.
+  Missing traversals must not improve the fit: a link whose replay has fewer traversals over the
+  whole day than VSP (traversals that never happened, e.g. a vehicle aborted) gets that deficit
+  imputed, spread over the hours in proportion to its VSP traversals, at both ends of the link's own
+  range (free flow up to the largest link-hour mean of the day on either side); the worse deviation
+  is the one checked. A traversal that only moves to another hour is no deficit; the +-2 % count
+  check covers hour shifts.
+  The replay's provenance (background manifest and change-event file, residents, network) must match
+  --bg-dir, else input error before anything else.
 
 Exit codes: 0 all checks pass, 1 a check fails (outputs written), 2 input error.
 ASCII only.
@@ -126,6 +131,42 @@ def c2_inputs(bg_dir):
     return {'manifest': m, 'net': net, 'area_links': area_links, 'residents': residents}
 
 
+def bike_vehicles(manifest):
+    """Vehicles whose type has networkMode bike, from the vehicle files of the C2 extraction (checked)."""
+    paths = []
+    for v in manifest['inputs']['vehicles']:
+        if eb.sha256_file(v['path']) != v['sha256']:
+            raise InputError('vehicles changed since the C2 extraction: %s' % v['path'])
+        paths.append(v['path'])
+    types, veh2type = eb.load_vehicles(paths)
+    return frozenset(v for v, t in veh2type.items() if types.get(t, {}).get('mode') == 'bike')
+
+
+def check_provenance(replay_dir, bg_dir):
+    """The replay's summary.json must name the --bg-dir background (manifest and change-event file as
+    they are on disk) and the residents and network of its manifest."""
+    sp = os.path.join(replay_dir, SUMMARY_FILE)
+    mp = os.path.join(bg_dir, 'manifest.json')
+    for p in (sp, mp):
+        if not os.path.isfile(p):
+            raise InputError('missing %s' % p)
+    with open(sp, encoding='ascii') as f:
+        s = json.load(f)
+    with open(mp, encoding='ascii') as f:
+        m = json.load(f)
+    bg = s.get('background') or {}
+    inp = s.get('inputs') or {}
+    pairs = {
+        'background manifest': (bg.get('manifest_sha256'), eb.sha256_file(mp)),
+        'change events': (bg.get('nce_sha256'), eb.sha256_file(os.path.join(bg_dir, 'background_nce.xml.gz'))),
+        'residents': ((inp.get('residents') or {}).get('sha256'), m['inputs']['residents']['sha256']),
+        'network': ((inp.get('network') or {}).get('sha256'), m['inputs']['network']['sha256']),
+    }
+    bad = ['%s (replay %s, bg-dir %s)' % (k, a, b) for k, (a, b) in pairs.items() if a != b]
+    if bad:
+        raise InputError('replay %s was not made with --bg-dir %s: %s' % (replay_dir, bg_dir, '; '.join(bad)))
+
+
 def free_flow(L):
     """floor(length / freespeed) + 1 s (the extractor's and the pre-check's free flow)."""
     return math.floor(L[2] / L[3]) + 1.0
@@ -136,9 +177,10 @@ def free_flow(L):
 class Agg(object):
     """Resident traversals per (link, entry hour) on the kept links, plus counters."""
 
-    def __init__(self, residents, keep_links):
+    def __init__(self, residents, keep_links, bike_vehicles=frozenset()):
         self.residents = residents
         self.keep = keep_links
+        self.bike_vehicles = bike_vehicles   # vehicles whose type has networkMode bike (extractor predicate)
         self.lh = {}          # (link, hour) -> [n, sum_tt, n_open, sum_open_tt]
         self.driver = {}      # vehicle -> networkMode of the current resident trip
         self.open = {}        # vehicle -> (link, t_enter)
@@ -165,7 +207,7 @@ class Agg(object):
             a[1] += tt
 
     def enters_traffic(self, person, veh, mode):
-        if person not in self.residents or mode == 'bike':
+        if person not in self.residents or mode == 'bike' or veh in self.bike_vehicles:
             self.driver.pop(veh, None)
             self.open.pop(veh, None)
             return
@@ -307,8 +349,10 @@ def cmd_aggregate(a):
     head = eb.git_head()
     c2 = c2_inputs(a.bg_dir)
     keep = set(c2['area_links']) | set(BOTTLENECKS)
-    log('aggregating %s: %d residents, %d kept links' % (a.events, len(c2['residents']), len(keep)))
-    agg = Agg(c2['residents'], keep)
+    bikes = bike_vehicles(c2['manifest'])
+    log('aggregating %s: %d residents, %d kept links, %d bike-type vehicles'
+        % (a.events, len(c2['residents']), len(keep), len(bikes)))
+    agg = Agg(c2['residents'], keep, bikes)
     digest, nbytes = stream(a.events, agg)
     write_aggregate(a.out, agg, {'tool': 'tools/lausitz/background/compare_validation.py aggregate',
                                  'tool_sha256': tool_sha, 'git_head': head,
@@ -393,12 +437,41 @@ def hour_stats(lh, links, ff):
     return out
 
 
-def worst_delta(n_v, mean_v, n_r, sum_r, lo, hi, relative):
-    """Deviation of the replay mean from the VSP mean; with m = n_v - n_r > 0 missing replay
-    traversals imputed at lo and at hi, the larger absolute deviation (the sign kept).
-    relative: (replay / VSP - 1) instead of (replay - VSP)."""
-    m = n_v - n_r
-    cands = [(n_r, sum_r)] if m <= 0 else [(n_v, sum_r + m * lo), (n_v, sum_r + m * hi)]
+def imputed(lh_v, lh_r, links):
+    """(link, hour) -> imputed replay traversals. Per link the real deficit over the whole day,
+    max(0, n_vsp - n_replay) (traversals that never happened), spread over the link's VSP hours in
+    proportion to its VSP traversals there. A traversal that only moved to another hour is no deficit."""
+    nv, nr = {}, {}
+    for lh, tot in ((lh_v, nv), (lh_r, nr)):
+        for (l, h), (n, st, no, so) in lh.items():
+            if l in links:
+                tot[l] = tot.get(l, 0) + n + no
+    out = {}
+    for (l, h), (n, st, no, so) in lh_v.items():
+        if l not in links or n + no == 0:
+            continue
+        d = nv[l] - nr.get(l, 0)
+        if d > 0:
+            out[(l, h)] = d * (n + no) / float(nv[l])
+    return out
+
+
+def link_tt_bounds(lh_v, lh_r, links, ff):
+    """link -> (free flow, largest link-hour mean travel time of the day on either side): the range
+    an imputed traversal of that link is put at (both ends, the worse one checked)."""
+    hi = {}
+    for lh in (lh_v, lh_r):
+        for (l, h), (n, st, no, so) in lh.items():
+            if l in links and n + no > 0:
+                hi[l] = max(hi.get(l, ff[l]), (st + so) / (n + no))
+    return {l: (ff[l], hi.get(l, ff[l])) for l in links}
+
+
+def worst_delta(mean_v, n_r, sum_r, m, add_lo, add_hi, relative):
+    """Deviation of the replay mean from the VSP mean. With m > 0 imputed traversals (their sums
+    add_lo at the lower and add_hi at the upper end of their range) the larger absolute deviation
+    of the two (the sign kept). relative: (replay / VSP - 1) instead of (replay - VSP)."""
+    cands = [(n_r, sum_r)] if m <= 0 else [(n_r + m, sum_r + add_lo), (n_r + m, sum_r + add_hi)]
     best = None
     for n, s in cands:
         if n <= 0:
@@ -423,6 +496,9 @@ def compare(vsp, replay, area_links, ff):
     lh_r, s_r = replay
     hv = hour_stats(lh_v, area_links, ff)
     hr = hour_stats(lh_r, area_links, ff)
+    keep = set(area_links) | set(BOTTLENECKS)
+    imp = imputed(lh_v, lh_r, keep)
+    bounds = link_tt_bounds(lh_v, lh_r, {l for (l, h) in imp}, ff)
     hourly = []
     fails = []
     for h in sorted(set(hv) | set(hr)):
@@ -432,9 +508,12 @@ def compare(vsp, replay, area_links, ff):
         nr = r['n'] if r else 0
         ratio_v = v['sum_ratio'] / nv if nv else float('nan')
         ratio_r = r['sum_ratio'] / nr if nr else float('nan')
-        lo = min(x['rmin'] for x in (v, r) if x) if (v or r) else float('nan')
-        hi = max(x['rmax'] for x in (v, r) if x) if (v or r) else float('nan')
-        d = worst_delta(nv, ratio_v, nr, r['sum_ratio'] if r else 0.0, lo, hi, False) if nv else float('nan')
+        mh = [(m, l) for (l, hh), m in imp.items() if hh == h and l in area_links]
+        m = sum(x for x, _ in mh)
+        add_lo = sum(x * bounds[l][0] / ff[l] for x, l in mh)
+        add_hi = sum(x * bounds[l][1] / ff[l] for x, l in mh)
+        d = worst_delta(ratio_v, nr, r['sum_ratio'] if r else 0.0, m, add_lo, add_hi, False) \
+            if nv else float('nan')
         dn = (nr / nv - 1.0) if nv else float('nan')
         ros_v = v['sum_tt_complete'] / v['sum_ff_complete'] if v and v['sum_ff_complete'] else float('nan')
         ros_r = r['sum_tt_complete'] / r['sum_ff_complete'] if r and r['sum_ff_complete'] else float('nan')
@@ -443,7 +522,7 @@ def compare(vsp, replay, area_links, ff):
                    n_censored_vsp=(nv - v['n_complete']) if v else 0,
                    n_censored_replay=(nr - r['n_complete']) if r else 0,
                    ratio_of_sums_vsp_complete=ros_v, ratio_of_sums_replay_complete=ros_r,
-                   n_complete_vsp=v['n_complete'] if v else 0)
+                   n_complete_vsp=v['n_complete'] if v else 0, n_imputed=m)
         row['in_check'] = h in HOURS
         if h in HOURS:
             if not finite(d, dn, ratio_v, ratio_r):
@@ -462,12 +541,6 @@ def compare(vsp, replay, area_links, ff):
     bott = []
     for b in BOTTLENECKS:
         f0 = ff[b]
-        means = []
-        for lh in (lh_v, lh_r):
-            for (link, h), (n, st, no, so) in lh.items():
-                if link == b and n + no > 0:
-                    means.append((st + so) / (n + no))
-        hi = max(means) if means else float('nan')
         for h in sorted({h for (l, h) in lh_v if l == b} | {h for (l, h) in lh_r if l == b}):
             v = lh_v.get((b, h), [0, 0.0, 0, 0.0])
             r = lh_r.get((b, h), [0, 0.0, 0, 0.0])
@@ -475,15 +548,18 @@ def compare(vsp, replay, area_links, ff):
             bott.append(dict(link=b, hour=str(h), free_flow_s=f0, n_vsp=nv, n_replay=nr,
                              mean_tt_vsp=(v[1] + v[3]) / nv if nv else float('nan'),
                              mean_tt_replay=(r[1] + r[3]) / nr if nr else float('nan'),
-                             dev_checked=float('nan'), in_check=False))
+                             dev_checked=float('nan'), in_check=False, n_imputed=imp.get((b, h), 0.0)))
         nv = sum(lh_v.get((b, h), [0, 0, 0, 0])[0] + lh_v.get((b, h), [0, 0, 0, 0])[2] for h in PEAK)
         sv = sum(lh_v.get((b, h), [0, 0.0, 0, 0.0])[1] + lh_v.get((b, h), [0, 0.0, 0, 0.0])[3] for h in PEAK)
         nr = sum(lh_r.get((b, h), [0, 0, 0, 0])[0] + lh_r.get((b, h), [0, 0, 0, 0])[2] for h in PEAK)
         sr = sum(lh_r.get((b, h), [0, 0.0, 0, 0.0])[1] + lh_r.get((b, h), [0, 0.0, 0, 0.0])[3] for h in PEAK)
         mv = sv / nv if nv else float('nan')
-        dev = worst_delta(nv, mv, nr, sr, f0, hi, True) if nv else float('nan')
+        m = sum(imp.get((b, h), 0.0) for h in PEAK)
+        lo, hi = bounds[b] if m > 0 else (f0, f0)
+        dev = worst_delta(mv, nr, sr, m, m * lo, m * hi, True) if nv else float('nan')
         row = dict(link=b, hour='15-17', free_flow_s=f0, n_vsp=nv, n_replay=nr, mean_tt_vsp=mv,
-                   mean_tt_replay=sr / nr if nr else float('nan'), dev_checked=dev, in_check=True)
+                   mean_tt_replay=sr / nr if nr else float('nan'), dev_checked=dev, in_check=True,
+                   n_imputed=m)
         bott.append(row)
         if not finite(dev, mv, row['mean_tt_replay']):
             fails.append('bottleneck %s: peak value not finite (VSP n %d, replay n %d)' % (b, nv, nr))
@@ -514,8 +590,26 @@ def compare(vsp, replay, area_links, ff):
                  'link_hours_vsp_without_replay_06_20': len(missing_lh),
                  'traversals_there_vsp': sum(x[0] + x[2] for _, x in missing_lh),
                  'traversals_vsp_06_20': in_hours_v},
+        'imputation': {'links_with_deficit': len({l for (l, h) in imp}),
+                       'traversals_imputed': sum(imp.values())},
     }
     return result, hourly, bott
+
+
+LINK_HOUR_CMP_COLS = ('link', 'hour', 'n_vsp', 'n_replay', 'mean_tt_vsp', 'mean_tt_replay', 'freeflow')
+
+
+def link_hour_rows(lh_v, lh_r, links, ff):
+    """Both tables joined per (link, hour) on `links` (complete + censored traversals)."""
+    rows = []
+    for (l, h) in sorted(k for k in set(lh_v) | set(lh_r) if k[0] in links):
+        v = lh_v.get((l, h), [0, 0.0, 0, 0.0])
+        r = lh_r.get((l, h), [0, 0.0, 0, 0.0])
+        nv, nr = v[0] + v[2], r[0] + r[2]
+        rows.append(dict(link=l, hour=h, n_vsp=nv, n_replay=nr,
+                         mean_tt_vsp=(v[1] + v[3]) / nv if nv else float('nan'),
+                         mean_tt_replay=(r[1] + r[3]) / nr if nr else float('nan'), freeflow=ff[l]))
+    return rows
 
 
 def crosscheck(java_lh, py_lh, keep):
@@ -545,9 +639,9 @@ def write_rows(path, rows, cols):
 
 HOURLY_COLS = ('hour', 'in_check', 'n_vsp', 'n_replay', 'n_dev', 'ratio_vsp', 'ratio_replay', 'delta_ratio',
                'delta_ratio_checked', 'n_censored_vsp', 'n_censored_replay', 'n_complete_vsp',
-               'ratio_of_sums_vsp_complete', 'ratio_of_sums_replay_complete')
+               'ratio_of_sums_vsp_complete', 'ratio_of_sums_replay_complete', 'n_imputed')
 BOTT_COLS = ('link', 'hour', 'in_check', 'free_flow_s', 'n_vsp', 'n_replay', 'mean_tt_vsp', 'mean_tt_replay',
-             'dev_checked')
+             'dev_checked', 'n_imputed')
 
 
 def manifest_check(hourly, manifest):
@@ -572,6 +666,7 @@ def manifest_check(hourly, manifest):
 
 
 def cmd_compare(a):
+    check_provenance(a.replay, a.bg_dir)   # before anything else
     c2 = c2_inputs(a.bg_dir)
     links = c2['net']['links']
     area = c2['area_links']
@@ -600,6 +695,8 @@ def cmd_compare(a):
     os.makedirs(a.out, exist_ok=True)
     write_rows(os.path.join(a.out, 'hourly.csv'), hourly, HOURLY_COLS)
     write_rows(os.path.join(a.out, 'bottlenecks.csv'), bott, BOTT_COLS)
+    write_rows(os.path.join(a.out, 'link_hour_cmp.csv'), link_hour_rows(vsp[0], replay[0], keep, ff),
+               LINK_HOUR_CMP_COLS)
     with open(os.path.join(a.out, 'comparison.json'), 'w', encoding='ascii') as f:
         json.dump(result, f, indent=1, default=lambda x: None)
     for row in hourly:

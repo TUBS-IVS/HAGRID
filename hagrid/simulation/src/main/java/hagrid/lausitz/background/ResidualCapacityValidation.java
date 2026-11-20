@@ -62,6 +62,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -222,7 +223,10 @@ public final class ResidualCapacityValidation {
         // 4. one mobsim
         Set<Id<Person>> residentIds = new HashSet<>();
         sc.getPopulation().getPersons().keySet().forEach(residentIds::add);
-        Traversals trav = new Traversals(residentIds);
+        Traversals trav = new Traversals(residentIds, id -> {
+            Vehicle v = sc.getVehicles().getVehicles().get(id);
+            return v == null ? null : v.getType().getNetworkMode();
+        });
         EventsManager events = EventsUtils.createEventsManager();
         EventWriterXML writer = new EventWriterXML(out.resolve(EVENTS_FILE).toString());
         events.addHandler(writer);
@@ -565,9 +569,12 @@ public final class ResidualCapacityValidation {
         private long censoredAtEnd;
         private long complete;
         private double lastTime;
+        /** Vehicle -> networkMode of its type (null if unknown): the extractor's bike predicate. */
+        private final Function<Id<Vehicle>, String> typeMode;
 
-        Traversals(Set<Id<Person>> residents) {
+        Traversals(Set<Id<Person>> residents, Function<Id<Vehicle>, String> typeMode) {
             this.residents = residents;
+            this.typeMode = typeMode;
         }
 
         @Override
@@ -587,7 +594,9 @@ public final class ResidualCapacityValidation {
                     add(ll.getLinkId(), (double) o[1], ll.getTime() - (double) o[1], false);
                 }
             } else if (e instanceof VehicleEntersTrafficEvent ve) {
-                if (!residents.contains(ve.getPersonId()) || "bike".equals(ve.getNetworkMode())) {
+                // bikes left out as in the extractor: event networkMode OR vehicle type networkMode == bike
+                if (!residents.contains(ve.getPersonId()) || "bike".equals(ve.getNetworkMode())
+                        || "bike".equals(typeMode.apply(ve.getVehicleId()))) {
                     driver.remove(ve.getVehicleId());
                     open.remove(ve.getVehicleId());
                     return;

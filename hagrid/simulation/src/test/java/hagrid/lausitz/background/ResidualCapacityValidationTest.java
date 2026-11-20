@@ -11,6 +11,8 @@ import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.TransportMode;
 import org.matsim.api.core.v01.events.LinkEnterEvent;
 import org.matsim.api.core.v01.events.LinkLeaveEvent;
+import org.matsim.api.core.v01.events.VehicleEntersTrafficEvent;
+import org.matsim.api.core.v01.events.VehicleLeavesTrafficEvent;
 import org.matsim.api.core.v01.network.Link;
 import org.matsim.api.core.v01.network.Network;
 import org.matsim.api.core.v01.network.NetworkFactory;
@@ -166,6 +168,33 @@ class ResidualCapacityValidationTest {
                 "{\"bg_version\": \"bg-1\", \"mode\": \"validation\", \"status\": \"ok\"}");
         assertThatThrownBy(() -> BackgroundTraffic.applyValidation(scaled, fx.bg))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("flowCapacityFactor");
+    }
+
+    @Test
+    @DisplayName("bike predicate as in the extractor: a vehicle of a bike type is left out even on a car leg")
+    void bikeByVehicleTypeIsLeftOut(@TempDir Path tmp) throws Exception {
+        Id<Person> r = Id.createPersonId("r1");
+        Id<Vehicle> bikeTyped = Id.create("r1_bk", Vehicle.class);
+        Id<Vehicle> car = Id.create("r1_car", Vehicle.class);
+        ResidualCapacityValidation.Traversals t = new ResidualCapacityValidation.Traversals(Set.of(r),
+                id -> id.equals(bikeTyped) ? "bike" : "car");
+        Id<Link> in = Id.createLinkId("in");
+        Id<Link> bn = Id.createLinkId("bn");
+        for (Id<Vehicle> v : List.of(bikeTyped, car)) {
+            double t0 = v.equals(car) ? 100.0 : 0.0;
+            t.handleEvent(new VehicleEntersTrafficEvent(t0, r, in, v, TransportMode.car, 1.0));
+            t.handleEvent(new LinkLeaveEvent(t0 + 1, v, in));
+            t.handleEvent(new LinkEnterEvent(t0 + 1, v, bn));
+            t.handleEvent(new LinkLeaveEvent(t0 + 31, v, bn));
+            t.handleEvent(new VehicleLeavesTrafficEvent(t0 + 40, r, bn, v, TransportMode.car, 1.0));
+        }
+        t.finish();
+        assertThat(t.counters().get("traversals_complete")).isEqualTo(1L);
+        assertThat(t.counters().get("vehicle_enters_traffic")).isEqualTo(1L);
+        Path csv = tmp.resolve("lh.csv");
+        t.writeLinkHour(csv);
+        assertThat(Files.readAllLines(csv)).containsExactly("# CV_VERSION=cv-1",
+                "link;hour;n;sum_tt_s;n_open;sum_open_tt_s", "bn;0;1;30.000;0;0.000");
     }
 
     // ================================================================== fixture

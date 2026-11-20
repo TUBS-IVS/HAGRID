@@ -70,6 +70,15 @@ def test_aggregate_residents_only_complete_pairs_binned_at_entry(tmp_path, bottl
     assert s['vehicle_enters_traffic_by_mode'] == {'car': 2}
 
 
+def test_aggregate_bike_by_vehicle_type_even_with_another_network_mode(tmp_path, bottleneck_l3):
+    sc = tb.Scenario(tmp_path)
+    sc.ev.pass_link(H(8, 10), H(8, 10, 30), 'r1', sc.veh('r1_bk', 'bike'), 'L1', mode='car')   # type bike
+    sc.ev.pass_link(H(8, 20), H(8, 20, 30), 'r2', sc.veh('r2_car'), 'L1')
+    sc.run(mode='validation')
+    lh, s = _aggregate(sc)
+    assert lh == {('L1', 8): [1, 30.0, 0, 0.0]}                  # r2 only
+
+
 def test_aggregate_abort_and_end_of_file_are_censored(tmp_path, bottleneck_l3):
     sc = tb.Scenario(tmp_path)
     ev = sc.ev
@@ -200,8 +209,22 @@ def test_missing_traversals_cannot_improve_the_fit(bottleneck_bn):
     row = [r for r in hourly if r['hour'] == 9][0]
     assert abs(row['delta_ratio']) < 1e-9                  # own mean: a perfect, but false, fit
     assert row['n_dev'] == pytest.approx(-1 / 101)         # within the 2 % count tolerance
-    assert row['delta_ratio_checked'] == pytest.approx(200.0 / 10201)   # missing one imputed at ratio 3
+    assert row['n_imputed'] == 1.0                         # B lost its only traversal over the whole day
+    assert row['delta_ratio_checked'] == pytest.approx(200.0 / 10201)   # imputed at B's upper bound, ratio 3
     assert not res['pass']
+
+
+def test_an_hour_shift_is_no_deficit(bottleneck_bn):
+    vsp = base_table()
+    vsp[('B', 9)] = [1, 30.0, 0, 0.0]
+    replay = base_table()
+    replay[('B', 10)] = [1, 30.0, 0, 0.0]                  # the same traversal, one hour later
+    res, hourly, _ = run_compare(vsp, replay)
+    for h in (9, 10):
+        row = [r for r in hourly if r['hour'] == h][0]
+        assert row['n_imputed'] == 0
+        assert row['delta_ratio_checked'] == row['delta_ratio']
+    assert res['imputation'] == {'links_with_deficit': 0, 'traversals_imputed': 0}
 
 
 def test_censored_traversals_count(bottleneck_bn):
@@ -284,12 +307,61 @@ def test_cli_aggregate_and_compare(tmp_path, bottleneck_l3):
     sc.run(mode='validation')
     _aggregate(sc, out='vsp')
     _aggregate(sc, out='replay_py')
+    replay = os.path.join(sc.d, 'replay_py')
+    add_provenance(replay, sc.out)    # as the Java tool writes it
     out = os.path.join(sc.d, 'cmp')
-    rc = cv.main(['compare', '--vsp', os.path.join(sc.d, 'vsp'), '--replay', os.path.join(sc.d, 'replay_py'),
-                  '--bg-dir', sc.out, '--out', out, '--crosscheck', os.path.join(sc.d, 'replay_py')])
+    rc = cv.main(['compare', '--vsp', os.path.join(sc.d, 'vsp'), '--replay', replay,
+                  '--bg-dir', sc.out, '--out', out, '--crosscheck', replay])
     assert rc == 0
     with open(os.path.join(out, 'comparison.json'), encoding='ascii') as f:
         res = json.load(f)
     assert res['pass'] and res['vsp_vs_c2_manifest']['mismatches'] == []
     assert res['crosscheck_java_vs_python']['n_diffs'] == 0
     assert os.path.isfile(os.path.join(out, 'hourly.csv')) and os.path.isfile(os.path.join(out, 'bottlenecks.csv'))
+    with open(os.path.join(out, 'link_hour_cmp.csv'), encoding='ascii') as f:
+        lines = f.read().splitlines()
+    assert lines[1] == 'link;hour;n_vsp;n_replay;mean_tt_vsp;mean_tt_replay;freeflow'
+    assert 'L1;8;1;1;20;20;11' in lines           # L1: 100 m at 10 m/s -> free flow 11 s; passes take 20 s
+
+
+def add_provenance(replay_dir, bg_dir):
+    p = os.path.join(replay_dir, cv.SUMMARY_FILE)
+    with open(p, encoding='ascii') as f:
+        s = json.load(f)
+    with open(os.path.join(bg_dir, 'manifest.json'), encoding='ascii') as f:
+        m = json.load(f)
+    s['background'] = {'manifest_sha256': cv.eb.sha256_file(os.path.join(bg_dir, 'manifest.json')),
+                       'nce_sha256': cv.eb.sha256_file(os.path.join(bg_dir, 'background_nce.xml.gz'))}
+    s['inputs'] = {'residents': {'sha256': m['inputs']['residents']['sha256']},
+                   'network': {'sha256': m['inputs']['network']['sha256']}}
+    with open(p, 'w', encoding='ascii') as f:
+        json.dump(s, f)
+    return s
+
+
+@pytest.mark.parametrize('field', ['manifest', 'nce', 'residents', 'network', 'absent'])
+def test_compare_rejects_a_replay_made_with_another_background(tmp_path, bottleneck_l3, field):
+    sc = tb.Scenario(tmp_path)
+    sc.ev.pass_link(H(8, 10), H(8, 10, 20), 'r1', sc.veh('r1_car'), 'L1')
+    sc.run(mode='validation')
+    _aggregate(sc, out='vsp')
+    _aggregate(sc, out='replay')
+    replay = os.path.join(sc.d, 'replay')
+    s = add_provenance(replay, sc.out)
+    if field == 'manifest':
+        s['background']['manifest_sha256'] = '0' * 64
+    elif field == 'nce':
+        s['background']['nce_sha256'] = '0' * 64
+    elif field == 'absent':
+        del s['background']
+    else:
+        s['inputs'][field]['sha256'] = '0' * 64
+    with open(os.path.join(replay, cv.SUMMARY_FILE), 'w', encoding='ascii') as f:
+        json.dump(s, f)
+    out = os.path.join(sc.d, 'cmp')
+    rc = cv.main(['compare', '--vsp', os.path.join(sc.d, 'vsp'), '--replay', replay, '--bg-dir', sc.out,
+                  '--out', out])
+    assert rc == 2
+    assert not os.path.exists(out)                 # rejected before anything else
+    with pytest.raises(cv.InputError, match='was not made with'):
+        cv.check_provenance(replay, sc.out)

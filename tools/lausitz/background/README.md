@@ -119,16 +119,27 @@ python -u compare_validation.py compare --vsp <vsp-agg> --replay <out> --bg-dir 
 - A route that is not valid on the network (unknown link, gap, mode not allowed, vehicle missing)
   or a resident missing from the plans aborts with exit code 2 (`invalid_routes.csv`).
 - Both sides use the extractor's conventions: driver from `vehicle enters traffic`, complete
-  `entered link -> left link` pairs, binned at the entry hour, bikes left out. An entry still open
+  `entered link -> left link` pairs, binned at the entry hour, bikes left out by the extractor's
+  predicate (networkMode of the event or of the vehicle type is `bike`). An entry still open
   at a `vehicle aborts` or at the end of the events is a censored traversal and counts.
   `--crosscheck` checks the Java table against the Python aggregate of the replay events; the VSP
   aggregate is checked against the C2 manifest's resident area statistics.
+- `compare` first checks the replay's provenance: the background manifest and change-event file
+  named in its `summary.json` must be the ones in `--bg-dir`, and its residents and network those of
+  the `--bg-dir` manifest; otherwise exit code 2 before anything else.
 - Checks (Task C4 brief): area-wide (3,058 links), hours 06-20, traversal-weighted mean of
   travel time / free flow, |replay - VSP| <= 0.01; bottlenecks `-25971409`, `-128990803`,
-  `-180243114`, mean travel time over 15-17 h within +-25 %; traversals per hour within +-2 %;
-  completed trips >= 99.5 % of VSP; every value finite. Missing replay traversals are imputed at
-  both ends of the observed range and the worse deviation is checked, so they cannot improve the
-  fit. Exit code 0 pass, 1 a check fails, 2 input error. Nothing is tuned to pass (spec 4.10).
+  `-180243114`, mean travel time over the peak within +-25 %, where the peak ("Spitze 15-17 h" of
+  the spec) is the entry hours 15, 16 and 17 pooled; traversals per hour within +-2 %;
+  completed trips >= 99.5 % of VSP; every value finite. Exit code 0 pass, 1 a check fails, 2 input
+  error. Nothing is tuned to pass (spec 4.10).
+- Missing traversals cannot improve the fit: a link with fewer replay than VSP traversals over the
+  whole day (traversals that never happened, e.g. an aborted vehicle) gets that deficit imputed,
+  spread over the hours in proportion to its VSP traversals, at both ends of the link's own range
+  (free flow up to its largest link-hour mean of the day on either side); the worse deviation is
+  checked. A traversal that only moves to another hour is no deficit; the +-2 % count check covers it.
+- Outputs of `compare`: `comparison.json`, `hourly.csv`, `bottlenecks.csv` and `link_hour_cmp.csv`
+  (`link;hour;n_vsp;n_replay;mean_tt_vsp;mean_tt_replay;freeflow`, every area and bottleneck link-hour).
 
 # External demand count (Task C7)
 
