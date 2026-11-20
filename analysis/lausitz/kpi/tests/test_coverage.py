@@ -539,27 +539,69 @@ def _write_trips(d, rows):
             f.write("t%d;%s;%s;%s\n" % (i, person, mm, modes))
 
 
-def test_walk_fallback_trips_are_counted_in_the_final_iteration_plans(tmp_path):
-    """Review I2: trips with main_mode drt but no drt leg in output_trips (final iteration);
-    the Java routing counter only as a whole-run diagnostic sum."""
+def _leg(mode, routing="drt"):
+    return ('<leg mode="%s" dep_time="08:00:00"><attributes><attribute name="routingMode" '
+            'class="java.lang.String">%s</attribute></attributes></leg>' % (mode, routing))
+
+
+def _act(t="home"):
+    return '<activity type="%s" x="0" y="0"/>' % t
+
+
+_ACCESS_DRT_EGRESS = (_act() + _leg("walk") + _act("drt interaction") + _leg("drt")
+                      + _act("drt interaction") + _leg("walk") + _act("work"))
+_FALLBACK = _act() + _leg("walk") + _act("work")
+
+
+def _write_plans(d, persons):
+    """persons: list of (id, [(selected, body), ...]) -- a synthetic output_plans."""
+    xml = ['<?xml version="1.0" encoding="utf-8"?><plans>']
+    for pid, plans in persons:
+        xml.append('<person id="%s">' % pid)
+        for sel, body in plans:
+            xml.append('<plan score="1" selected="%s">%s</plan>' % (sel, body))
+        xml.append("</person>")
+    xml.append("</plans>")
+    with gzip.open(d / "DRT_TEST.output_plans.xml.gz", "wt", encoding="utf-8") as f:
+        f.write("".join(xml))
+
+
+def test_walk_fallback_trips_are_counted_from_the_selected_plans(tmp_path):
+    """C10a r2: output_trips labels fallbacks main_mode walk, so the KPI reads the selected
+    plans (routingMode drt, no drt leg); the Java routing counter stays a whole-run sum."""
     d = _drt_run(tmp_path, range(220, 251))
-    _write_trips(d, [("p1", "drt", "walk-drt-walk"), ("p2", "drt", "walk"),
-                     ("p3", "drt", "walk"), ("p4", "car", "car"),
-                     ("parcel_9", "drt", "walk")])            # a parcel walk is not a pax one
+    _write_trips(d, [("p1", "drt", "walk-drt-walk"), ("p2", "walk", "walk")])
+    _write_plans(d, [
+        ("p1", [("yes", _ACCESS_DRT_EGRESS)]),                      # (b) normal drt: no
+        ("p2", [("yes", _FALLBACK)]),                               # (a) fallback: yes
+        ("p3", [("yes", _FALLBACK + _leg("walk") + _act("home"))]), # (a) two trips? one more
+        ("parcel_9", [("yes", _FALLBACK)]),                         # (c) parcel: no
+        ("p4", [("no", _FALLBACK), ("yes", _act() + _leg("car", "car") + _act("work"))]),  # (d)
+    ])
     lines = ["iteration;beyond_radius;same_stop"] + ["%d;%d;%d" % (it, 1 if it < 226 else 0, 0)
                                                      for it in range(220, 251)]
     (d / "DRT_TEST.drt_stop_access_fallbacks.csv").write_text("\n".join(lines) + "\n",
                                                                encoding="utf-8")
     k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "out")))
     fb = k["pax_walk_fallback_trips"]
-    assert fb["value"] == "2"
+    assert fb["value"] == "3"
     assert fb["coverage"] == "final_iteration" and fb["coverage_window"] == "250"
+    assert "pax_walk_fallback_trips_unavailable" not in k
     diag = k["pax_walk_fallback_routings_beyond_radius"]
     assert diag["value"] == "6"                     # summed over the whole run, not ~0
     assert diag["coverage"] == "final_iteration" and diag["coverage_window"] == "220-250"
     assert "WHOLE-RUN DIAGNOSTIC" in diag["source"]
     assert "pax_walk_fallback_beyond_radius" not in k
     assert "pax_walk_fallback_trips" in k["modal_share_drt"]["source"]
+    assert "count as walk" in k["modal_share_drt"]["source"]
+
+
+def test_walk_fallback_trips_without_output_plans_emit_a_flag_not_zero(tmp_path):
+    d = _drt_run(tmp_path, range(220, 251))
+    _write_trips(d, [("p1", "drt", "walk-drt-walk")])
+    k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "out")))
+    assert "pax_walk_fallback_trips" not in k
+    assert k["pax_walk_fallback_trips_unavailable"]["value"] == "1"
 
 
 def test_planned_mode_share_is_a_plateau_family_next_to_modal_share(tmp_path):

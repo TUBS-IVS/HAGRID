@@ -61,7 +61,7 @@ COVERAGE = {
     "drt_rejection_rate_final_iteration": _F, "wait_mean_final_iteration": _F,
     "wait_median_final_iteration": _F, "drt_vehicles_final_iteration": _F,
     "drt_vehicle_km_final_iteration": _F,
-    # passenger walk fallbacks: trips held in the final plans (output_trips) and the Java
+    # passenger walk fallbacks: trips held in the final selected plans (output_plans; output_trips counts them as walk) and the Java
     # routing counter as a whole-run sum (drt_stop_access_fallbacks; window = its iterations)
     "pax_walk_fallback_trips": _F,
     "pax_walk_fallback_routings_beyond_radius": _F, "pax_walk_fallback_routings_same_stop": _F,
@@ -163,7 +163,7 @@ COVERAGE = {
     "service_profile_unknown_task_hours": _F, "service_profile_no_windows": _F,
     "parcel_contaminated_kpis": _F,
     "drt_off_control": _F, "background_traffic": _F, "retimer_repairs_unavailable": _F,
-    "window_rejection_split_unavailable": _F,
+    "window_rejection_split_unavailable": _F, "pax_walk_fallback_trips_unavailable": _F,
     # describes the plateau window itself (requested vs used) -> plateau, with that window
     "plateau_window": _P,
 }

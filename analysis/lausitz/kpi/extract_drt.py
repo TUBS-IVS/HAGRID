@@ -162,9 +162,10 @@ _MARKER_SOURCE = (
 
 
 #: Note on every output_trips modal share (review I2): MATSim's walk fallback keeps routing
-#: mode drt, so a walked "drt" trip is inside modal_share_drt.
-_MODAL_SRC = ("output_trips (no parcel persons; final iteration; walk-fallback trips with "
-              "main_mode drt but no drt leg count as drt, see pax_walk_fallback_trips)")
+#: mode drt, but output_trips labels such a trip main_mode walk -- so it counts as walk here.
+_MODAL_SRC = ("output_trips (no parcel persons; final iteration; walk-fallback trips appear "
+              "as main_mode walk and count as walk, not drt: modal_share_drt excludes them, "
+              "see pax_walk_fallback_trips)")
 
 #: Source of the planned_mode_share_* family (controller ruling M1).
 _PLANNED_SRC = ("modestats: geplante Fahrten inkl. Paketpersonen (1c/1d) -- planned trips of "
@@ -318,27 +319,66 @@ def _window_rejection_rows(run_dir, prefix, rides, rejections, cs_win, plateau_f
     return out
 
 
-def _walk_fallback_rows(run_dir, prefix, trips):
-    """Passenger walk fallbacks (B7 carry, review I2).
+def _count_plan_walk_fallbacks(plans_file):
+    """Passenger walk-fallback trips in the SELECTED plans of a MATSim output_plans file.
 
-    `pax_walk_fallback_trips`: passenger trips of the final iteration's output_trips with
-    main_mode drt but no drt leg -- MATSim's walk fallback keeps routing mode drt, so these
-    are the fallbacks held in the selected plans (and counted inside modal_share_drt).
-    Every DRT run with main_mode/modes columns (door stops can fall back too).
+    A trip is the leg sequence between two real activities (stage activities, type ending
+    in " interaction", are not trip ends). It is a fallback when a leg carries
+    routingMode=drt but no leg has mode drt. Streams the file (it is large)."""
+    n = 0
+    with gzip.open(plans_file, "rb") as fh:
+        for _ev, el in ET.iterparse(fh, events=("end",)):
+            if el.tag != "person":
+                continue
+            pid = str(el.get("id", ""))
+            if not pid.startswith(pax_only.PARCEL_PREFIX):
+                for plan in el.findall("plan"):
+                    if plan.get("selected") != "yes":
+                        continue
+                    legs = []
+                    for child in plan:
+                        if child.tag == "leg":
+                            rm = None
+                            for at in child.iter("attribute"):
+                                if at.get("name") == "routingMode":
+                                    rm = (at.text or "").strip()
+                            legs.append((child.get("mode"), rm))
+                        elif child.tag == "activity":
+                            if str(child.get("type", "")).endswith(" interaction"):
+                                continue
+                            if (legs and any(r == "drt" for _m, r in legs)
+                                    and not any(m == "drt" for m, _r in legs)):
+                                n += 1
+                            legs = []
+            el.clear()
+    return n
+
+
+def _walk_fallback_rows(run_dir, prefix, trips):
+    """Passenger walk fallbacks (B7 carry, review I2, C10a r2).
+
+    `pax_walk_fallback_trips`: passenger trips of the final iteration's SELECTED plans
+    (output_plans) whose legs carry routingMode drt but contain no drt leg -- MATSim's walk
+    fallback keeps the routing mode. output_trips labels these trips main_mode walk, so
+    they are counted as walk there (modal_share_drt excludes them; it is a lower bound on
+    virtual-stop runs). Without output_plans no row, a meta flag instead (never 0).
 
     The Java counter drt_stop_access_fallbacks.csv (drtStops=virtual only) counts ROUTING
     CALLS of each iteration's replanning; with innovation off in the plateau it is ~0 by
     construction, so it is published only as a whole-run diagnostic: the sum over all its
     iterations, coverage final_iteration with the iteration range as window."""
     out = []
-    if {"main_mode", "modes"} <= set(trips.columns):
-        pax, _parcels = pax_only.split_parcels(trips, "person")
-        fb = pax[(pax["main_mode"] == "drt")
-                 & ~pax["modes"].astype(str).str.contains("drt", regex=False)]
-        out.append(row("passenger", "pax_walk_fallback_trips", int(len(fb)), "trips",
-                       "output_trips (final iteration): passenger trips with main_mode drt "
-                       "but no drt leg (MATSim walk fallback, routing mode drt kept); "
-                       "included in modal_share_drt"))
+    plans = _stats_file(run_dir, prefix, "output_plans.xml.gz")
+    if plans is not None:
+        out.append(row("passenger", "pax_walk_fallback_trips",
+                       _count_plan_walk_fallbacks(plans), "trips",
+                       "output_plans (final iteration, selected plans, no parcel persons): "
+                       "trips with routingMode drt but no drt leg (MATSim walk fallback); "
+                       "output_trips labels them main_mode walk, so modal_share_drt "
+                       "excludes them"))
+    else:
+        out.append(row("meta", "pax_walk_fallback_trips_unavailable", 1, "flag",
+                       "pax_walk_fallback_trips withheld: output_plans.xml.gz not found"))
     f = _stats_file(run_dir, prefix, "drt_stop_access_fallbacks.csv")
     if f is not None:
         df = pd.read_csv(f, sep=";")
