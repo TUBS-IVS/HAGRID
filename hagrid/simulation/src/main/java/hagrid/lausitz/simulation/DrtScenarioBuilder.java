@@ -94,6 +94,9 @@ public final class DrtScenarioBuilder {
             BackgroundTraffic.Provenance bg = BackgroundTraffic.provenance(java.nio.file.Path.of(cfg.getBackgroundTraffic()));
             cfg.setBackgroundTrafficProvenance(bg.nceSha256(), bg.bgVersion());
         }
+        if (cfg.isFixFreezeLinks()) {
+            checkFreezeLinks(cfg, scenario);
+        }
         AccessEgressNative.apply(scenario.getConfig(), cfg);
         // drtAscOffset: drt ASC = pt ASC + offset; 0 (default) leaves the config untouched
         hagrid.lausitz.drt.DrtConfigComposer.applyDrtAscOffset(scenario.getConfig(), cfg.getDrtAscOffset());
@@ -120,6 +123,34 @@ public final class DrtScenarioBuilder {
                     scenario.getTransitSchedule(), hagrid.lausitz.drt.LausitzDrtConfigurator.DRT_ACCESS_ATTR);
         }
         return scenario;
+    }
+
+    /**
+     * {@code fixFreezeLinks} (Teilplan C task C10b): PrepareLausitzDrtInputs lengthened the freeze links of the network
+     * the QSim reads. Checks, under the run's own composed qsim config, that no car link of the loaded network still
+     * meets the freeze condition (a network prepared without the switch, or under other qsim settings, fails here)
+     * and records the rule and the number of lengthened links of the prepared list for run_metadata.json.
+     */
+    static void checkFreezeLinks(HAGRIDSimulationConfig cfg, Scenario scenario) {
+        FreezeLinks.Rule rule = FreezeLinks.Rule.of(scenario.getConfig().qsim());
+        if (!rule.applies()) {
+            org.apache.logging.log4j.LogManager.getLogger(DrtScenarioBuilder.class).info(
+                    "fixFreezeLinks: the run's qsim config does not use the kinematic-waves inflow accumulator ({})",
+                    rule.whyNot());
+        }
+        java.util.List<org.matsim.api.core.v01.network.Link> left =
+                FreezeLinks.frozenLinks(scenario.getNetwork(), rule);
+        if (!left.isEmpty()) {
+            throw new IllegalStateException("fixFreezeLinks=true, but " + left.size() + " links of the network "
+                    + cfg.getDrtNetworkClipped() + " still meet the QSim freeze condition under the run's qsim config"
+                    + " (e.g. " + left.get(0).getId() + ", " + left.get(0).getLength() + " m). Re-run"
+                    + " PrepareLausitzDrtInputs with fixFreezeLinks=true for '" + cfg.getRunId() + "'.");
+        }
+        int patched = FreezeLinks.countRows(java.nio.file.Path.of(cfg.getFreezeLinksCsv()));
+        cfg.setFreezeLinksProvenance(rule.key(), patched < 0 ? null : patched);
+        org.apache.logging.log4j.LogManager.getLogger(DrtScenarioBuilder.class).info(
+                "fixFreezeLinks: no freeze link left in the run network; {} links lengthened by the preparation ({})",
+                patched < 0 ? "unknown (list missing)" : patched, cfg.getFreezeLinksCsv());
     }
 
     // ===================================================================

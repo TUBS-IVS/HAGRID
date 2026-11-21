@@ -126,6 +126,12 @@ public final class RunMetadataWriter {
                 ? java.nio.file.Path.of(cfg.getBackgroundTraffic()).toAbsolutePath().normalize().toString() : null);
         m.put("background_traffic_nce_sha256", bg ? cfg.getBackgroundTrafficNceSha256() : null);
         m.put("background_traffic_bg_version", bg ? cfg.getBackgroundTrafficBgVersion() : null);
+        // QSim freeze links (Teilplan C task C10b): true/false on DRT, null elsewhere; with the switch on the rule the
+        // run checked its network against and the number of links the preparation lengthened (null when off)
+        m.put("fix_freeze_links", cfg.isDrtScenario() ? cfg.isFixFreezeLinks() : null);
+        boolean freeze = cfg.isDrtScenario() && cfg.isFixFreezeLinks();
+        m.put("freeze_links_rule", freeze ? cfg.getFreezeLinksRule() : null);
+        m.put("freeze_links_patched", freeze ? cfg.getFreezeLinksPatched() : null);
         m.put("drt_with_freight", cfg.isDrtWithFreight());
         // I2/M5: chiThreshold/noParcels define the DRT_SHAREDUSE sweep point but are NOT part
         // of the runId — persisting them here is the only machine-readable binding between a

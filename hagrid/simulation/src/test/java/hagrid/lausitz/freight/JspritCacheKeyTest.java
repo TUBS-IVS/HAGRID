@@ -255,6 +255,25 @@ class JspritCacheKeyTest {
         assertThat(after.changedComponents(before.components())).containsExactly("network", "code");
     }
 
+    /** Task C10b: the freeze-link rule enters the key; off it is NONE (no stale unpatched entry is ever served). */
+    @Test
+    void networkPatchEntersTheKey() throws IOException {
+        Fixture f = stage(tmp.resolve("in"));
+        String rule = new hagrid.lausitz.simulation.FreezeLinks.Rule(
+                org.matsim.core.config.groups.QSimConfigGroup.TrafficDynamics.kinematicWaves,
+                org.matsim.core.config.groups.QSimConfigGroup.InflowCapacitySetting.INFLOW_FROM_FDIAG, true, 1.0).key();
+        for (LmdPreprocessInputs in : List.of(f.baseline(), f.modular())) {
+            JspritCacheKey off = key(in);
+            JspritCacheKey on = key(in.withNetworkPatch(rule));
+            assertThat(off.components().get("network_patch")).isEqualTo(JspritCacheKey.NONE);
+            assertThat(on.components().get("network_patch")).isEqualTo("\"" + rule + "\"");
+            assertThat(on.fullHash()).isNotEqualTo(off.fullHash());
+            assertThat(on.dirName()).isNotEqualTo(off.dirName());
+            assertThat(on.changedComponents(off.components())).containsExactly("network_patch");
+            assertThat(key(in.withNetworkPatch(null)).fullHash()).isEqualTo(off.fullHash());
+        }
+    }
+
     @Test
     void missingInputFileFails() throws IOException {
         Fixture f = stage(tmp.resolve("in"));

@@ -10,6 +10,7 @@ import hagrid.lausitz.freight.LausitzFreightPreprocessor;
 import hagrid.lausitz.freight.LmdDemandReader;
 import hagrid.lausitz.shareduse.ParcelAgentGenerator;
 import hagrid.lausitz.shareduse.ParcelDemandProvenance;
+import hagrid.lausitz.simulation.FreezeLinks;
 import hagrid.core.simulation.HAGRIDSimulationConfig;
 import hagrid.core.util.GeoUtils;
 import hagrid.core.util.Delivery;
@@ -133,9 +134,29 @@ public final class LausitzDrtPreprocessor {
     static FleetTimes run(String rawNetwork, String rawPlans, String serviceAreaShp, String depotCsv,
                           String drtNetworkOut, String plansOut, String fleetOut,
                           int fleetSize, int capacity, FleetTimesSource times) {
+        return run(rawNetwork, rawPlans, serviceAreaShp, depotCsv, drtNetworkOut, plansOut, fleetOut, fleetSize,
+                capacity, times, null, null);
+    }
+
+    /**
+     * As above, plus the switch {@code fixFreezeLinks} (Teilplan C task C10b): {@code freezeRule} non-null lengthens
+     * the QSim freeze links of the raw network right after reading it ({@link FreezeLinks#patch}), before anything
+     * else is derived from it (DRT network file, fleet depots, service-window bounds, virtual stops, parcel links),
+     * and writes the list of lengthened links to {@code freezeCsv}. {@code null} = the network as read (the state
+     * before the key).
+     */
+    static FleetTimes run(String rawNetwork, String rawPlans, String serviceAreaShp, String depotCsv,
+                          String drtNetworkOut, String plansOut, String fleetOut,
+                          int fleetSize, int capacity, FleetTimesSource times,
+                          FreezeLinks.Rule freezeRule, Path freezeCsv) {
 
         // 1. Read the full network.
         var net = NetworkUtils.readNetwork(rawNetwork);
+        if (freezeRule != null) {
+            FreezeLinks.Result patched = FreezeLinks.patch(net, freezeRule);
+            FreezeLinks.writeCsv(patched, freezeCsv);
+            LOG.info("fixFreezeLinks: {} links lengthened -> {}", patched.count(), freezeCsv);
+        }
 
         // 2. Add drt mode to car links inside the service area (FULL net preserved).
         //    PrepareNetwork.prepareDrtNetwork mutates `net` in place:
@@ -240,10 +261,21 @@ public final class LausitzDrtPreprocessor {
                           String rawSchedule, String rawTransitVehicles,
                           String railScheduleOut, String railVehiclesOut,
                           int fleetSize, int capacity, FleetTimesSource times, boolean ptBus) {
+        return run(rawNetwork, rawPlans, serviceAreaShp, depotCsv, drtNetworkOut, plansOut, fleetOut, rawSchedule,
+                rawTransitVehicles, railScheduleOut, railVehiclesOut, fleetSize, capacity, times, ptBus, null, null);
+    }
+
+    /** As above, plus the switch {@code fixFreezeLinks} (task C10b; {@code null} rule = off). */
+    static FleetTimes run(String rawNetwork, String rawPlans, String serviceAreaShp, String depotCsv,
+                          String drtNetworkOut, String plansOut, String fleetOut,
+                          String rawSchedule, String rawTransitVehicles,
+                          String railScheduleOut, String railVehiclesOut,
+                          int fleetSize, int capacity, FleetTimesSource times, boolean ptBus,
+                          FreezeLinks.Rule freezeRule, Path freezeCsv) {
 
         // network + population + fleet exactly as before
         FleetTimes fleetTimes = run(rawNetwork, rawPlans, serviceAreaShp, depotCsv, drtNetworkOut, plansOut,
-                fleetOut, fleetSize, capacity, times);
+                fleetOut, fleetSize, capacity, times, freezeRule, freezeCsv);
 
         // rail-only transit artifacts (skip if no schedule supplied — DRT-only path)
         if (rawSchedule != null && !rawSchedule.isBlank()) {
@@ -287,6 +319,13 @@ public final class LausitzDrtPreprocessor {
         if (cfg.isDrtOff() && Files.deleteIfExists(Path.of(cfg.getDrtFleetFile()))) {
             LOG.info("drtOff: removed the stale DRT fleet file {} of an earlier preparation", cfg.getDrtFleetFile());
         }
+        // fixFreezeLinks (task C10b): the rule of the base config's qsim group (the run checks its composed qsim
+        // config against the prepared network). Off: a list left by an earlier preparation of the same run id is
+        // removed, so the run directory cannot suggest a patch the network does not have.
+        FreezeLinks.Rule freezeRule = cfg.isFixFreezeLinks() ? FreezeLinks.ruleOfConfig(cfg.getLausitzBaseConfig()) : null;
+        if (!cfg.isFixFreezeLinks() && Files.deleteIfExists(Path.of(cfg.getFreezeLinksCsv()))) {
+            LOG.info("fixFreezeLinks off: removed the stale list {} of an earlier preparation", cfg.getFreezeLinksCsv());
+        }
         FleetTimes fleetTimes = run(
                 cfg.getLausitzNetworkRaw(),
                 cfg.getPassengerPlansRaw(),
@@ -302,7 +341,9 @@ public final class LausitzDrtPreprocessor {
                 cfg.getFleetSize(),
                 capacity,
                 windowTimes(cfg.getDrtRequestOpenS(), cfg.getDrtLastPickupS(), cfg.getBackgroundTraffic()),
-                cfg.isPtBus()
+                cfg.isPtBus(),
+                freezeRule,
+                Path.of(cfg.getFreezeLinksCsv())
         );
 
         // Shared-Use only: inject the parcel subpopulation into the just-written, person-only

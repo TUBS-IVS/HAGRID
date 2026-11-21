@@ -163,7 +163,8 @@ public final class SimulationRunnerUtils {
             "accessEgressNative", "ptBus", "drtFare", "drtFareBSurchargeEur", "drtAscOffset",
             "parcelFareExempt", "paxStopTimes", "drtMaxDetourAlpha", "drtMaxAbsoluteDetourS",
             "drtMaxPickupDelayS", "drtRequestOpen", "drtLastPickup", "drtStops", "drtPaxMaxWalkM",
-            "chiGateForm", "depotLoading", "modularDispatch", "backgroundTraffic", "drtOff");
+            "chiGateForm", "depotLoading", "modularDispatch", "backgroundTraffic", "drtOff",
+            "fixFreezeLinks");
 
     /**
      * Keys that act on the DRT fleet, its optimiser or its fares only. With {@code drtOff=true} there is no
@@ -435,6 +436,9 @@ public final class SimulationRunnerUtils {
         // Background traffic (spec 2026-11-17 section 4.10, Teilplan C task C3): the C2 output directory.
         // Absent (default) = off, the state before the key: time-invariant network, free-flow B6 bounds.
         String backgroundTraffic = map.getOrDefault("backgroundTraffic", "").trim();
+        // QSim freeze links (Teilplan C task C10b, user decision D1 = A): lengthen, at network load, the car links on
+        // which the kinematic-waves inflow accumulator freezes. Default false = the state before the key.
+        boolean fixFreezeLinks = bool(map.getOrDefault("fixFreezeLinks", "false"), "fixFreezeLinks");
         boolean drtWithFreight = bool(map.getOrDefault("freight", "true"), "freight");
         boolean kpiDashboard = bool(map.getOrDefault("kpiDashboard", "true"), "kpiDashboard");
         // chi-gate threshold (seconds): max acceptable DRIVE-only added vehicle time per parcel
@@ -637,6 +641,13 @@ public final class SimulationRunnerUtils {
                     + concept + "': it acts on the network of the Lausitz DRT concepts (drt_baseline,"
                     + " drt_sharedUse, drt_modular) only. Remove the key.");
         }
+        // fixFreezeLinks acts on the network of the Lausitz DRT scenario (prepare, jsprit, QSim); the LMD baseline and
+        // Hannover never read it, so true is rejected there (false stays accepted).
+        if (!drtConcept && fixFreezeLinks) {
+            throw new IllegalArgumentException("fixFreezeLinks=true has no effect on concept '" + concept + "': it"
+                    + " acts on the network of the Lausitz DRT concepts (drt_baseline, drt_sharedUse, drt_modular)"
+                    + " only. Remove the key.");
+        }
         // Parcel fares (final review of Teilplan B, I1/B2). parcelFareExempt acts on parcel_ persons, and
         // those exist only in drt_sharedUse with noParcels=false; set true elsewhere it would be recorded
         // without any effect. Under drtStops=virtual a 1c parcel rides door to door as ONE drt leg without
@@ -672,7 +683,7 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={} backgroundTraffic={} drtOff={}",
+        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={} backgroundTraffic={} drtOff={} fixFreezeLinks={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
@@ -681,7 +692,7 @@ public final class SimulationRunnerUtils {
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
                 drtStops, Double.isNaN(drtPaxMaxWalkM) ? "(unset)" : drtPaxMaxWalkM, chiGateForm, depotLoading,
-                modularDispatch, backgroundTraffic.isEmpty() ? "(off)" : backgroundTraffic, drtOff);
+                modularDispatch, backgroundTraffic.isEmpty() ? "(off)" : backgroundTraffic, drtOff, fixFreezeLinks);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
@@ -692,7 +703,8 @@ public final class SimulationRunnerUtils {
                 incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
-                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, backgroundTraffic, drtOff);
+                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, backgroundTraffic, drtOff,
+                fixFreezeLinks);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -825,6 +837,10 @@ public final class SimulationRunnerUtils {
             boolean carrierModules = runsCarrierModules(concept, cfg.isDrtWithFreight());
 
             hagrid.lausitz.freight.JspritCacheResult jspritCache = null;
+            // fixFreezeLinks (task C10b): the rule of the base config's qsim group; PrepareLausitzDrtInputs applied the
+            // same rule to the DRT network the QSim reads (DrtScenarioBuilder checks it). Off: null, nothing touched.
+            hagrid.lausitz.simulation.FreezeLinks.Rule freezeRule = cfg.isFixFreezeLinks()
+                    ? hagrid.lausitz.simulation.FreezeLinks.ruleOfConfig(cfg.getLausitzBaseConfig()) : null;
             if (carrierModules) {
                 // 1. offline jsprit routing - the exact same call the LMD_BASELINE uses,
                 //    clipped to the SAME service-area shapefile (identical geography). backgroundTraffic
@@ -833,7 +849,8 @@ public final class SimulationRunnerUtils {
                         cfg.getLmdDemandShapefile(), cfg.getLmdDepotCsv(),
                         cfg.getLausitzNetworkRaw(), cfg.getLmdVehicleTypes(),
                         cfg.getLmdCarriersRouted(), cfg.getJspritIterations(),
-                        cfg.getDrtServiceAreaShapefile(), cfg.getJspritCacheDir(), cfg.getBackgroundTraffic());
+                        cfg.getDrtServiceAreaShapefile(), cfg.getJspritCacheDir(), cfg.getBackgroundTraffic(),
+                        freezeRule);
             } else if (modular) {
                 // jsprit YES (capsule type + tour cap), CarrierModule NO (design §3.4). Always
                 // runs regardless of the freight flag — 1d needs the LMD trio unconditionally.
@@ -842,7 +859,7 @@ public final class SimulationRunnerUtils {
                         cfg.getLmdVehicleTypes(), cfg.getLmdCarriersRouted(), cfg.getJspritIterations(),
                         cfg.getDrtServiceAreaShapefile(), cfg.getMaxTourDurationSeconds(),
                         cfg.getOpenDepots(), cfg.getMaxJobsPerDistrict(), cfg.getJspritCacheDir(),
-                        cfg.getBackgroundTraffic());
+                        cfg.getBackgroundTraffic(), freezeRule);
                 LOG.info("DRT_MODULAR: jsprit tours routed (cap {}s, openDepots={}, "
                         + "maxJobsPerDistrict={}); freight flag ignored - the DRT fleet executes "
                         + "them (no CarrierModule).", cfg.getMaxTourDurationSeconds(),
@@ -953,9 +970,14 @@ public final class SimulationRunnerUtils {
                         .read(cfg.getLmdCarriersRouted(),
                                 hagrid.lausitz.modular.ModularVehicleTypes
                                         .createCapsuleTypes(cfg.getLmdVehicleTypes()));
+                // fixFreezeLinks (task C10b): the raw network with the same lengths jsprit routed on
+                org.matsim.api.core.v01.network.Network rawNet =
+                        org.matsim.core.network.NetworkUtils.readNetwork(cfg.getLausitzNetworkRaw());
+                if (freezeRule != null) {
+                    hagrid.lausitz.simulation.FreezeLinks.patch(rawNet, freezeRule);
+                }
                 org.matsim.api.core.v01.network.Network carNet =
-                        hagrid.lausitz.freight.LausitzFreightPreprocessor.carNetwork(
-                                org.matsim.core.network.NetworkUtils.readNetwork(cfg.getLausitzNetworkRaw()));
+                        hagrid.lausitz.freight.LausitzFreightPreprocessor.carNetwork(rawNet);
                 org.matsim.api.core.v01.network.Network drtNet =
                         org.matsim.core.network.NetworkUtils.createNetwork();
                 new org.matsim.core.network.algorithms.TransportModeNetworkFilter(
@@ -1072,6 +1094,20 @@ public final class SimulationRunnerUtils {
                                                hagrid.lausitz.freight.JspritCacheResult jspritCache,
                                                Instant startedAt,
                                                hagrid.lausitz.simulation.SimEndRecorder simEnd) {
+        // fixFreezeLinks (task C10b): the prepared list of lengthened links goes into the run output too (the
+        // controller cleared the output directory at start-up, so it is copied at the end); never throws
+        if (cfg.isFixFreezeLinks()) {
+            try {
+                java.nio.file.Path csv = java.nio.file.Path.of(cfg.getFreezeLinksCsv());
+                if (java.nio.file.Files.isRegularFile(csv)) {
+                    java.nio.file.Files.copy(csv, cfg.getOutputDirectory().resolve(
+                            hagrid.lausitz.simulation.FreezeLinks.CSV_FILE),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            } catch (Exception e) {
+                LOG.warn("Could not copy {} into the run output", hagrid.lausitz.simulation.FreezeLinks.CSV_FILE, e);
+            }
+        }
         try {
             RunMetadataWriter.write(cfg, cfg.getOutputDirectory(), jspritCache,
                     LocalDateTime.ofInstant(startedAt, java.time.ZoneId.systemDefault()),
@@ -1308,6 +1344,15 @@ public final class SimulationRunnerUtils {
                              drtAscOffset, parcelFareExempt, paxStopTimes, drtMaxDetourAlpha,
                              drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
                              drtStops, drtPaxMaxWalkM)
+              fixFreezeLinks true/false (default false) - DRT concepts: lengthen, at network load,
+                             every car link on which the QSim kinematic-waves inflow accumulator
+                             freezes (K m < 1: about one car per stuckTime), to the smallest
+                             non-freezing length + 0.05 m (hagrid.lausitz.simulation.FreezeLinks).
+                             Acts in PrepareLausitzDrtInputs (DRT network, list
+                             freeze_links_patched.csv), in the offline jsprit planning and the 1d
+                             tour conversion; the run checks that its network has no such link.
+                             Set it for PrepareLausitzDrtInputs and the run alike.
+                             Rejected on non-DRT concepts
               freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular
               kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard

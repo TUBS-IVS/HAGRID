@@ -20,6 +20,10 @@ import java.util.List;
  * travel times for jsprit, {@link CongestedStaticTravelTime}), {@code profileSettings} what else decides how
  * it is applied (kind, C2 version, delivery window, {@code min_obs}, area mask rule and area hash, see
  * {@link CongestedStaticTravelTime#profile}). Both are {@code null} (free flow, the state before) or both set.
+ *
+ * <p>Task C10b: {@code networkPatch} is the rule key of {@code hagrid.lausitz.simulation.FreezeLinks} when the
+ * switch {@code fixFreezeLinks} lengthens the QSim freeze links of the network before routing; {@code null} = off
+ * (the network as read, the state before).
  */
 public record LmdPreprocessInputs(
         Variant variant,
@@ -33,7 +37,8 @@ public record LmdPreprocessInputs(
         List<String> openDepots,
         Integer maxJobsPerDistrict,
         Path backgroundProfile,
-        String profileSettings) {
+        String profileSettings,
+        String networkPatch) {
 
     /** Which preprocessing produced the carriers: LMD baseline (vans) or 1d modular (capsules). */
     public enum Variant { BASELINE, MODULAR }
@@ -49,7 +54,15 @@ public record LmdPreprocessInputs(
     /** This computation with jsprit on the congested static link times of {@code profile} (Task C5). */
     public LmdPreprocessInputs withBackgroundProfile(Path profile, String settings) {
         return new LmdPreprocessInputs(variant, demandShp, depotCsv, network, vehicleTypes, serviceAreaShp,
-                jspritIterations, maxTourDurationSeconds, openDepots, maxJobsPerDistrict, profile, settings);
+                jspritIterations, maxTourDurationSeconds, openDepots, maxJobsPerDistrict, profile, settings,
+                networkPatch);
+    }
+
+    /** This computation on the network lengthened by the freeze-link rule {@code ruleKey} (Task C10b); null = off. */
+    public LmdPreprocessInputs withNetworkPatch(String ruleKey) {
+        return new LmdPreprocessInputs(variant, demandShp, depotCsv, network, vehicleTypes, serviceAreaShp,
+                jspritIterations, maxTourDurationSeconds, openDepots, maxJobsPerDistrict, backgroundProfile,
+                profileSettings, ruleKey);
     }
 
     /** {@link #withBackgroundProfile(Path, String)} from {@link CongestedStaticTravelTime#profile}; {@code null} = off. */
@@ -62,7 +75,7 @@ public record LmdPreprocessInputs(
                                                String serviceAreaShp) {
         return new LmdPreprocessInputs(Variant.BASELINE, Path.of(demandShp), Path.of(depotCsv),
                 Path.of(networkFile), Path.of(vehicleTypesFile), optionalPath(serviceAreaShp),
-                jspritIterations, null, null, null, null, null);
+                jspritIterations, null, null, null, null, null, null);
     }
 
     /**
@@ -77,7 +90,7 @@ public record LmdPreprocessInputs(
         return new LmdPreprocessInputs(Variant.MODULAR, Path.of(demandShp), Path.of(depotCsv),
                 Path.of(networkFile), Path.of(vanTypesFile), optionalPath(serviceAreaShp),
                 jspritIterations, maxTourDurationSeconds,
-                openDepots == null ? List.of() : openDepots, maxJobsPerDistrict, null, null);
+                openDepots == null ? List.of() : openDepots, maxJobsPerDistrict, null, null, null);
     }
 
     private static Path optionalPath(String path) {

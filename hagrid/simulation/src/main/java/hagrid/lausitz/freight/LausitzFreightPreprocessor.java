@@ -10,6 +10,7 @@ import hagrid.lausitz.DepotNetwork;
 import hagrid.lausitz.drt.DrtDepotReader;
 import hagrid.lausitz.modular.Modular;
 import hagrid.lausitz.modular.ModularVehicleTypes;
+import hagrid.lausitz.simulation.FreezeLinks;
 import hagrid.core.util.GeoUtils;
 import hagrid.core.util.Delivery;
 import hagrid.core.routing.HAGRIDRouterUtils;
@@ -30,7 +31,6 @@ import org.matsim.core.network.NetworkUtils;
 import org.matsim.core.network.algorithms.NetworkCleaner;
 import org.matsim.core.network.algorithms.TransportModeNetworkFilter;
 import org.matsim.core.router.util.TravelTime;
-import org.matsim.core.scenario.MutableScenario;
 import org.matsim.core.scenario.ScenarioUtils;
 import org.matsim.core.utils.gis.GeoFileReader;
 import org.matsim.freight.carriers.*;
@@ -104,6 +104,27 @@ public final class LausitzFreightPreprocessor {
         return car;
     }
 
+    /**
+     * Step 1 of the preprocessing: the network file of {@code in}, with the QSim freeze links lengthened when
+     * {@code freezeRule} is set (switch {@code fixFreezeLinks}, Task C10b - on the full network, whose
+     * {@code effectiveCellSize} the QSim uses), reduced to the routable car sub-network ({@link #carNetwork}).
+     * The rule must be the one whose key {@code in} carries, so the cache key describes what was routed on.
+     */
+    static Network routingNetwork(LmdPreprocessInputs in, FreezeLinks.Rule freezeRule) {
+        String key = freezeRule == null ? null : freezeRule.key();
+        if (!java.util.Objects.equals(key, in.networkPatch())) {
+            throw new IllegalArgumentException("networkPatch " + in.networkPatch() + " of the cache key does not match"
+                    + " the freeze-link rule " + key);
+        }
+        Config config = ConfigUtils.createConfig();
+        config.network().setInputFile(in.network().toString());
+        Scenario scenario = ScenarioUtils.loadScenario(config);
+        if (freezeRule != null) {
+            FreezeLinks.patch(scenario.getNetwork(), freezeRule);
+        }
+        return carNetwork(scenario.getNetwork());
+    }
+
     /** Backwards-compatible entry point: no service-area clip (delivers every PANDA segment). */
     public static void run(String demandShp, String depotCsv, String networkFile,
                            String vehicleTypesFile, String carriersOut, int jspritIterations) {
@@ -151,21 +172,32 @@ public final class LausitzFreightPreprocessor {
     public static JspritCacheResult run(String demandShp, String depotCsv, String networkFile,
                                         String vehicleTypesFile, String carriersOut, int jspritIterations,
                                         String serviceAreaShp, Path cacheDir, String backgroundTraffic) {
+        return run(demandShp, depotCsv, networkFile, vehicleTypesFile, carriersOut, jspritIterations, serviceAreaShp,
+                cacheDir, backgroundTraffic, null);
+    }
+
+    /**
+     * Same as {@link #run(String, String, String, String, String, int, String, Path, String)} with the switch
+     * {@code fixFreezeLinks} (Task C10b): {@code freezeRule} non-null lengthens the QSim freeze links of the network
+     * before routing ({@link FreezeLinks#patch}, the same rule PrepareLausitzDrtInputs applies to the DRT network the
+     * QSim reads) and enters the cache key; {@code null} = the network as read, byte-identical to the state before.
+     */
+    public static JspritCacheResult run(String demandShp, String depotCsv, String networkFile,
+                                        String vehicleTypesFile, String carriersOut, int jspritIterations,
+                                        String serviceAreaShp, Path cacheDir, String backgroundTraffic,
+                                        FreezeLinks.Rule freezeRule) {
         JspritPlanCache cache = JspritPlanCache.fromSystem(cacheDir);   // a typo in -Dhagrid.jsprit.cache fails here
         LmdPreprocessInputs in = LmdPreprocessInputs.baseline(demandShp, depotCsv, networkFile,
                 vehicleTypesFile, jspritIterations, serviceAreaShp)
-                .withBackgroundProfile(CongestedStaticTravelTime.profile(backgroundTraffic, serviceAreaShp));
+                .withBackgroundProfile(CongestedStaticTravelTime.profile(backgroundTraffic, serviceAreaShp))
+                .withNetworkPatch(freezeRule == null ? null : freezeRule.key());
         // hashed BEFORE step 1 reads anything; produce() hashes again and refuses the cache on a change
         JspritCacheKey keyBeforeReading = cache.keyBeforeReading(in);
 
         // 1. network — route only on the connected car sub-network. The raw Lausitz network is a
         //    network-with-pt; leaving pt_*/pt_regio_* links in traps depot/service snapping and makes
         //    jsprit grind for hours on failing routes (see carNetwork()).
-        Config config = ConfigUtils.createConfig();
-        config.network().setInputFile(in.network().toString());
-        Scenario scenario = ScenarioUtils.loadScenario(config);
-        Network network = carNetwork(scenario.getNetwork());
-        ((MutableScenario) scenario).setNetwork(network);
+        Network network = routingNetwork(in, freezeRule);
 
         // 2. van vehicle types
         CarrierVehicleTypes vehicleTypes = new CarrierVehicleTypes();
@@ -282,18 +314,30 @@ public final class LausitzFreightPreprocessor {
                                                String serviceAreaShp, int maxTourDurationSeconds,
                                                List<String> openDepots, int maxJobsPerDistrict, Path cacheDir,
                                                String backgroundTraffic) {
+        return runModular(demandShp, depotCsv, networkFile, vanTypesFile, carriersOut, jspritIterations,
+                serviceAreaShp, maxTourDurationSeconds, openDepots, maxJobsPerDistrict, cacheDir, backgroundTraffic,
+                null);
+    }
+
+    /**
+     * Same as {@link #runModular(String, String, String, String, String, int, String, int, List, int, Path, String)}
+     * with the switch {@code fixFreezeLinks} (Task C10b), as in
+     * {@link #run(String, String, String, String, String, int, String, Path, String, FreezeLinks.Rule)}.
+     */
+    public static JspritCacheResult runModular(String demandShp, String depotCsv, String networkFile,
+                                               String vanTypesFile, String carriersOut, int jspritIterations,
+                                               String serviceAreaShp, int maxTourDurationSeconds,
+                                               List<String> openDepots, int maxJobsPerDistrict, Path cacheDir,
+                                               String backgroundTraffic, FreezeLinks.Rule freezeRule) {
         JspritPlanCache cache = JspritPlanCache.fromSystem(cacheDir);
         LmdPreprocessInputs in = LmdPreprocessInputs.modular(demandShp, depotCsv, networkFile, vanTypesFile,
                 jspritIterations, serviceAreaShp, maxTourDurationSeconds, openDepots, maxJobsPerDistrict)
-                .withBackgroundProfile(CongestedStaticTravelTime.profile(backgroundTraffic, serviceAreaShp));
+                .withBackgroundProfile(CongestedStaticTravelTime.profile(backgroundTraffic, serviceAreaShp))
+                .withNetworkPatch(freezeRule == null ? null : freezeRule.key());
         JspritCacheKey keyBeforeReading = cache.keyBeforeReading(in);   // before step 1, see run()
 
         // 1. network — same car sub-network derivation as run() (see carNetwork()).
-        Config config = ConfigUtils.createConfig();
-        config.network().setInputFile(in.network().toString());
-        Scenario scenario = ScenarioUtils.loadScenario(config);
-        Network network = carNetwork(scenario.getNetwork());
-        ((MutableScenario) scenario).setNetwork(network);
+        Network network = routingNetwork(in, freezeRule);
 
         // 2. capsule vehicle type — the ONLY delta of substance vs. run()'s van types.
         CarrierVehicleTypes capsuleTypes = ModularVehicleTypes.createCapsuleTypes(in.vehicleTypes().toString());

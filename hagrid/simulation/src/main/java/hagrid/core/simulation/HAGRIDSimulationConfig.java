@@ -231,6 +231,17 @@ public class HAGRIDSimulationConfig {
      */
     private final boolean drtOff;
 
+    /**
+     * Key {@code fixFreezeLinks} (Teilplan C task C10b, user decision D1 = A), DRT concepts only: lengthen, at
+     * network load, every car link on which the QSim kinematic-waves inflow accumulator freezes
+     * ({@code hagrid.lausitz.simulation.FreezeLinks}). Default false = the state before the key.
+     */
+    private final boolean fixFreezeLinks;
+
+    /** Rule key and number of patched links the run verified ({@code fixFreezeLinks}); set by the runner. */
+    private String freezeLinksRule = null;
+    private Integer freezeLinksPatched = null;
+
     /** SHA-256 of the loaded change-event file and the C2 {@code bg_version}; set by the runner, null when off. */
     private String backgroundTrafficNceSha256 = null;
     private String backgroundTrafficBgVersion = null;
@@ -1044,7 +1055,7 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the key {@code drtOff} (spec 2026-11-17 section 4.11, Teilplan C task C9).
+     * Adds the key {@code drtOff} (spec 2026-11-17 section 4.11, Teilplan C task C9); {@code fixFreezeLinks} off.
      *
      * @param drtOff {@code drtOff}: true = control arm without DRT ({@code drt_baseline}, fleet 0, every DRT-only
      *               value at its default); false (default) = the state before the key
@@ -1066,6 +1077,55 @@ public class HAGRIDSimulationConfig {
                           String drtStops, double drtPaxMaxWalkM,
                           String chiGateForm, String depotLoading, String modularDispatch,
                           String backgroundTraffic, boolean drtOff) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpenS, drtLastPickupS,
+                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, backgroundTraffic, drtOff,
+                false);
+    }
+
+    /**
+     * Fullest form: adds the key {@code fixFreezeLinks} (Teilplan C task C10b).
+     *
+     * @param fixFreezeLinks {@code fixFreezeLinks}: true = lengthen the QSim freeze links at network load (DRT
+     *                       concepts only); false (default) = the state before the key
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
+                          boolean rideCongested, boolean accessEgressNative, boolean ptBus,
+                          String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
+                          boolean parcelFareExempt, String paxStopTimes,
+                          double drtMaxDetourAlpha, double drtMaxAbsoluteDetourS, double drtMaxPickupDelayS,
+                          double drtRequestOpenS, double drtLastPickupS,
+                          String drtStops, double drtPaxMaxWalkM,
+                          String chiGateForm, String depotLoading, String modularDispatch,
+                          String backgroundTraffic, boolean drtOff, boolean fixFreezeLinks) {
+        if (fixFreezeLinks) {
+            // The parser rejects the key elsewhere; this guards a programmatic config.
+            boolean drt;
+            try {
+                drt = HagridConfig.Scenario.valueOf(concept.toUpperCase()).isDrt();
+            } catch (IllegalArgumentException | NullPointerException ex) {
+                drt = false;
+            }
+            if (!drt) {
+                throw new IllegalArgumentException("fixFreezeLinks=true acts on the network of the Lausitz DRT"
+                        + " concepts only, not on concept '" + concept + "'");
+            }
+        }
+        this.fixFreezeLinks = fixFreezeLinks;
         if (drtOff) {
             // The parser rejects the keys themselves (SimulationRunnerUtils.parseScenario); this guards a
             // programmatic config: every DRT-only value must be its default, or it would be recorded without
@@ -1545,6 +1605,36 @@ public class HAGRIDSimulationConfig {
     /** Key {@code drtOff}: true = control run without DRT ({@code drt_baseline} only); false (default). */
     public boolean isDrtOff() {
         return drtOff;
+    }
+
+    /** Key {@code fixFreezeLinks}: true = lengthen the QSim freeze links at network load; false (default). */
+    public boolean isFixFreezeLinks() {
+        return fixFreezeLinks;
+    }
+
+    /**
+     * The list of links the preparation lengthened ({@code fixFreezeLinks}), next to the prepared DRT network:
+     * {@code hagrid-output/{RUN_ID}/freeze_links_patched.csv}.
+     */
+    public String getFreezeLinksCsv() {
+        return Path.of(getDrtNetworkClipped()).resolveSibling(hagrid.lausitz.simulation.FreezeLinks.CSV_FILE)
+                .toString();
+    }
+
+    /** Rule key the run verified its network against ({@code fixFreezeLinks}); null when off or not run yet. */
+    public String getFreezeLinksRule() {
+        return freezeLinksRule;
+    }
+
+    /** Number of links the preparation lengthened ({@code fixFreezeLinks}); null when off or not run yet. */
+    public Integer getFreezeLinksPatched() {
+        return freezeLinksPatched;
+    }
+
+    /** Records what the runner verified for {@code fixFreezeLinks} (read by {@code RunMetadataWriter}). */
+    public void setFreezeLinksProvenance(String rule, Integer patched) {
+        this.freezeLinksRule = rule;
+        this.freezeLinksPatched = patched;
     }
 
     /** Key {@code backgroundTraffic}: the C2 output directory, or empty (default, off). */

@@ -72,6 +72,7 @@ public final class DrtInputsFingerprint {
     private static final String K_BG_JSPRIT_TT = "backgroundTraffic.jspritTtSha256";
     private static final String K_DRT_STOPS = "drtStops";
     private static final String K_DRT_OFF = "drtOff";
+    private static final String K_FIX_FREEZE_LINKS = "fixFreezeLinks";
     private static final String K_STOP_GENERATOR = "virtualStops.generator";
     private static final String K_STOP_FILE_HASH = "virtualStops.fileSha256";
     private static final String SOURCE_PREFIX = "source.";
@@ -212,6 +213,15 @@ public final class DrtInputsFingerprint {
         // carries no new key and stays valid; no ARTIFACT_VERSION bump, the artifacts with DRT are unchanged.
         if (cfg.isDrtOff()) {
             m.put(K_DRT_OFF, "true");
+        }
+        // C10b (fixFreezeLinks): the network, and everything derived from it (fleet depots, window bounds, virtual
+        // stops, parcel links), is built from the lengthened links. The rule key (version, qsim settings of the
+        // base config, margin) only with the switch on, as drtOff: switch-off fingerprints carry no new key and
+        // stay valid, no ARTIFACT_VERSION bump (the artifacts with the switch off are unchanged); an on/off
+        // mismatch is drift either way (the key appears or disappears).
+        if (cfg.isFixFreezeLinks()) {
+            m.put(K_FIX_FREEZE_LINKS,
+                    hagrid.lausitz.simulation.FreezeLinks.fingerprintValue(cfg.getLausitzBaseConfig()));
         }
         m.put(K_CAPACITY, Integer.toString(expectedCapacity(cfg)));
         m.put(K_NO_PARCELS, Boolean.toString(cfg.isNoParcels()));
