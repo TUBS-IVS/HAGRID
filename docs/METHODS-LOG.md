@@ -5510,12 +5510,13 @@ nicht gemergt. Spec `docs/superpowers/specs/2026-11-17-lausitz-v2-update-design.
 `docs/superpowers/plans/2026-11-18-lausitz-v2-{A,B,C}-*.md` (beide ungetrackt).
 
 - **Ein Schalter je Baustein.** Jeder Modellbaustein in §2.82–§2.98 (außer der Auswertung §2.95)
-  ist ein Runner-Schlüssel mit
-  Default = Vorzustand. Ausgeschaltet reproduziert der v2-Code den v1-Lauf (Gate A22, Gate B:
+  ist ein Runner-Schlüssel mit Default = Vorzustand. Ausgeschaltet reproduziert der v2-Code den v1-Lauf (Gate A22, Gate B:
   ALL EQUAL gegen den Vorzustand; Events nur innerhalb einer Sekunde umsortiert, §2.102).
 - **v1 und v2 nie ungekennzeichnet in einer Tabelle.** Fast jede Pax-Zahl verschiebt sich weit
   über den Rauschboden (§2.99). Boards von Läufen ohne `code_commit` in `run_metadata.json`
-  (Lausitz, vor A4) tragen seit C11 die Zeile `model_v1` und den Hinweis „v1-Modell“.
+  (Lausitz, vor A4) erhalten seit C11 beim (Neu-)Bau die Zeile `model_v1` und den Hinweis
+  „v1-Modell“. Bisher tragen ihn nur die drei neu gebauten v1-Referenzen (b120rgs, d1c_f140 s1337,
+  d1d_f130_d30_th02); die übrigen vorhandenen Boards erst nach einem Neubau.
 - **Belege:** Gate-Smokes mit 3 Iterationen je Schalter (aus = bytegleich, an = Wirkung), dazu
   drei volle Verständnisläufe L1–L3 (§2.99). Die Arbeitsprotokolle mit allen Zwischenzahlen liegen
   im Worktree unter `.superpowers/sdd/2026-11-18-lausitz-v2-*/` (gitignored).
@@ -5671,7 +5672,8 @@ nicht gemergt. Spec `docs/superpowers/specs/2026-11-17-lausitz-v2-update-design.
 
 `trägt` · KPI `service_peak_vehicles`, 5-min-Mittel, Kategorien Fahrgast > Fracht > Rebalancing >
 Heimfahrt > Leerlauf > außer Dienst; Summe = Flotte × Simulationsdauer (L1 4.320 h = 120 × 36 h).
-- **Zahlen:** v1 (Neubau) Baseline 109,9 Fz um 15:40, 1c 124,6, 1d 115,1. L1 51,5 um 16:35;
+- **Zahlen:** v1 (Neubau mit v2-Code) Baseline 109,9 Fz um 15:40, 1c 124,6 um 16:10, 1d 116 um
+  16:10. L1 51,5 um 16:35;
   L2 51,7 um 08:10; L3 47,8 um 17:25.
 - **Lesart:** Die KPI ist nur die Fahrgastkategorie. Für 1c/1d zählt zur Flottenbemessung die
   Tagesspitze im Einsatz: L2 127,2 von 140 (09:30), L3 97,7 von 130 (08:30), L1 61,6 von 120.
@@ -5688,7 +5690,7 @@ Heimfahrt > Leerlauf > außer Dienst; Summe = Flotte × Simulationsdauer (L1 4.3
   ihrer `latestArrival` (1,5 × direkt + 1.200 s ab Buchung).
 - **Zahlen:** Realisiert überschreiten **27 %** der Fahrten ihre eigene `maxRideDuration` (L1
   1.119/4.114, L2 26,3 %, L3 27,8 %), bei der Einplanung nur 22/31/37. Über dem oberen Quartil der
-  KombiNom_2-Befragung liegen 26,1 % (v1 26,9 %). Das Nachweiskriterium der Spec („höchstens
+  KombiNom_2-Befragung liegen in L1 26,1 % (v1 b120rgs 26,9 %), in L2 26,0 %, in L3 27,0 %. Das Nachweiskriterium der Spec („höchstens
   wenige Prozent“) ist **nicht erfüllt**. Die KPI-Beschriftung nennt die Schranke
   „Einfügebedingung“.
 - **Entschieden:** Die Schranke wird für Fahrgäste an Bord nachgerüstet (eigene Aufgabe nach C11);
@@ -5800,9 +5802,10 @@ User-Entscheidung C4 = A (2026-11-20).
 - **Retimer:** Nach Verschiebung und Neuroutung prüft der Code Routendeckel, Fahrzeugende 21:00 und
   Service-Fenster und sucht sonst in 300-s-Schritten eine zulässige Abfahrt (Abbruch, wenn keine).
   C8 und L1: 0 Reparaturen, 0 Abbrüche.
-- **Bewusst Freifluss:** `ModularTourScheduler.minimumChainDurationS` (untere Schranke der
-  1d-Kettendauer, so gewollt). **Limitation:** Der 1d-`ModularTourScheduler` taktet die Touren
-  weiter mit `FreeSpeedTravelTime` (`ModularTourScheduler.java:132`).
+- **Bewusst Freifluss:** nur `ModularTourScheduler.minimumChainDurationS` (untere Schranke der
+  1d-Kettendauer, so gewollt; Freifluss-Zwilling `ModularTourScheduler.java:132`). Die Kette selbst
+  routet der Scheduler mit der modalen DVRP-Reisezeitschätzung (`ModularTourScheduler.java:146`,
+  injiziert in `ModularDispatchModule.java:415-418`), nicht auf Freifluss.
 - **Keine iterative jsprit-Neuplanung im Lauf** (Spec §4.10; Unterschied zu Hannover, §2.77).
 - LMD-Folge in L1: −99 van-km (−3,7 %) gegen v1, systematisch (geänderte Plan-Fahrzeiten und Netz,
   §2.96), 41/41 Touren, 0 verspätet.
@@ -5875,7 +5878,7 @@ Plateau-KPIs; Prüfsummen gegen `drt_vehicle_stats` und `pkm_modestats` exakt.
   Baseline 6,71 % (v1) → 3,80 % (v2), im Gebiet 11,94 → 6,84 %; 1c 3,99 %, 1d 3,57 %. Fracht allein:
   0,355 / 0,478 / 0,129 % (v2 Baseline/1c/1d).
 - **Absolute Flotten-km gegen die Baseline (v2, Plateau):** 1c **+5,0 %** (29.159 gegen 27.769 km,
-  z 2,1); 1d **−6,5 %** (25.974 km, z −2,9). Mechanismus 1c: Die Paketlast kostet die DRT-Flotte
+  z 2,1); 1d **−6,5 %** (25.974 km, z −2,9; z mit den v1-Seed-Böden n = 5 als Näherung). Mechanismus 1c: Die Paketlast kostet die DRT-Flotte
   1,34 × die ersetzten Van-km (1.921 km reine Paketfahrt + 1.568 km leer zu Depots), weil die
   Flotte bei v2-Nachfrage leer steht. 1d: 0,36 × (eine Depotfahrt je Tour statt je Segment).
   v1 zum Vergleich: 1c n = 5 +1,3 %, 1d n = 5 −1,7 %.
@@ -5890,11 +5893,13 @@ gegen v1 `b120rgs` 9,11 h.
 - Der Unterschied ist **schon in it.0 mit identischen Startplänen** da: Mobsim v1 53 s, alle
   v2-Smokes 24–31 s (auch `gB_base_off` mit allen Schaltern aus, Events = v1), L1 41 s (mit
   Hintergrundverkehr). Gleiche JVM, gleiche Maschine, gleiche MATSim-Version, Config bis auf Pfade
-  gleich. Er verteilt sich proportional über alle Betriebsstunden.
+  gleich. Er verteilt sich proportional über alle Betriebsstunden. Die hbus-Spikes mit Code aus der
+  v1-Zeit (12.–17.11., nacheinander auf derselben Maschine) brauchten in it.0 dagegen 86–94 s: Die
+  Streuung je Maschinenzustand ist also groß.
 - **Ursache ungeklärt** (Codepfad oder Maschinenzustand); kein Modelleffekt, also keine Aussage
   „v2 ist billiger“.
-- Ein v1-Code-Smoke auf dem Sim läuft (User 2026-11-24). **[Ergebnis v1-Code-Laufzeittest: noch
-  einzutragen.]**
+- Ein v1-Code-Smoke ist vorbereitet, aber noch nicht gelaufen (Sim im Windows-Update, 2026-11-24).
+  **[Ergebnis v1-Code-Laufzeittest: noch einzutragen.]**
 
 ### 2.102 Determinismus: gleicher Seed ist nicht bytegleich
 

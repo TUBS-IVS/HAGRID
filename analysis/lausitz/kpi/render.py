@@ -345,8 +345,8 @@ def is_drt_off(kpis):
 
 
 def _run_banner(kpis):
-    """Run-level labels above the tabs: the drtOff control and the background traffic
-    (C10a). "" when the run carries neither row (every run before C3/C9)."""
+    """Run-level labels above the tabs: the v1-model marker (`model_v1`, C11), the drtOff
+    control and the background traffic (C10a). "" when the run carries none of these rows."""
     if kpis.empty:
         return ""
     parts = []
