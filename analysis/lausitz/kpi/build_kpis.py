@@ -18,6 +18,7 @@ import freight_events
 import kpi_writer
 import pax_only
 import revenue
+import ride_cap
 import service_peak
 import timeseries
 from common import row as common_row
@@ -270,6 +271,10 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
         rows.append(common_row(
             "meta", "service_peak_missing", 1, "flag",
             "no DRT event reconstruction: " + (stream_missing.get("drt") or no_stream)))
+    # Ride-time cap (task DC): passenger rides over their own maxRideDuration, at
+    # scheduling and realized. No rows without the drt stream or without a capped ride.
+    if is_drt and drt_cache is not None:
+        rows += ride_cap.kpi_rows(drt_cache)
 
     # Coverage (C10a) is fixed HERE, before the renames below: `drt_rides_pax_only` (last
     # iteration's legs) becomes `drt_rides` on a Shared-Use run and must stay final_iteration.

@@ -245,6 +245,13 @@ public class HAGRIDSimulationConfig {
      */
     private final boolean rebalancingDepotZones;
 
+    /**
+     * Key {@code drtEnforceRideCap} (task DC, user decision 2026-11-24 option B), DRT concepts with a fleet only: an
+     * insertion is infeasible when it pushes a passenger already in the schedule past that passenger's own
+     * maxRideDuration ({@code hagrid.lausitz.drt.RideCapModule}). Default false = the state before the key.
+     */
+    private final boolean drtEnforceRideCap;
+
     /** Rule key and number of patched links the run verified ({@code fixFreezeLinks}); set by the runner. */
     private String freezeLinksRule = null;
     private Integer freezeLinksPatched = null;
@@ -1132,7 +1139,7 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the key {@code rebalancingDepotZones} (task B8b).
+     * Adds the key {@code rebalancingDepotZones} (task B8b); {@code drtEnforceRideCap} off.
      *
      * @param rebalancingDepotZones {@code rebalancingDepotZones}: true = the rebalancing zones also hold the
      *                              cells of the depot links ({@code hagrid.lausitz.drt.RebalancingDepotZones}; DRT
@@ -1156,6 +1163,58 @@ public class HAGRIDSimulationConfig {
                           String chiGateForm, String depotLoading, String modularDispatch,
                           String backgroundTraffic, boolean drtOff, boolean fixFreezeLinks,
                           boolean rebalancingDepotZones) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpenS, drtLastPickupS,
+                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, backgroundTraffic, drtOff,
+                fixFreezeLinks, rebalancingDepotZones, false);
+    }
+
+    /**
+     * Fullest form: adds the key {@code drtEnforceRideCap} (task DC).
+     *
+     * @param drtEnforceRideCap {@code drtEnforceRideCap}: true = an insertion may not push a passenger already in
+     *                          the schedule past that passenger's own maxRideDuration
+     *                          ({@code hagrid.lausitz.drt.RideCapModule}; DRT concepts with a fleet only);
+     *                          false (default) = the state before the key
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
+                          boolean rideCongested, boolean accessEgressNative, boolean ptBus,
+                          String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
+                          boolean parcelFareExempt, String paxStopTimes,
+                          double drtMaxDetourAlpha, double drtMaxAbsoluteDetourS, double drtMaxPickupDelayS,
+                          double drtRequestOpenS, double drtLastPickupS,
+                          String drtStops, double drtPaxMaxWalkM,
+                          String chiGateForm, String depotLoading, String modularDispatch,
+                          String backgroundTraffic, boolean drtOff, boolean fixFreezeLinks,
+                          boolean rebalancingDepotZones, boolean drtEnforceRideCap) {
+        if (drtEnforceRideCap) {
+            // The parser rejects the key elsewhere; this guards a programmatic config.
+            boolean drt;
+            try {
+                drt = HagridConfig.Scenario.valueOf(concept.toUpperCase()).isDrt();
+            } catch (IllegalArgumentException | NullPointerException ex) {
+                drt = false;
+            }
+            if (!drt || drtOff) {
+                throw new IllegalArgumentException("drtEnforceRideCap=true acts on the insertion of the Lausitz"
+                        + " DRT fleet only, not on concept '" + concept + "'" + (drtOff ? " with drtOff=true" : ""));
+            }
+        }
+        this.drtEnforceRideCap = drtEnforceRideCap;
         if (rebalancingDepotZones) {
             // The parser rejects the key elsewhere; this guards a programmatic config.
             boolean drt;
@@ -1668,6 +1727,14 @@ public class HAGRIDSimulationConfig {
     /** Key {@code rebalancingDepotZones}: true = depot cells join the rebalancing zones; false (default). */
     public boolean isRebalancingDepotZones() {
         return rebalancingDepotZones;
+    }
+
+    /**
+     * Key {@code drtEnforceRideCap}: true = no insertion may push a scheduled passenger past its own
+     * maxRideDuration; false (default).
+     */
+    public boolean isDrtEnforceRideCap() {
+        return drtEnforceRideCap;
     }
 
     /** Key {@code fixFreezeLinks}: true = lengthen the QSim freeze links at network load; false (default). */

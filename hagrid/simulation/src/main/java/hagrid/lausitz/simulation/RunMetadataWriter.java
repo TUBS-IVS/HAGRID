@@ -135,6 +135,9 @@ public final class RunMetadataWriter {
         // Rebalancing zones for depots outside the service area (task B8b): true/false on a DRT run with a fleet,
         // null elsewhere (LMD baseline, Hannover, drtOff)
         m.put("rebalancing_depot_zones", drt ? cfg.isRebalancingDepotZones() : null);
+        // Ride-time cap for passengers already in the schedule (task DC): true/false on a DRT run with a fleet, null
+        // elsewhere (LMD baseline, Hannover, drtOff)
+        m.put("drt_enforce_ride_cap", drt ? cfg.isDrtEnforceRideCap() : null);
         m.put("drt_with_freight", cfg.isDrtWithFreight());
         // I2/M5: chiThreshold/noParcels define the DRT_SHAREDUSE sweep point but are NOT part
         // of the runId — persisting them here is the only machine-readable binding between a

@@ -243,7 +243,9 @@ _REJECTION_RATE_SRC = ("computed: rejections/(rides+rejections) of drt_customer_
 _DETOUR_SRC = ("computed: drt_customer_stats distance_m_mean / directDistance_m_mean. The detour "
                "cap (drt_max_detour_alpha / drt_max_absolute_detour_s) is an insertion constraint "
                "on the planned ride; realized rides can exceed it (Gate B: 33 % of rides in the "
-               "detour arm, 42 % without the cap)")
+               "detour arm, 42 % without the cap). Without drtEnforceRideCap only the request being "
+               "inserted is checked; the shares over the cap are ride_over_cap_share_scheduled / "
+               "ride_over_cap_share_realized")
 
 #: Appended to the source of a plateau-averaged median / p95 (review note).
 _MEAN_OF = " (plateau: mean of the per-iteration %s)"

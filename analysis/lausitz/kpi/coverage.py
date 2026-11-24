@@ -86,6 +86,10 @@ COVERAGE = {
     "drt_retooling_hours_total": _F, "drt_freight_hours_total": _F,
     "drt_tour_hours_total_pax": _F, "service_ratio_active_pax": _F,
     "fleet_utilisation_by_time_pax": _F, "mean_pax_aboard_pax": _F,
+    # --- ride_cap (drt events of the final iteration; task DC) ---------------------------
+    "ride_cap_rides": _F, "ride_over_cap_share_scheduled": _F,
+    "ride_over_cap_share_realized": _F, "ride_over_cap_over_60s_share_realized": _F,
+    "ride_over_cap_over_300s_share_realized": _F, "ride_over_cap_max_excess_s_realized": _F,
     # --- service_peak (events) ----------------------------------------------------------
     "service_peak_vehicles": _F, "service_peak_time_s": _F,
     "vehicle_hours_overtime": _F, "vehicle_hours_mixed_diag": _F,

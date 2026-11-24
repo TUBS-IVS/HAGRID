@@ -294,7 +294,12 @@ def _tiles(data):
     # 14. Umwegfaktor
     v = _kpi(kpis, "detour_factor")
     if v is not None:
-        t.append(_ctile("detour_factor", _fmt_de(v, 2), "Umwegfaktor",
+        # ride_cap.py (task DC): share of capped passenger rides over their own maxRideDuration
+        over_real = _kpi(kpis, "ride_over_cap_share_realized")
+        over_sched = _kpi(kpis, "ride_over_cap_share_scheduled")
+        sub = ("über Schranke: " + _fmt_de(100.0 * over_real, 1) + " % (geplant "
+               + _fmt_de(100.0 * over_sched, 1) + " %)") if over_real is not None and over_sched is not None else ""
+        t.append(_ctile("detour_factor", _fmt_de(v, 2), "Umwegfaktor", sub,
                         tip=_tip_src("Tatsaechlich gefahrene In-Vehicle-Distanz / "
                                      "direkte Netz-Distanz. 1,0 = umwegfrei. Die Umweg-Schranke "
                                      "ist eine Einfüge-Bedingung der geplanten Fahrt; realisierte "

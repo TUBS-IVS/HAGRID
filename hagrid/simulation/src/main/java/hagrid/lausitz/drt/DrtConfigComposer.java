@@ -770,4 +770,26 @@ public final class DrtConfigComposer {
                 window.requestOpen(), window.lastPickup(), window.vehicleServiceEnd(), window.homingStart());
         return true;
     }
+
+    /**
+     * Runner key {@code drtEnforceRideCap} (task DC), every arm: on adds one {@link RideCapModule} per DRT mode, so
+     * no insertion may push a passenger already in the schedule past that passenger's own maxRideDuration; off
+     * (default) adds nothing, the state before the key. The module overrides QSim keys only, so its position among
+     * the overriding modules does not matter.
+     *
+     * @return whether a module was added
+     */
+    public static boolean installRideCap(Config config,
+            java.util.function.Consumer<org.matsim.core.controler.AbstractModule> addOverridingModule,
+            boolean enforceRideCap) {
+        if (!enforceRideCap) {
+            return false;
+        }
+        for (DrtConfigGroup drt : MultiModeDrtConfigGroup.get(config).getModalElements()) {
+            addOverridingModule.accept(new RideCapModule(drt));
+        }
+        LOG.info("drtEnforceRideCap=true: no insertion may push a scheduled passenger past its own maxRideDuration"
+                + " (parcels not capped)");
+        return true;
+    }
 }

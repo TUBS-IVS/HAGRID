@@ -164,7 +164,7 @@ public final class SimulationRunnerUtils {
             "parcelFareExempt", "paxStopTimes", "drtMaxDetourAlpha", "drtMaxAbsoluteDetourS",
             "drtMaxPickupDelayS", "drtRequestOpen", "drtLastPickup", "drtStops", "drtPaxMaxWalkM",
             "chiGateForm", "depotLoading", "modularDispatch", "backgroundTraffic", "drtOff",
-            "fixFreezeLinks", "rebalancingDepotZones");
+            "fixFreezeLinks", "rebalancingDepotZones", "drtEnforceRideCap");
 
     /**
      * Keys that act on the DRT fleet, its optimiser or its fares only. With {@code drtOff=true} there is no
@@ -174,7 +174,7 @@ public final class SimulationRunnerUtils {
     static final java.util.List<String> DRT_ONLY_KEYS = java.util.List.of(
             "drtThreads", "drtFare", "drtFareBSurchargeEur", "drtAscOffset", "parcelFareExempt", "paxStopTimes",
             "drtMaxDetourAlpha", "drtMaxAbsoluteDetourS", "drtMaxPickupDelayS", "drtRequestOpen", "drtLastPickup",
-            "drtStops", "drtPaxMaxWalkM", "rebalancingDepotZones");
+            "drtStops", "drtPaxMaxWalkM", "rebalancingDepotZones", "drtEnforceRideCap");
 
     /**
      * The passenger-side switch modules of a DRT run, added right after
@@ -196,6 +196,9 @@ public final class SimulationRunnerUtils {
      *       {@code PersonTypeDrtRoutingModule.Module} (virtual-stop finder for passengers, door-to-door
      *       leg for parcels). Its routing binding and the window's are composed by {@code DrtRoutingChain}
      *       (window outside, person-type split inside) whichever comes first.</li>
+     *   <li>{@code drtEnforceRideCap} (task DC), every arm: off adds nothing; on adds the
+     *       {@code RideCapModule} (QSim overrides of the modal {@code CostCalculationStrategy} and
+     *       {@code VehicleDataEntryFactoryImpl}, the two keys base, 1c and 1d all resolve).</li>
      * </ul>
      */
     static void installPassengerSwitchModules(org.matsim.core.config.Config config,
@@ -214,6 +217,7 @@ public final class SimulationRunnerUtils {
         hagrid.lausitz.drt.DrtConfigComposer.installDrtStops(config, addOverridingModule,
                 hagrid.lausitz.drt.stops.DrtStops.fromKey(cfg.getDrtStops()));
         hagrid.lausitz.drt.DrtConfigComposer.installServiceWindow(config, addOverridingModule, window);
+        hagrid.lausitz.drt.DrtConfigComposer.installRideCap(config, addOverridingModule, cfg.isDrtEnforceRideCap());
     }
 
     /** As the 5-arg seam with the operating window off ({@code drtLastPickup} default). */
@@ -443,6 +447,10 @@ public final class SimulationRunnerUtils {
         // cells of the depot links join the rebalancing zones. Default false = the state before the key.
         boolean rebalancingDepotZones = bool(map.getOrDefault("rebalancingDepotZones", "false"),
                 "rebalancingDepotZones");
+        // Ride-time cap for passengers already in the schedule (task DC, user decision 2026-11-24 option B): an
+        // insertion may not push a scheduled passenger past its own maxRideDuration. Default false = the state
+        // before the key.
+        boolean drtEnforceRideCap = bool(map.getOrDefault("drtEnforceRideCap", "false"), "drtEnforceRideCap");
         boolean drtWithFreight = bool(map.getOrDefault("freight", "true"), "freight");
         boolean kpiDashboard = bool(map.getOrDefault("kpiDashboard", "true"), "kpiDashboard");
         // chi-gate threshold (seconds): max acceptable DRIVE-only added vehicle time per parcel
@@ -659,6 +667,13 @@ public final class SimulationRunnerUtils {
                     + "': it acts on the rebalancing of the Lausitz DRT fleet (drt_baseline, drt_sharedUse,"
                     + " drt_modular) only. Remove the key.");
         }
+        // drtEnforceRideCap acts on the insertion of the Lausitz DRT fleet; the LMD baseline and Hannover have none,
+        // so true is rejected there (false stays accepted). With drtOff it is a DRT_ONLY_KEY (rejected above).
+        if (!drtConcept && drtEnforceRideCap) {
+            throw new IllegalArgumentException("drtEnforceRideCap=true has no effect on concept '" + concept
+                    + "': it acts on the insertion of the Lausitz DRT fleet (drt_baseline, drt_sharedUse,"
+                    + " drt_modular) only. Remove the key.");
+        }
         // Parcel fares (final review of Teilplan B, I1/B2). parcelFareExempt acts on parcel_ persons, and
         // those exist only in drt_sharedUse with noParcels=false; set true elsewhere it would be recorded
         // without any effect. Under drtStops=virtual a 1c parcel rides door to door as ONE drt leg without
@@ -694,7 +709,7 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={} backgroundTraffic={} drtOff={} fixFreezeLinks={} rebalancingDepotZones={}",
+        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={} backgroundTraffic={} drtOff={} fixFreezeLinks={} rebalancingDepotZones={} drtEnforceRideCap={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
@@ -704,7 +719,7 @@ public final class SimulationRunnerUtils {
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
                 drtStops, Double.isNaN(drtPaxMaxWalkM) ? "(unset)" : drtPaxMaxWalkM, chiGateForm, depotLoading,
                 modularDispatch, backgroundTraffic.isEmpty() ? "(off)" : backgroundTraffic, drtOff, fixFreezeLinks,
-                rebalancingDepotZones);
+                rebalancingDepotZones, drtEnforceRideCap);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
@@ -716,7 +731,7 @@ public final class SimulationRunnerUtils {
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
                 drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, backgroundTraffic, drtOff,
-                fixFreezeLinks, rebalancingDepotZones);
+                fixFreezeLinks, rebalancingDepotZones, drtEnforceRideCap);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -1372,7 +1387,14 @@ public final class SimulationRunnerUtils {
                              no demand invented). Requests, stops, served activities, depot
                              location and homing unchanged. Run-time only (no preparation step).
                              Rejected on non-DRT concepts and with drtOff
-              freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
+              drtEnforceRideCap true/false (default false) - DRT concepts: an insertion is infeasible
+                             when it pushes a passenger already in the schedule (picked up or not)
+                             past that passenger's own maxRideDuration (planned dropoff minus
+                             planned or actual pickup). drt 2025.0 checks the bound only for the
+                             request being inserted. Parcels (1c) are not capped; 1d freight
+                             vehicles take no passengers anyway. Run-time only.
+                             Rejected on non-DRT concepts and with drtOff
+              freight       true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular
               kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard
                              (analysis/lausitz/kpi/build_kpis.py) after the run
