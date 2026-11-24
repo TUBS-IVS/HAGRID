@@ -5886,9 +5886,9 @@ Plateau-KPIs; Prüfsummen gegen `drt_vehicle_stats` und `pkm_modestats` exakt.
   Dispatch). Pitch-Sätze müssen das Paar und die Definition nennen; „9,4 % Anteil“ ist keine
   Einsparung.
 
-### 2.101 Laufzeit v2 gegen v1: 2,3- bis 2,6-mal schneller, Ursache ungeklärt
+### 2.101 Laufzeit v2 gegen v1: Maschinenzustand, kein Code- oder Modelleffekt
 
-`offen` · Iterationsspanne BEGIN it.0 → END it.250 auf dem Sim: L1 3,50 h, L2 3,70 h, L3 3,89 h
+`trägt` · Iterationsspanne BEGIN it.0 → END it.250 auf dem Sim: L1 3,50 h, L2 3,70 h, L3 3,89 h
 gegen v1 `b120rgs` 9,11 h.
 - Der Unterschied ist **schon in it.0 mit identischen Startplänen** da: Mobsim v1 53 s, alle
   v2-Smokes 24–31 s (auch `gB_base_off` mit allen Schaltern aus, Events = v1), L1 41 s (mit
@@ -5896,10 +5896,20 @@ gegen v1 `b120rgs` 9,11 h.
   gleich. Er verteilt sich proportional über alle Betriebsstunden. Die hbus-Spikes mit Code aus der
   v1-Zeit (12.–17.11., nacheinander auf derselben Maschine) brauchten in it.0 dagegen 86–94 s: Die
   Streuung je Maschinenzustand ist also groß.
-- **Ursache ungeklärt** (Codepfad oder Maschinenzustand); kein Modelleffekt, also keine Aussage
-  „v2 ist billiger“.
-- Ein v1-Code-Smoke ist vorbereitet, aber noch nicht gelaufen (Sim im Windows-Update, 2026-11-24).
-  **[Ergebnis v1-Code-Laufzeittest: noch einzutragen.]**
+- **Laufzeittest 2026-11-24 (Sim, back-to-back, 3 It. je Arm):** der exakte `b120rgs`-JAR (v1,
+  Klon 101e093) und der v2-Code mit allen Schaltern aus laufen heute gleich schnell: Mobsim it.0
+  30 s in beiden Armen; derselbe JAR brauchte im September für dieselbe it.0 53 s (Scores it.0 und
+  QSim-Fahrzeugprofil je Stunde identisch mit `b120rgs`). v1 und v2-aus sind heute in it.0–3
+  in jeder gedruckten Ziffer gleich.
+- **Folge:** Der Unterschied ist **Maschinenzustand**, weder Code noch Modell. Der Sim war im
+  September und 12.–17.11. etwa 1,7-mal langsamer, seit ~18.11. schnell; die Ursache ist unbekannt.
+  „v2 3,5 h gegen v1 9,1 h“ ist keine Aussage über v2; Laufzeiten nur back-to-back vergleichen.
+
+**Nebenbefund Reproduzierbarkeit (C23):** Der Wiederholungslauf mit dem `b120rgs`-JAR reproduziert
+`b120rgs` nur bis it.0; ab it.1 weicht er ab (avg_executed 73,26 heute gegen 76,04). Mögliche
+Ursachen: Thread-Nichtdeterminismus unter Last (vgl. §2.102) oder eine Eingabe außerhalb der
+Config, die sich seit September geändert hat (nicht geprüft). Für v1-Läufe gilt damit keine
+Behauptung „exakt reproduzierbar“; Vergleiche über Statistiken und den Seed-Boden.
 
 ### 2.102 Determinismus: gleicher Seed ist nicht bytegleich
 
