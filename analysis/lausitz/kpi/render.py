@@ -350,6 +350,9 @@ def _run_banner(kpis):
     if kpis.empty:
         return ""
     parts = []
+    if (kpis["kpi_name"] == "model_v1").any():
+        parts.append('<div class="warnbanner">v1-Modell: Lauf vor dem Lausitz-v2-Update. '
+                     'Zahlen nicht ungekennzeichnet neben v2-L&auml;ufe stellen.</div>')
     if is_drt_off(kpis):
         parts.append('<div class="warnbanner">Kontrolllauf ohne DRT (drtOff): keine DRT-Flotte, '
                      'DRT-Kennzahlen n/a (nicht 0).</div>')

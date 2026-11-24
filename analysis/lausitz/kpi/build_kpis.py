@@ -144,7 +144,20 @@ def _run_provenance_rows(meta):
                + " | bg_version=" + str(raw.get(_BG_KEYS[2]))) if on else \
             "background traffic OFF (run_metadata background_traffic=null)"
         out.append(common_row("meta", "background_traffic", 1 if on else 0, "flag", src))
+    if is_v1_model(meta):
+        out.append(common_row(
+            "meta", "model_v1", 1, "flag",
+            "v1-Modell: Lausitz-Lauf vor dem v2-Update (run_metadata.json ohne code_commit); "
+            "nicht ungekennzeichnet mit v2-Laeufen in eine Tabelle (METHODS-LOG 2.81)"))
     return out
+
+
+def is_v1_model(meta):
+    """A Lausitz run made with code before the Lausitz v2 update (C11). `code_commit`
+    enters run_metadata.json with A4, so every run written by v2 code carries it; a v1 run
+    (or the dir-name fallback, raw = {}) does not. Hannover runs are not Lausitz model runs."""
+    return (str(meta.study_area).startswith("lausitz")
+            and "code_commit" not in (meta.raw or {}))
 
 
 def _nan_partial_totals(emis_rows):

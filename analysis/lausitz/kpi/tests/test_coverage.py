@@ -764,6 +764,36 @@ def test_v1_metadata_without_the_key_gets_no_background_row(tmp_path):
     assert "background_traffic" not in k
 
 
+def _meta_without_commit(d, **kv):
+    meta = json.loads((d / "run_metadata.json").read_text(encoding="utf-8"))
+    meta.pop("code_commit", None)
+    meta.update(kv)
+    (d / "run_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+def test_lausitz_run_without_code_commit_is_marked_v1_model(tmp_path):
+    """C11 (plan C Step 2): boards of runs made before the Lausitz v2 update carry the
+    marker "v1-Modell". run_metadata.json has `code_commit` only since A4 (v2 code)."""
+    d = tmp_path / "run"
+    shutil.copytree(DRT_FIX, d)
+    _meta_without_commit(d)
+    k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "v1")))
+    assert k["model_v1"]["kpi_group"] == "meta" and k["model_v1"]["value"] == "1"
+    assert "v1-Modell" in (tmp_path / "v1" / "kpi_dashboard.html").read_text(encoding="utf-8")
+    _set_meta(d, code_commit="412f31bf7eca1abaea43c4f92ed80c0b3b14cab1")
+    k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "v2")))
+    assert "model_v1" not in k
+    assert "v1-Modell" not in (tmp_path / "v2" / "kpi_dashboard.html").read_text(encoding="utf-8")
+
+
+def test_hannover_run_gets_no_v1_model_marker(tmp_path):
+    d = tmp_path / "run"
+    shutil.copytree(DRT_FIX, d)
+    _meta_without_commit(d, study_area="hannover")
+    k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "h")))
+    assert "model_v1" not in k
+
+
 def _drt_off_run(tmp_path):
     d = tmp_path / "nodrt"
     shutil.copytree(DRT_FIX, d)
