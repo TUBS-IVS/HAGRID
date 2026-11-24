@@ -28,7 +28,7 @@ noch nicht belegt · `zurückgezogen` = war ein Befund, ist keiner mehr · `offe
 steht aus.
 
 **Pflege:** wird im Arbeits-Workflow mitgepflegt. Jeder Eintrag trägt Datum, Status und — wo es
-einen gibt — den Reproduktionspfad. _Zuletzt aktualisiert: 2026-10-27._
+einen gibt — den Reproduktionspfad. _Zuletzt aktualisiert: 2026-11-24._
 
 ---
 
@@ -2499,6 +2499,13 @@ positiv beantwortet — 1.8 genügt, der `[L]`-Fork-Port ist dafür nicht nötig
 
 `behoben 2026-08-13` · **Defekt in der Entscheidungsgröße des 1c-Arms, nicht bloß im Instrument.**
 
+⚠️ **Nachtrag v2 (2026-11-24):** Die Bein-Form unten ist nicht in jedem Fall richtig (Audit SU-01):
+Folgt der Dropoff direkt auf den Pickup, bucht MATSim die ganze ersetzte Fahrt auf das Pickup-Bein,
+und das Gate wird zu streng oder zu lasch. Die Zahl „215 von 218 verfallenen Segmenten hatten ein
+Minimum unter χ“ steht auf einer Spalte, die Vorfilter-Schätzungen und Exaktwerte mischte (SU-02).
+v2 rechnet die Summenform mit der tatsächlichen Haltezeitänderung (`chiGateForm=marginal`) und
+zählt nur die Exaktstufe (§2.94).
+
 Das Gate zog die Eigenstandzeit des Pakets von der **Summe** beider Beine ab und klemmte einmal:
 
 ```
@@ -3044,6 +3051,11 @@ Verwandt: §2.19 (die ursprüngliche, breiter gefasste Limitation).
 
 `trägt` · Untersuchung 2026-08-27, behoben `2ff5dbb`. **Defekt, nicht Limitation.**
 
+⚠️ **Nachtrag v2 (2026-11-24):** Die Spanne „erreichbare Umwege 111–534 s“ kommt aus dem
+χ-Instrument, das Vorfilter-Schätzungen und Exaktwerte mischte (Audit SU-02). Die Hauptaussage
+(Segmentgröße, nicht χ) bleibt; die Spanne ist nicht belastbar. In v2 zählt das Instrument nur die
+Exaktstufe (§2.94).
+
 `splitLoad` zerlegte gepoolte Stopps „volle Plätze zuerst" (45 → [20,20,5]). Ein Segment von
 genau `PARCEL_SLOTS`=20 passt nur in ein Fahrzeug, dessen Paketdimension **vollständig** frei ist.
 Gemessen an `d1c_dep7_f140_chi600`: von 52 Legs der Größe 20 ist **keines** (0 %) in ein Fahrzeug
@@ -3302,6 +3314,11 @@ Board aus (`stem_def`) und bricht bei einer Serie ab, die beide mischt.
 ### 2.50 Der Walk-Fallback in 1c — 91 Pakete kommen ohne Fahrzeug an, und nichts protokolliert das
 
 `trägt` · Messung 2026-08-28 am Arm `d1c_dep7_f140_evensplit`. **Modell-Artefakt, 1c-only.**
+
+⚠️ **Nachtrag v2 (2026-11-24):** Die Ursache ist geklärt (Audit SU-04): Bei `serviceAreaBased`
+ignoriert der Router die Generator-Links; 41 Pakete haben die Tür > 1.000 m vom nächsten
+Halte-Knoten, bei 50 fallen Zugang und Abgang auf denselben Knoten (Summe 91). In v2 behoben
+(§2.89): L2 0 gelaufene Pakete, 956/956 Segmente an der Tür.
 
 Zwischen der Baseline-Nachfrage (6.052) und den DRT-getragenen Paketen (5.946) liegen 106. Sie
 zerfallen in zwei Kanäle, beide unabhängig belegt (Summe geht exakt auf: 5.946 + 91 + 15 + 0):
@@ -3854,6 +3871,11 @@ Verwandt: §2.46 (der Wettlauf), §2.50 (die zwei anderen Kanäle), §2.52 (der 
 
 ### 2.58 Der Dispositions-Umschlag war 16 Minuten zu optimistisch — und hat den ersten Budget-Arm getötet
 
+⚠️ **Nachtrag v2 (2026-11-24):** „Fix 1 hat gewirkt“ stützt sich auf die letzte Iteration von
+`bud2`. Über den ganzen Lauf gab es 51 Splicer-Absagen, 41 davon mit Verfall; die Kette Override →
+Splicer-Absage → Verfall besteht fort (Audit MOD-01). v2-Antwort: `modularDispatch=v2` (§2.90),
+an der Zustellkante noch ungeprüft.
+
 **Der Befund.** Der Modular-Dispatcher entscheidet „kann diese Tour noch fertig werden?" mit
 `now + 2·RETOOLING_S + plannedDuration > latestEnd`. Der Splicer, der die Tour tatsächlich in
 einen Fahrzeugplan einhängt, entscheidet mit der **real gerouteten** Fertigstellung gegen
@@ -4290,6 +4312,11 @@ Verwandt: §2.55 (Netzintensität, Ladeverluste), §2.56 (die Schwellen), §3.12
 ---
 
 ### 2.64 theta = 0,02: die Fracht wandert in den Abend, alle Pakete kommen an, und die Pax-Seite zahlt dafür
+
+⚠️ **Nachtrag v2 (2026-11-24):** Von den 63 `budget_overrides_expiry` wurden 41 vom Splicer abgelehnt
+(der Zähler zählte Versuche, nicht Erfolge; in v2 MOD-02 behoben). „Physisch, nicht regelbedingt“
+gilt nur für Verfälle ohne Angebot: Bei 27–34 % aller Verfälle gab es ein Fahrzeug, nur zu spät
+(Audit MOD-01, §2.90).
 
 **Der Lauf.** `d1d_f130_d30_th02` — identisch zu `d1d_f130_d30_bud` bis auf **einen** Faktor:
 `idleThreshold` 0,15 → 0,02. Gleicher Seed (1337), gleiche Flotte (130), gleiche Tourdauer
@@ -5196,6 +5223,11 @@ der Dev-Suite. Welcher Test das ist, ist offen (BACKLOG).
 
 ### 2.74 Seed-Fächer n=3 in allen 18 Zellen: die 1d-Zustellkante liegt bei 120–130, und der Seed-Versatz wechselt auf beiden Achsen das Vorzeichen
 
+⚠️ **Nachtrag v2 (2026-11-24):** „Physisch, nicht regelbedingt“ trägt nur für Verfälle ohne
+Angebot. An der Kante f120 hatten im Plateau 46 % der Verfälle ein Fahrzeug, nur zu spät (Audit
+MOD-01). Die Kante ist also teils eine Dispositionsregel; v2 ändert sie (§2.90), ein v2-Lauf an der
+Kante fehlt.
+
 `trägt` · 14 Arme 18.–20.09.2026 auf Sim, IVS100 und VM (Makespan 53,1 h, Plan
 `docs/superpowers/plans/2026-09-18-seed-fan-completion-runplan.md`, Laufliste PAPER-RUNS). Damit hat jede
 Zelle Szenario × Flotte (100–150) mindestens drei Seeds bei 250 Iterationen. Nachträge zu den Kurven in
@@ -5454,6 +5486,449 @@ weiter, hier nur die Messwerte, die nirgends sonst standen.
   mit der Doku mitgezogen. Der Van-Mix ist außerdem seed-instabil bei konstanter Tourenzahl (§2.1).
 - **Kleine Faktor-Lücken (Emissionen):** `_l`-Van nie als HDT „Rigid ≤7,5 t“ gegengerechnet;
   Midi-Bus als Alternativsubstitution für die DRT-Flotte nicht gerechnet.
+
+⚠️ **Nachtrag v2 (2026-11-24, Lausitz-v2-Update, Branch `lausitz-v2`):**
+- **Rebalancing:** In der Zeile oben steht „α=1, β=0“, als wären die Koeffizienten wirkungslos
+  (so sagte es der Code-Kommentar). **Das ist falsch** (Codex 18.11., am MATSim-2025.0-JAR geprüft):
+  `MinCostFlowRebalancingStrategy` rechnet `floor(α · Ziel + β)` auch auf den ersetzten
+  Zielrechner, für die Tagesziele wie für die abendlichen Depotziele; der Default ist `NaN`.
+  α = 1, β = 0 lassen die Ziele unverändert und bleiben gesetzt. Kommentar korrigiert
+  (`DrtConfigComposer.java:124-133`). Die Diagnose „Kern leer“ gilt bei v1-Nachfrage; bei
+  v2-Nachfrage ist sie weg, übrig bleibt Spreetal (§2.87).
+- **Testnetz:** behoben (A3, `e6803f8`): Die vier Testklassen bauen ihr Netz jetzt über den
+  Produktionspfad `PrepareNetwork.prepareDrtNetwork`.
+- **1d ohne Ausweichfahrzeug:** in v2 hinter dem Schalter `modularDispatch=v2` behoben (§2.90). Die
+  Zahl `tours_rejected_at_splice` oben zählt nur die letzte Iteration; je Iteration waren es
+  0,5–2,5 (Audit MOD-01).
+- **LMD-Jitter:** `s` = 15 min ist in v2 explizit zugeordnet (B11), ohne Verhaltensänderung
+  (Carrier-Datei bytegleich).
+
+### 2.81 Lausitz-Modell v2: Lesart, Kennzeichnung, Quellen
+
+`trägt` · 2026-11-24 · Branch `lausitz-v2` (Teilpläne A–C, Code-Freeze für die Läufe `1faf9ec`),
+nicht gemergt. Spec `docs/superpowers/specs/2026-11-17-lausitz-v2-update-design.md`, Pläne
+`docs/superpowers/plans/2026-11-18-lausitz-v2-{A,B,C}-*.md` (beide ungetrackt).
+
+- **Ein Schalter je Baustein.** Jeder Modellbaustein in §2.82–§2.98 (außer der Auswertung §2.95)
+  ist ein Runner-Schlüssel mit
+  Default = Vorzustand. Ausgeschaltet reproduziert der v2-Code den v1-Lauf (Gate A22, Gate B:
+  ALL EQUAL gegen den Vorzustand; Events nur innerhalb einer Sekunde umsortiert, §2.102).
+- **v1 und v2 nie ungekennzeichnet in einer Tabelle.** Fast jede Pax-Zahl verschiebt sich weit
+  über den Rauschboden (§2.99). Boards von Läufen ohne `code_commit` in `run_metadata.json`
+  (Lausitz, vor A4) tragen seit C11 die Zeile `model_v1` und den Hinweis „v1-Modell“.
+- **Belege:** Gate-Smokes mit 3 Iterationen je Schalter (aus = bytegleich, an = Wirkung), dazu
+  drei volle Verständnisläufe L1–L3 (§2.99). Die Arbeitsprotokolle mit allen Zwischenzahlen liegen
+  im Worktree unter `.superpowers/sdd/2026-11-18-lausitz-v2-*/` (gitignored).
+- **Offene Arbeiten nach L1–L3 (User 2026-11-24):** Spreetal-Fix (§2.87) und Umweg-Nachrüstung
+  (§2.93) sind entschieden, die Umsetzung folgt. Danach werden L1–L3 neu gerechnet; bis dahin sind
+  die Zahlen in §2.99–§2.104 Stand vor diesen beiden Fixes.
+
+### 2.82 v2-Baustein Linienbus (Spec §4.1)
+
+`trägt` · Schalter `ptBus=true`.
+- **Befund:** v1 filterte den Fahrplan auf Schiene; der ÖV-Anteil lag bei 0,5 %.
+- **Entscheidung:** Busrouten mit mindestens einem Halt im Bediengebiet bleiben (315 Routen,
+  1.100 Abfahrten/Tag). DRT-Zubringer nur zu Bahnhöfen (7 Halte getaggt, 494 Bushalte enttaggt).
+- **Nachweis:** B3-Smoke bytegleich zum Spike `bus_f120_s1337` (Routen, Abfahrten, Einstiege,
+  Zubringer-Halte).
+- **Zahlen:** Spike: DRT −0,7 % (unter dem Rauschboden), ÖV 0,5 → 3,2 %. In L1: ÖV 3,9 %, Bus
+  22.531 Fz-km/Tag (9.741 im Gebiet).
+
+### 2.83 v2-Baustein DRT-Tarif A, Tarif B, ASC (Spec §4.2)
+
+`trägt` · Schalter `drtFare=A` (L1–L3), `drtFare=B` + `drtFareBSurchargeEur=1.0` als Sensitivität,
+`drtAscOffset` Default 0.
+- **Befund:** v1 bepreiste DRT wie ÖV (VVO-Zone 2,60 €, Tageskappung gilt auch für DRT).
+- **Entscheidung:** Tarif A (Thomsen & Liedtke 2026): reine DRT-Wege 3,00 € + 0,40 €/km über
+  7,5 km Luftlinie zwischen erster und letzter `drt interaction`, nominal, Buchungszweck
+  `drt fare A`, außerhalb der Tageskappung. DRT+ÖV zahlt den ÖV-Tarif. ASC = ÖV-ASC.
+- **Nachweis:** B3-Smoke bytegleich zum Spike `fareA_f120_s1337` (1.488 Tarif-A-Buchungen in it.3,
+  gleiche Summe je Person und Zeit).
+- **Zahlen (L1, it.250):** 3.556 Tarif-A-Buchungen = reine DRT-Wege, 3,16 €/Fahrt. Tarif A trägt
+  praktisch die ganze DRT-Halbierung (§2.99): Spike gegen L1 +106 Fahrten, innerhalb des Bodens.
+- Die KPI-Quelle `fare_revenue_drt_or_intermodal_native` sagt noch „nicht trennbar“. Unter Tarif A
+  trägt dieser Zweck nur die DRT+ÖV-Wege (L1: 554). Kein Wert betroffen, Text veraltet.
+
+### 2.84 v2-Baustein Modelltreue zu matsim-lausitz (Audit DRT-02/03/04)
+
+`trägt` · Schalter `incomeDependentMoney`, `rideCongested`, `accessEgressNative`, in L1–L3 alle an
+(User 18.11.).
+- **Befund:** HAGRID lud die kalibrierten nativen ASCs ohne die drei Bindungen, mit denen sie
+  kalibriert wurden.
+- **DRT-02:** einkommensabhängiger Grenznutzen des Geldes mit nativer Referenz 1.327,80 € (Mittel
+  der positiven Einkommen der geclippten Bevölkerung). Faktor-Quantile p10/p50/p90
+  0,665/1,085/1,927 (Spec nannte 0,69/1,08/1,84). Auf LMD-Läufen steht der Metadatenschlüssel auf
+  `null` (Schalter dort ohne Wirkung).
+- **DRT-03:** `ride` auf den Kfz-Reisezeiten und der Kfz-Widerstandsfunktion.
+- **DRT-04:** `accessEgressType = accessEgressModeToLink`. Gate A: Kfz-Wege mit Fußetappen
+  0 → 55.875 von 55.875, `ride` 0 → 23.813.
+- **Wirkung, ungeprüft zugeordnet:** Gegen v1 verschiebt sich der Modal Split weit (§2.99:
+  Rad +6,2 pp, Mitfahrer −7,6 pp). Tarif A und Bus erklären das nicht (Spike-Zerlegung). Kandidaten
+  sind DRT-02/DRT-03; **nicht getestet**.
+
+### 2.85 v2-Baustein virtuelle Haltepunkte (Spec §4.3)
+
+`trägt` · Schalter `drtStops=virtual`, `drtPaxMaxWalkM=2216`.
+- **Entscheidung:** Kreuzungsmethode (Harmann et al. 2022) + Bushalte + Rasterauffüllung,
+  Platzierungsziel 150 m Fußweg. Betriebsschema bleibt `serviceAreaBased`. Pakete bleiben Tür zu Tür
+  (§2.89).
+- **Abdeckung (B7):** 976 Halte. Von 164.169 Aktivitäten im Gebiet liegen 87,92 % ≤ 150 m und 100 %
+  innerhalb des Routerradius R = 2.216 m (Spec-Regel); p50/p95/p99/max 72/213/818/2.166 m. Mit
+  R = 1.000 m wären es 99,21 %. User 23.11.: R = 2.216 m für L1–L3.
+- **Befund — Walk-Fallback der Fahrgäste:** L1 975, L2 907, L3 970 DRT-Wege je Tag (≈ 24 % der
+  DRT-Fahrten) stehen im Plan als reiner Fußweg (Radius überschritten oder Zu- und Abgang am selben
+  Halt). Sichtbar nur in den gewählten Plänen; `output_trips` labelt sie `walk`. KPI
+  `pax_walk_fallback_trips`.
+- **Fußwege (L1, reine DRT-Wege):** Median 95/96 m, > 1 km 2,05/2,33 % (v1 Tür-zu-Tür 0,31/0,40 %).
+  35 Etappen über 2.216 m, weil der Radius euklidisch und die Etappe Luftlinie × 1,3 ist.
+
+### 2.86 v2-Baustein Haltezeiten 28 s / 18 s (Spec §4.4)
+
+`trägt` · Schalter `paxStopTimes=harmann`.
+- **Entscheidung:** Fahrgast-Einstieg 28 s, -Ausstieg 18 s (Harmann et al. 2025). Paket-Halte und
+  χ-Gate behalten 60 s über **einen** Wert (`SharedUse.PARCEL_STOP_FLOOR_S`).
+- **Nachweis:** Gate B, Haltezeiten 28/18 s in den Events; χ-Urteile mit der Fahrgastzeit allein
+  unverändert.
+- **Limitation:** MATSims `ParallelStopTimeCalculator` lässt einen Pickup, der in einen geplanten
+  Dropoff-Halt gelegt wird, bei 18 s (~2 % der Pickups).
+
+### 2.87 v2-Baustein Betriebsfenster, Heimfahrt, Rebalancing (Spec §4.5, §7.2)
+
+`trägt` (Fenster, Heimfahrt) · `entschieden, Umsetzung folgt` (Spreetal).
+- **Befund v1 (Audit DRT-01):** Die Heimfahrt feuerte einmal um 22:30; 0 von 120 Fahrzeugen standen
+  zum Tagesende auf einem Depot-Link; Dienstende doppelt als Literal.
+- **Entscheidung:** Anfragen ab 05:00, letzte Abholung 23:00 als Einplanungsgrenze,
+  Dienstende = 23:00 + Reisezeitschranke + Heimfahrtreserve. Ziel der Heimfahrt = Depot-Link des
+  eigenen Depots. Ein Restweg zum Depot geht in km, Emissionen und Kosten (Datei
+  `drt_homing_residual.csv`); RELOCATE ist bezahlte Fahrzeit (§1.6).
+- **Zahlen:** Reserve 4.539,9 s, Dienstende 25:54:32 (mit Hintergrundverkehr; ohne 4.420 s /
+  25:49:28). Die Reserve nimmt die längste Fahrt über **alle** Gebietslinks (3.032 s), bewusst
+  konservativ.
+- **L1–L3:** 120/120, 140/140, 130/130 Fahrzeuge am eigenen Depot-Link; Restweg 0 km; 0 Abholungen
+  nach 23:00.
+- **Rebalancing bei v2-Nachfrage (B8-Diagnose an L1):** Die v1-Pathologie (Kern leer) ist weg:
+  Kern 345 / Umland 436 Leer-Fz-h 08–18 h, 229 Tagesumsetzungen (v1 65). **Befund:** Das Depot
+  Spreetal liegt außerhalb jeder Rebalancing-Zone (To-Knoten 625 m außerhalb des Gebiets, keine
+  2-km-Zelle): 131,6 Leer-Fz-h 08–18 h in L1 (L2 71,6, L3 102,9), 0 Umsetzungen von dort.
+  **Entschieden (User 2026-11-24, B8b = A): nur Spreetal sichtbar machen; Umsetzung folgt.**
+- α/β: siehe Nachtrag §2.80.
+
+### 2.88 v2-Baustein DRT-Threadzahl fest (Spec §4.6)
+
+`trägt` · `drtThreads=12` steht in der Config, nicht mehr in der ungetrackten `vmargs`-Datei
+(§2.59). Gate A22: bytegleich zu einem master-Lauf mit `ActiveProcessorCount=12`.
+
+### 2.89 v2-Baustein Paket-Zugang 1c: Tür zu Tür ohne Walk-Fallback (Spec §4.7, Audit SU-04)
+
+`trägt` · Schalter `drtStops=virtual` mit Paket-Zugangsfinder (`doorAccess`), `parcelFareExempt=true`.
+- **Befund v1:** Der Router ignorierte die Generator-Links. 91 Pakete Walk-Fallback (41 Türen
+  > 1.000 m vom nächsten Halte-Knoten, 50 mit Zu- und Abgang am selben Knoten), 15 Hoftor-Verwürfe,
+  nur 28 % der Segmente an der Tür.
+- **Entscheidung:** eigener Zugangsfinder für Paket-Agenten (Depot-Link → Tür-Link, ohne Fußweg),
+  Hoftor-Verschiebung auf den nächsten routbaren Nachbarlink ≤ 200 m. Abhol-Link = kürzester
+  zulässiger Eingangslink des nächsten Gebietsknotens (B7-Regel; Elsterheide 3.912 → 929 m).
+- **Zahlen L2:** 956/956 Segmente an der Tür, 0 Pakete gelaufen, 6.045/6.052 zugestellt. Die 7
+  fehlenden sind Stopp 848 (Dörgenhausen): Tür-Link = Depot-Link, kein routbarer Nachbar ≤ 200 m.
+  Letzte Zustellung 12:05 (v1 18:26). Paket-Personen zahlen keinen Tarif (0 Geld-Events; v1:
+  945 Personen, −2.286 €).
+- **1c- und v1-Zahlen sind nicht vergleichbar** (Abgabeorte, Zugangszeiten).
+- **Befund (bekannt seit v1, C12):** Paket-Anfragen ignorieren ihr eigenes DRT-Zeitfenster: 300 von
+  956 Pickups nach `latestPickupTime` (bis 11.327 s, v1 408). Keine KPI-Wirkung (alle vor 21:00),
+  aber die Zeilen `*_incl_parcels` mischen es in die Wartezeit.
+- **Befund (unverändert in allen Armen, auch v1):** Die Flotte von Elsterheide startet und kehrt
+  heim auf einem Link 3,9 km vom Depot (`getNearestLinkExactly` auf einen 5,7-km-Link).
+
+### 2.90 v2-Baustein 1d-Disposition `modularDispatch=v2` (Spec §4.8/10, Audit MOD-01/02)
+
+`trägt` (Mechanik) · `offen` (Wirkung an der Zustellkante).
+- **Befund v1 (MOD-01):** Die Kette Override → Splicer-Absage → Verfall (§2.58) bestand fort: 27–34 %
+  aller Verfälle hatten ein Fahrzeug, nur zu spät (f120 im Plateau 46 %).
+- **Entscheidung:** Kandidaten nach gerouteter Anfahrt geordnet, Ausweichfahrzeug, Profil lernt aus
+  Absagen, Verfall nur über die globale Untergrenze (Kette ab Depot). MOD-02: Budgetzähler zählen
+  zugelassene Dispatches, nicht Versuche. Gate B: Mehraufwand −0,7 % je Iteration.
+- **`chain_ratio_*` (v2) ≠ v1:** v2 = geroutete Kette **ohne** Anfahrt / Freifluss-Untergrenze der
+  Kette; v1 enthielt die Anfahrt (Werte 1,15/1,17). L3: p90 1,0054, max 1,0061. Die KPI-Quelle sagt
+  „nicht vergleichbar“. `CHAIN_BOOTSTRAP_FACTOR` 1,15 bleibt (ist auf dem Kern um 14 % vorsichtig).
+- **L3 (f130):** alle 54 Touren um 07:16 disponiert, Anfahrt 165 km (v1 575 km), 0 Overrides,
+  0 Splicer-Absagen, 0 Verfälle in allen 251 Iterationen, Budget bindet nie.
+  **L3 prüft MOD-01 deshalb nicht:** Bei v2-Nachfrage ist die Flotte beim Release nie knapp. Das
+  verlangt eine knappe Flotte (f120-Kante oder an v2 bemessene Flotte).
+- **Befund (C17):** 15 Frachtstopps in 12 Touren beginnen vor 07:30 (frühester 07:23:06): Release
+  07:16 + kurze Anfahrt + 420 s Tausch; der Scheduler hält nicht bis `earliestStart`. v1: 0. Keine
+  KPI erfasst das (die Zustellregel prüft nur 21:00).
+- **Befund (C18):** Swap-Hof-Kapazität ist nicht modelliert (§2.45): Spitze 15 gleichzeitige Tausche
+  an hoy_nord (v1 4), 54 Kapseln um 07:16.
+- **Befund (C19):** Der Frachtvergleich 1d gegen Baseline vermischt Pooling und Kapsel: 892
+  gepoolte Bezirksstopps in 54 Touren gegen 3.123 providergetrennte Stopps in 41 Van-Touren. Die
+  beladenen km fallen 2.356 → 618 überwiegend durch die Bündelung (v1 ebenso, §2.40).
+
+### 2.91 v2-Bausteine LMD-Jitter und Testnetz (Spec §4.8/11, §4.8/12)
+
+`trägt` · ohne Verhaltensänderung. `s` = 15 min explizit (`m` 15, `l` 5); Carrier-Datei bytegleich
+(`carriers-golden.sha256`). Testnetz: §2.80 Nachtrag.
+
+### 2.92 v2-Kennzahl Bedienspitze statt „freie Fahrzeuge“ (Spec §4.9)
+
+`trägt` · KPI `service_peak_vehicles`, 5-min-Mittel, Kategorien Fahrgast > Fracht > Rebalancing >
+Heimfahrt > Leerlauf > außer Dienst; Summe = Flotte × Simulationsdauer (L1 4.320 h = 120 × 36 h).
+- **Zahlen:** v1 (Neubau) Baseline 109,9 Fz um 15:40, 1c 124,6, 1d 115,1. L1 51,5 um 16:35;
+  L2 51,7 um 08:10; L3 47,8 um 17:25.
+- **Lesart:** Die KPI ist nur die Fahrgastkategorie. Für 1c/1d zählt zur Flottenbemessung die
+  Tagesspitze im Einsatz: L2 127,2 von 140 (09:30), L3 97,7 von 130 (08:30), L1 61,6 von 120.
+
+### 2.93 v2-Baustein Umweg-Schranke (Spec §4.12) — wirkt nur auf die eingefügte Anfrage
+
+`trägt` (Befund) · `entschieden: Nachrüstung, Umsetzung folgt` (User 2026-11-24, Variante B).
+- **Entscheidung (17.11.):** Fahrgäste `drtMaxDetourAlpha=2`, `drtMaxAbsoluteDetourS=900`
+  (Fahrzeit ≤ min(2 × direkt, direkt + 900 s)), eigene Constraint-Menge `passenger`; Pakete
+  behalten die alte Menge.
+- **Befund:** MATSim prüft `maxRideDuration` nur für die **neu eingefügte** Anfrage
+  (`DefaultInsertionCostCalculator.violatesMaxRideDuration`, aus den DRT-Quellen gelesen; das
+  2025.0-Release-JAR ist nicht dekompiliert). Fahrgäste schon im Plan schützt nur der Spielraum
+  ihrer `latestArrival` (1,5 × direkt + 1.200 s ab Buchung).
+- **Zahlen:** Realisiert überschreiten **27 %** der Fahrten ihre eigene `maxRideDuration` (L1
+  1.119/4.114, L2 26,3 %, L3 27,8 %), bei der Einplanung nur 22/31/37. Über dem oberen Quartil der
+  KombiNom_2-Befragung liegen 26,1 % (v1 26,9 %). Das Nachweiskriterium der Spec („höchstens
+  wenige Prozent“) ist **nicht erfüllt**. Die KPI-Beschriftung nennt die Schranke
+  „Einfügebedingung“.
+- **Entschieden:** Die Schranke wird für Fahrgäste an Bord nachgerüstet (eigene Aufgabe nach C11);
+  danach werden L1–L3 neu gerechnet.
+
+### 2.94 v2-Bausteine 1c-Mechanik (Audit SU-01, SU-02, SU-03)
+
+`trägt` · Schalter `chiGateForm=marginal`, `depotLoading=additive` (nur L2).
+- **SU-01:** Das χ-Gate rechnet den Umweg über die ganze Einfügung, abgezogen wird die tatsächliche
+  Änderung der Haltezeiten (§2.35 Nachtrag). Zähler `chi_form_divergence_over_60s`: L2 207
+  Exaktstufen-Bewertungen, bei denen Bein- und Summenform > 60 s abweichen (Plateau 208,4).
+- **SU-02:** Der Vorfilter zählt nicht mehr. `chi_blocked_insertion_attempts`, Bewertungen und
+  `min_detour_s` sind seit A9 **nur Exaktstufe**, also nicht mit v1 vergleichbar (Gate A:
+  188.988 → 124 bei gleicher Segmentmenge). `chi_blocked_segments` enthält weiter die
+  Vorfilter-Blocks auf Segmentebene.
+- **SU-03:** Depotladen additiv über die Segmente, je Segment ≤ 600 s. L2: Ladezeit 50,6 Fz-h
+  (v1 37,4), Mindesthaltezeit 60/90/120/150 s für 1–4 Segmente.
+
+### 2.95 v2-Auswertung: Definitionen, die sich gegen v1 ändern (Audit KPI-01..07, EMI-01..05)
+
+`trägt` · nur Python, ändert keine Simulation. Jede geänderte v1-Kennzahl ist mit Alt- und Neuwert
+erklärt (A18, 312 Zeilen, 0 unerklärt).
+- **RELOCATE = Fahren** in Fahrzeit, Emissionen, Kaltstart, Fahrblock (§1.6).
+- **Modal Split** aus `output_trips` ohne Paket-Personen für alle Arme. `modestats` zählt geplante
+  Fahrten: b120rgs 6,114 % gegen 6,079 %, Differenz = 107 unvollendete Fahrten von 38
+  `stuckAndAbort`-Agenten. Die Iterationsreihe (`extract_iterations`) bleibt `modestats`.
+  Daneben die Familie `planned_mode_share_*` (Plateau, inkl. Paket-Personen in 1c).
+- **Vier Paketzahlen** angeboten / zugeteilt / zugestellt / fristgerecht zugestellt (Stoppbeginn
+  ≤ 21:00, alle Arme). `delivery_rate` = fristgerecht / angeboten. Kosten je Paket je zugestelltem
+  Paket. Provider-Zeilen umbenannt: `assignment_rate_plan`, `cost_per_parcel_planned`.
+- **Erlöse** aus `personMoney` netto nach Buchungszweck, nur Fahrgäste;
+  `fare_revenue_passengers_total` ist die Headline.
+- **Bahn-Zubringer:** Nenner nur Wege mit Bahn-Etappe.
+- Weitere Labels: Ablehnungsquote mit Fenster-Anteil getrennt, `pax_walk_fallback_trips` aus den
+  gewählten Plänen, `retimer_repairs`, `background_traffic`, `drt_off_control`, `model_v1`.
+
+### 2.96 v2-Netzänderung: QSim-Einfrier-Links verlängert
+
+`trägt` · 2026-11-21 · Schalter `fixFreezeLinks=true` (Default aus). **Netzänderung, nicht nur Fix:
+jeder v1/v2-Vergleich muss sie nennen.**
+- **Befund:** Auf kurzen einspurigen Links fror die QSim (kinematic waves, Kapazität aus dem
+  Fundamentaldiagramm) den Zufluss ein; nur die Stuck-Regel (Lücken 31–33 s) ließ Fahrzeuge durch.
+  Auf `-259887377#1` (3,94 m) entstand so eine verdeckte Kapazität von ~116 Fz/h und ab 06:17 ein
+  Rückstau über mehrere Links (Gate B/C8: ~16.000 Fz-h/Tag Stillstand in frühen Iterationen).
+- **Bedingung (am MATSim-2025.0-Quelltext und -Bytecode geprüft):** Ein Link friert ein, wenn
+  K · m < c mit K = ⌊L/v_ff⌋ + ⌊L/v_hole⌋ + 2 (Δt = 1 s, v_hole = 15 km/h),
+  m = (Spuren / Zellgröße) / (1/v_hole + 1/v_ff), c = PCE / flowEfficiency. Das Defizit hat nach
+  unten keine Schranke (`QueueWithBuffer.java:573`). Die erste Diagnose („15 Links, ≥ 4,2 m“)
+  ist damit **überholt**: Bei 4,20 m friert der Link nach ~2.000 Pkw wieder ein; jeder einspurige
+  Pkw-Link < 4,17 m friert.
+- **Änderung:** 279 Pkw-Links beim Laden auf die Mindestlänge aus der Bedingung + 5 cm verlängert
+  (für 6,25 m/s: 6,30 m), zusammen +300,9 m; 51 Links werden dadurch 1 s langsamer. 3 reine
+  ÖV-Links bleiben unverändert. Liste als Laufausgabe `freeze_links_patched.csv`; geht in den
+  jsprit-Cache-Schlüssel und den DRT-Fingerprint.
+- **v1-Läufe trugen die ~116-Fz/h-Decke** auf den benutzten Einfrier-Links in allen finalen
+  Iterationen (65 % der Lücken auf `-259887377#1` bei 31–33 s), auch wenn der Stillstand ab ~it.20
+  verschwand.
+- **Wirkung (L1):** 3.295 statt 1.355 Durchfahrten/Tag auf `-259887377#1`, 31–33-s-Lücken 3,2 %
+  (Poisson-Niveau), 0 Stillstände > 1 h außerhalb der ÖV-Links. Smoke it.3: Kfz-tt/ff 07–09 h
+  1,30 → 1,03, Frachttouren > 8 h 7 → 0.
+- **Rest (akzeptiert, begrenzt):** Lieferwagen mit PCE/0,9 = 1,56–1,67 können einen 6,30-m-Link
+  einmal einfrieren; das nächste Fahrzeug wartet ≤ 30 s (Stuck-Regel). Beobachtet: 0 von 11
+  Van-Durchfahrten in L1.
+
+### 2.97 v2-Baustein Hintergrundverkehr als Restkapazität (Spec §4.10)
+
+`vorläufig` (Näherung, gegen VSP nicht bestanden) · Schalter `backgroundTraffic=<Datenordner>`,
+User-Entscheidung C4 = A (2026-11-20).
+- **Verfahren:** Aus den veröffentlichten VSP-Events (`lausitz-v2024.2`, 100 %) wird der Fluss aller
+  Auswärtigen (nicht unsere 41.874 Personen; inkl. Lkw/Güterfernverkehr mit VSP-PCU, ohne Rad) je
+  Link und Stunde von der `flowCapacity` abgezogen, Untergrenze 10 % der Ursprungskapazität,
+  NetworkChangeEvents bis 37:00. 4,6 Mio. Events auf 330.000 Links; Untergrenze greift in
+  1.088 Link-Stunden auf 285 Links, keiner im Gebiet; unbekannte Link-IDs 0 %. Auswärtige fahren
+  58,2 % der Kfz-km im Gebiet (537.678 von 924.300).
+- **Validierung (eingefrorene VSP-Pläne unserer Bewohner auf der Restkapazität):** Fahrten
+  144.441/144.441, Durchfahrten je Stunde innerhalb 1,15 %, aber die Gebiets-Fahrzeitquote liegt in
+  jeder Stunde 06–20 h um −0,085 bis −0,197 unter VSP (Toleranz nicht erfüllt). Gegen ein Nullmodell
+  ohne Hintergrund: Bewohner-Verzögerung 06–20 h VSP / Restkapazität / null = 581,7 / 220,3 /
+  105,3 Fz-h, Spitze 15–17 h 211,2 / 102,2 / 31,0. **Die Näherung schließt ~40 % der Lücke in der
+  Spitze und ~24 % über den Tag.** Ursache: Stauraum, Rückstau und Spill-back der Auswärtigen fehlen
+  (an der Kette `-25971409 → -128990803 → -255974966` wird die Verzögerung um 17 h gesamt
+  getroffen, 114,9 gegen 114,7 s, die Schlange sitzt aber stromab).
+- **Voller Lauf:** Kfz-tt/ff im Gebiet 15–17 h v1 1,017, L1 1,018, gegen VSP 1,068–1,075. 44
+  Link-Stunden über 1,5 × Freifluss (VSP 749). Mit einem Lauf nicht vom Einfrier-Fix (§2.96) zu
+  trennen.
+- **Kosten:** C8-Smokes +24,5 bis +28,7 % Wandzeit je Iteration (MATSim reiht alle 4,6 Mio. Events
+  jede Iteration neu ein; +3,2 GB Heap). Absolut ~+9,5 s je Iteration (≈ 40 min je 250 It.), im
+  vollen Lauf kein Grund zum Kürzen (Laufzeit §2.101).
+- **Limitation, User-Entscheidung C7 = A:** Clip-Regel bleibt „wohnt im Gebiet“. Auswärtige gibt es
+  nur als Restkapazität, **ihre DRT-Nachfrage (Pendler, Besucher) fehlt**: +16.397 Personen
+  (+39,2 %) mit mindestens einer Aktivität im Gebiet, +50.912 Wege (+38 %), davon 32.881 mit Pkw.
+  Variante B (Auswärtige als Agenten) ist ein Prüfauftrag im BACKLOG.
+- Ebenfalls benannt: VSP-Pläne enthalten unsere Bewohner mit anderem Verhalten (ohne DRT); ihr Fluss
+  ist herausgerechnet, ihre Wirkung auf die Auswärtigen nicht.
+
+### 2.98 v2-jsprit: feste, staubereinigte Fahrzeiten; Retimer-Prüfung; keine Umplanung im Lauf
+
+`trägt` · über `backgroundTraffic` (Baseline und 1d; 1c hat keine LMD-jsprit-Planung). Ergänzt
+§2.77.
+- **Entscheidung (User 18.11., Variante B):** jsprit plant auf einer festen Fahrzeit je Link im
+  Gebiet (Mittel aller Kfz-Durchfahrten der VSP-Events mit Eintritt 07:30–21:00, nie schneller als
+  Länge / min(freespeed, v_max)); Links außerhalb oder mit zu wenigen Beobachtungen nehmen Freifluss.
+  2.572 Links. Dateihash und Parameter im Cache-Schlüssel.
+- **Zahlen:** Quote zu Freifluss Median 1,052, p95 1,450; > Freifluss auf 100 % der Links, > 1 s
+  auf 16,1 %. **Etwa die Hälfte des Median-Aufschlags ist QSim-Diskretisierung** (⌊L/v⌋ + 1 s;
+  QSim-Freifluss-Median 1,003), nicht Stau. Die Diskretisierung erleben die Vans in der Simulation
+  ebenfalls, deshalb bleibt sie drin (Entscheidung C5-c1). Die Tageszeit des Staus sehen die Touren
+  erst in der Simulation.
+- **Retimer:** Nach Verschiebung und Neuroutung prüft der Code Routendeckel, Fahrzeugende 21:00 und
+  Service-Fenster und sucht sonst in 300-s-Schritten eine zulässige Abfahrt (Abbruch, wenn keine).
+  C8 und L1: 0 Reparaturen, 0 Abbrüche.
+- **Bewusst Freifluss:** `ModularTourScheduler.minimumChainDurationS` (untere Schranke der
+  1d-Kettendauer, so gewollt). **Limitation:** Der 1d-`ModularTourScheduler` taktet die Touren
+  weiter mit `FreeSpeedTravelTime` (`ModularTourScheduler.java:132`).
+- **Keine iterative jsprit-Neuplanung im Lauf** (Spec §4.10; Unterschied zu Hannover, §2.77).
+- LMD-Folge in L1: −99 van-km (−3,7 %) gegen v1, systematisch (geänderte Plan-Fahrzeiten und Netz,
+  §2.96), 41/41 Touren, 0 verspätet.
+
+### 2.99 Verständnisläufe L1/L2/L3 (v2, je ein Seed): Zahlen, Rauschboden, Confounder
+
+`trägt` (Richtung, Größenordnung) · `vorläufig` (Einzelseeds). Läufe auf dem Sim, je 250 It.,
+Seed 1337, alle v2-Schalter an:
+
+| Lauf | Arm | Flotte | Ordner | Commit |
+|---|---|---|---|---|
+| L1 | Baseline | f120 | `DRT_BASELINE_13052025_v2_L1_base_f120_iter250_jsprit100` | `412f31b` |
+| L2 | 1c | f140 | `DRT_SHAREDUSE_13052025_v2_L2_1c_f140_iter250_jsprit100` | `412f31b` |
+| L3 | 1d | f130 | `DRT_MODULAR_13052025_v2_L3_1d_f130_iter250_jsprit100` | `944c15d` |
+
+Die vollständigen Schalter stehen in `run_metadata.json` jedes Laufs (Code identisch `1faf9ec` +
+Startskripte, JAR `50384d05…`), Startreports `.superpowers/sdd/…-C-…/task-L{1,2,3}-launch-report.md`.
+
+**Rauschboden:** sd5 = Stichproben-SD der Plateaumittel der fünf v1-Seeds desselben Arms;
+z = Δ / (√2 · sd5); |z| > 2 außerhalb. Nur Plateau-Statistiken haben einen Boden (§2.103).
+
+| Kennzahl (Plateau 226–250) | L1 | v1 b120rgs | z | L2 (pax) | L3 |
+|---|---|---|---|---|---|
+| DRT-Fahrten | 4.126,6 | 9.181,6 | −34 | 4.021,9 | 4.004,4 |
+| Wartezeit Mittel / Median | 511 / 447 s | 708 / 765 s | außerhalb | 537 / 494 s | 518 / 462 s |
+| DRT-Fz-km | 25.167 | 50.344 | außerhalb | 29.159 | 25.974 |
+| Modal Split Pkw / Mitf. / Rad / Fuß / ÖV (geplant) | 46,6 / 15,7 / 10,3 / 21,0 / 3,9 % | 49,7 / 23,3 / 4,1 / 16,2 / 0,5 % | alle außerhalb | ≈ L1 | ≈ L1 |
+| Ablehnungen | 0,16 | 34,1 | außerhalb | 1,48 | 0,08 |
+
+**Befunde (keine Fixes):**
+- DRT-Fahrten −55 % gegen v1, **erklärt durch Tarif A** (Spike `fareA` gegen L1: +106 Fahrten,
+  innerhalb des Bodens).
+- Modal-Split-Verschiebung (Rad +6,2 pp, Mitfahrer −7,6 pp, Fuß +4,7 pp) nicht durch Tarif und
+  Bus; **Ursache ungetestet** (Kandidaten §2.84). Hängt an der Kalibrierdrift §2.54.
+- Überdimensionierte Baseline-Flotte (§2.104).
+- Umweg-Schranke: 27 % über der eigenen `maxRideDuration` (§2.93).
+- Spreetal außerhalb jeder Rebalancing-Zone (§2.87).
+- Paket-Anfragen ignorieren ihr Zeitfenster (§2.89, C12); 1d-Frachtstopps vor 07:30 (§2.90, C17);
+  Swap-Hof-Kapazität fehlt (§2.90, C18); Pooling gegen Kapsel konfundiert (§2.90, C19).
+- Nachfrage-Drift: DRT-Fahrten fallen von it.50 bis it.225 um 13–15 % und beim Abschalten der
+  Innovation (0,9) noch einmal um 10–11 %; das Plateau ist stabil (CV 0,4–0,5 %), sein Niveau hängt
+  am Abschaltpunkt.
+
+**Confounder (alle zugleich geschaltet, ein Seed je Arm trennt sie nicht):** Einfrier-Fix, Tarif A,
+Bus, Betriebsfenster + Heimfahrt, virtuelle Halte, Umweg-Schranke, Haltezeiten 28/18 s, DRT-02/03/04,
+Hintergrundverkehr; in L2 zusätzlich χ-Summenform, additives Laden, Paket-Tür-Zugang und
+Tarifbefreiung; in L3 `modularDispatch=v2` und der neu gelöste jsprit-Plan. Dazu die Flottengrößen:
+L2 f140 und L3 f130 gegen L1 f120 (L2 +596 km, L3 +437 km Rebalancing + Heimfahrt allein durch die
+größere Flotte).
+
+### 2.100 Fahrleistungsanteile: was die „5,2 %“ sind, und die v2-Werte
+
+`trägt` · Definitionen für Paper und Pitch. Quelle: Events it.250 (`entered link` × Länge) und
+Plateau-KPIs; Prüfsummen gegen `drt_vehicle_stats` und `pkm_modestats` exakt.
+- **Die „5,2 %“ (CL27, „dedicated LMD vehicles accounted for only 5.2 % of total vehicle mileage“)
+  sind LMD / (DRT + LMD) Flotten-km**, kein Anteil an der gesamten Fahrleistung. CIRP27 archiviert
+  `lmd_km_share` = 0,0517 (S1 f120, n = 5).
+- **Fracht-Anteil an den Flotten-km (Frame des Users: Pax-km fallen relativ zur Fracht).** Fracht =
+  Vans (Baseline), reine Paketfahrten + Leerfahrten zu Paketdepots (1c), Anfahrt + beladen +
+  Rückfahrt (1d); it.250:
+
+| Arm | v2 | v1 s1337 |
+|---|---|---|
+| Baseline | 9,35 % | 5,10 % (n = 5: 5,17 %) |
+| 1c | 12,0 % (13,5 % inkl. gemischter km) | 5,8 % |
+| 1d | 3,6 % | 2,6 % (n = 5: 2,55 %) |
+
+  Der Anstieg kommt von halbierten DRT-km (Tarif A), nicht von mehr Fracht-km (L1: LMD −3,7 %).
+- **Anteil an der gesamten Straßen-Kfz-Fahrleistung** (Pkw + DRT + LMD + Bus), it.250: (DRT + LMD)
+  Baseline 6,71 % (v1) → 3,80 % (v2), im Gebiet 11,94 → 6,84 %; 1c 3,99 %, 1d 3,57 %. Fracht allein:
+  0,355 / 0,478 / 0,129 % (v2 Baseline/1c/1d).
+- **Absolute Flotten-km gegen die Baseline (v2, Plateau):** 1c **+5,0 %** (29.159 gegen 27.769 km,
+  z 2,1); 1d **−6,5 %** (25.974 km, z −2,9). Mechanismus 1c: Die Paketlast kostet die DRT-Flotte
+  1,34 × die ersetzten Van-km (1.921 km reine Paketfahrt + 1.568 km leer zu Depots), weil die
+  Flotte bei v2-Nachfrage leer steht. 1d: 0,36 × (eine Depotfahrt je Tour statt je Segment).
+  v1 zum Vergleich: 1c n = 5 +1,3 %, 1d n = 5 −1,7 %.
+- **Ein Seed je Arm trennt die Confounder nicht** (§2.99: Flottengröße, Pooling §2.90 C19,
+  Dispatch). Pitch-Sätze müssen das Paar und die Definition nennen; „9,4 % Anteil“ ist keine
+  Einsparung.
+
+### 2.101 Laufzeit v2 gegen v1: 2,3- bis 2,6-mal schneller, Ursache ungeklärt
+
+`offen` · Iterationsspanne BEGIN it.0 → END it.250 auf dem Sim: L1 3,50 h, L2 3,70 h, L3 3,89 h
+gegen v1 `b120rgs` 9,11 h.
+- Der Unterschied ist **schon in it.0 mit identischen Startplänen** da: Mobsim v1 53 s, alle
+  v2-Smokes 24–31 s (auch `gB_base_off` mit allen Schaltern aus, Events = v1), L1 41 s (mit
+  Hintergrundverkehr). Gleiche JVM, gleiche Maschine, gleiche MATSim-Version, Config bis auf Pfade
+  gleich. Er verteilt sich proportional über alle Betriebsstunden.
+- **Ursache ungeklärt** (Codepfad oder Maschinenzustand); kein Modelleffekt, also keine Aussage
+  „v2 ist billiger“.
+- Ein v1-Code-Smoke auf dem Sim läuft (User 2026-11-24). **[Ergebnis v1-Code-Laufzeittest: noch
+  einzutragen.]**
+
+### 2.102 Determinismus: gleicher Seed ist nicht bytegleich
+
+`trägt` · 2026-11-23 (C13). L2 stürzte bei it.125 nativ ab (ZGC-Worker, bekannter Maschinendefekt
+des Sim, ~1 von 8 Läufen) und lief unverändert neu.
+- **Vergleich it.0–124:** alle Statistikdateien gleich außer it.48: eine Etappe 1 s länger, ein
+  Score +0,005 utils bei einer Person; ab it.49 wieder alles gleich.
+- **Events:** Die Reihenfolge innerhalb einer Sekunde unterscheidet sich (12-Thread-QSim); die Menge
+  der Events je Zeitschritt ist gleich.
+- **Folge:** Auf dem Sim keine Behauptungen „bytegleiche Events“; verglichen werden Statistiken oder
+  Event-Mengen je Zeitschritt. Die Startketten wiederholen einen Lauf nach nativem Absturz einmal
+  automatisch.
+
+### 2.103 Plateau gegen letzte Iteration
+
+`trägt` · Plateau = It. 226–250 (Innovation ab 0,9 aus). Jede KPI-Zeile trägt ihre Basis
+(`coverage`: `plateau` 226–250 oder `final_iteration` 250).
+- Nur die Iterationsstatistiken (Fahrten, Wartezeit, Fz-km, Modal Split geplant, Score) sind
+  Plateaumittel und haben einen Seed-Boden (§2.99).
+- **Event-basierte Kennzahlen gelten nur für it.250 und haben keinen gemessenen Seed-Boden**:
+  Kern/Umland-Wartezeit, Fußwege, Umwege, Bedienspitze, Fahrleistungsklassen, Depotzustand,
+  `stuckAndAbort`. Kosten rechnen konsistent auf `*_final_iteration`.
+- Letzte Iteration und Plateaumittel nie mischen.
+
+### 2.104 Flottengröße v2: überdimensioniert, nicht neu bemessen
+
+`vorläufig` · Limitation (User 2026-11-24: Variante A jetzt; Flottenraster/Rekalibrierung später,
+wenn das Grundmodell fertig ist).
+- Die Flotten sind die v1-Betriebspunkte (f120/f140/f130), bemessen auf v1-Nachfrage (~9.200
+  Fahrten). Bei v2-Nachfrage (~4.100) stehen in L1 zur Spitze 51,5 Fz im Fahrgastbetrieb gegen
+  63,8 im Leerlauf (1.790 Leer-Fz-h/Tag).
+- Folgen: Wartezeiten, Leerfahrtanteil und alle Kennzahlen je Fahrzeug oder km sind gegen v1 durch
+  die Flotte mitbestimmt; die Fracht findet immer ein freies Fahrzeug (L3: Budget bindet nie).
+- 1c ist anders: Die morgendliche Paketwelle nutzt bis zu 127 von 140 Fahrzeugen.
 
 ---
 
