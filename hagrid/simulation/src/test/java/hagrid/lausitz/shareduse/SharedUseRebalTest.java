@@ -75,7 +75,69 @@ class SharedUseRebalTest {
     @DisplayName("pax-only estimator counts passenger drt departures and excludes parcel phantom departures")
     void excludesParcelDepartures() throws Exception {
         Path dir = Path.of(utils.getOutputDirectory());
+        AtomicInteger spyPaxDrt = new AtomicInteger();
+        AtomicInteger spyParcelDrt = new AtomicInteger();
+        Controler controler = runFixture(dir, false, spyPaxDrt, spyParcelDrt);
+        assertParcelsExcluded(dir, controler, spyPaxDrt, spyParcelDrt);
+    }
 
+    /**
+     * Task B8b, 1c wiring: with {@code rebalancingDepotZones=true} every consumer of the rebalancing zones - the
+     * pax-only estimator of this module, the native estimator and target-link selector rebound by
+     * {@code ReturnToDepotRebalancingModule} - holds the one extended zone system, and the M7 behaviour is unchanged.
+     * Off (the other test): no extended entry exists.
+     */
+    @Test
+    @DisplayName("rebalancingDepotZones (1c): every rebalancing-zone consumer holds the extended zone system")
+    void depotZonesReachEveryZoneConsumer() throws Exception {
+        Path dir = Path.of(utils.getOutputDirectory());
+        AtomicInteger spyPaxDrt = new AtomicInteger();
+        AtomicInteger spyParcelDrt = new AtomicInteger();
+        Controler controler = runFixture(dir, true, spyPaxDrt, spyParcelDrt);
+        assertParcelsExcluded(dir, controler, spyPaxDrt, spyParcelDrt);
+
+        com.google.inject.Injector injector = controler.getInjector();
+        java.util.Map<String, com.google.inject.Provider<org.matsim.contrib.common.zones.ZoneSystem>> zoneSystems =
+                injector.getInstance(Key.get(new com.google.inject.TypeLiteral<java.util.Map<String,
+                        com.google.inject.Provider<org.matsim.contrib.common.zones.ZoneSystem>>>() {},
+                        DvrpModes.mode(TransportMode.drt)));
+        org.matsim.contrib.common.zones.ZoneSystem depotZones =
+                zoneSystems.get(hagrid.lausitz.drt.RebalancingDepotZones.ZONE_SYSTEM).get();
+        org.matsim.contrib.common.zones.ZoneSystem nativeZones = zoneSystems
+                .get(org.matsim.contrib.drt.optimizer.rebalancing.RebalancingModule.REBALANCING_ZONE_SYSTEM).get();
+        assertThat(depotZones).as("an instance of its own").isNotSameAs(nativeZones);
+
+        Object paxOnly = injector.getInstance(Key.get(ZonalDemandEstimator.class, DvrpModes.mode(TransportMode.drt)));
+        Object nativeEstimator = injector.getInstance(Key.get(
+                org.matsim.contrib.drt.optimizer.rebalancing.demandestimator.PreviousIterationDrtDemandEstimator.class,
+                DvrpModes.mode(TransportMode.drt)));
+        Object selector = injector.getInstance(Key.get(
+                org.matsim.contrib.drt.analysis.zonal.DrtZoneTargetLinkSelector.class, DvrpModes.mode(TransportMode.drt)));
+        assertThat(field(paxOnly, "zonalSystem")).as("1c pax-only estimator").isSameAs(depotZones);
+        assertThat(field(nativeEstimator, "zonalSystem")).as("native estimator").isSameAs(depotZones);
+        // MostCentralDrtZoneTargetLinkSelector keeps only a Map<Zone, Link>: its keys are the extended zones (identity)
+        @SuppressWarnings("unchecked")
+        java.util.Set<Object> selectorZones = ((java.util.Map<Object, ?>) field(selector, "targetLinks")).keySet();
+        assertThat(selectorZones).as("target-link selector zones")
+                .usingElementComparator((a, b) -> a == b ? 0 : 1)
+                .containsExactlyInAnyOrderElementsOf(depotZones.getZones().values());
+    }
+
+    /** The first field named {@code name} on the class chain of {@code o} (MATSim keeps these private). */
+    private static Object field(Object o, String name) throws ReflectiveOperationException {
+        for (Class<?> c = o.getClass(); c != null; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                if (f.getName().equals(name)) {
+                    f.setAccessible(true);
+                    return f.get(o);
+                }
+            }
+        }
+        throw new NoSuchFieldException(o.getClass() + "." + name);
+    }
+
+    private Controler runFixture(Path dir, boolean depotZones, AtomicInteger spyPaxDrt, AtomicInteger spyParcelDrt)
+            throws Exception {
         Network net = grid();
         Path serviceAreaShp = dir.resolve("service_area.shp");
         DrtE2eFixtures.writeSquareShapefile(serviceAreaShp, 2000);
@@ -140,16 +202,21 @@ class SharedUseRebalTest {
         // FULL production dispatch incl. ReturnToDepotRebalancingModule. demandEstimationPeriod MUST
         // equal the config's demand-estimation period (== the pax-only estimator's timeBinSize), else
         // ZonalDemandEstimator#getExpectedDemand's estimationPeriod==timeBinSize precondition fails.
-        DrtConfigComposer.installModules(controler,
-                List.of(new Coord(500, 500)), /*returnStart*/ 18 * 3600.0,
-                /*perDepotCapacity*/ 4, /*demandEstimationPeriod*/ 1800.0);
+        if (depotZones) {
+            DrtConfigComposer.installModules(controler,
+                    List.of(new Coord(500, 500)), /*returnStart*/ 18 * 3600.0,
+                    /*perDepotCapacity*/ 4, /*demandEstimationPeriod*/ 1800.0,
+                    hagrid.lausitz.drt.fare.DrtFareSettings.NATIVE, hagrid.lausitz.drt.ServiceWindow.OFF, true);
+        } else {
+            DrtConfigComposer.installModules(controler,
+                    List.of(new Coord(500, 500)), /*returnStart*/ 18 * 3600.0,
+                    /*perDepotCapacity*/ 4, /*demandEstimationPeriod*/ 1800.0);
+        }
         DrtConfigComposer.installDrtStops(config, controler::addOverridingModule, DrtStops.VIRTUAL);
         // LAST overriding module: overrides the stock ZonalDemandEstimator with the pax-only one.
         controler.addOverridingModule(new SharedUseModule(drtCfg, 999_999.0));
 
         // Spy: independently count drt departures, split pax vs parcel, over iteration 0.
-        AtomicInteger spyPaxDrt = new AtomicInteger();
-        AtomicInteger spyParcelDrt = new AtomicInteger();
         controler.getEvents().addHandler((PersonDepartureEventHandler) event -> {
             if (!TransportMode.drt.equals(event.getLegMode())) {
                 return;
@@ -162,7 +229,11 @@ class SharedUseRebalTest {
         });
 
         controler.run();
+        return controler;
+    }
 
+    private static void assertParcelsExcluded(Path dir, Controler controler, AtomicInteger spyPaxDrt,
+                                              AtomicInteger spyParcelDrt) throws Exception {
         // The pax-only estimator is THE bound rebalancing demand estimator (the override won).
         Object bound = controler.getInjector()
                 .getInstance(Key.get(ZonalDemandEstimator.class, DvrpModes.mode(TransportMode.drt)));

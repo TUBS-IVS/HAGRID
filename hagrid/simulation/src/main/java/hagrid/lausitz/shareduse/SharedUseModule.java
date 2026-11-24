@@ -1,7 +1,5 @@
 package hagrid.lausitz.shareduse;
 
-import com.google.inject.Provider;
-import com.google.inject.TypeLiteral;
 import hagrid.lausitz.drt.PaxStopTimes;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.population.Person;
@@ -15,7 +13,6 @@ import org.matsim.contrib.drt.optimizer.insertion.DrtInsertionSearch;
 import org.matsim.contrib.drt.optimizer.insertion.InsertionCostCalculator;
 import org.matsim.contrib.drt.optimizer.insertion.extensive.ExtensiveInsertionSearchParams;
 import org.matsim.contrib.drt.optimizer.insertion.extensive.SplitStageExtensiveInsertionSearch;
-import org.matsim.contrib.drt.optimizer.rebalancing.RebalancingModule;
 import org.matsim.contrib.drt.optimizer.rebalancing.demandestimator.ZonalDemandEstimator;
 import org.matsim.contrib.drt.optimizer.rebalancing.mincostflow.MinCostFlowRebalancingStrategyParams;
 import org.matsim.contrib.drt.run.DrtConfigGroup;
@@ -179,8 +176,8 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
                         == MinCostFlowRebalancingStrategyParams.ZonalDemandEstimatorType.PreviousIterationDemand) {
                 int period = mcf.getDemandEstimationPeriod();
                 bindModal(PaxOnlyPreviousIterationDrtDemandEstimator.class).toProvider(modalProvider(getter -> {
-                    ZoneSystem zones = getter.getModal(new TypeLiteral<Map<String, Provider<ZoneSystem>>>() {})
-                            .get(RebalancingModule.REBALANCING_ZONE_SYSTEM).get();
+                    // MATSim's rebalancing zones, or with rebalancingDepotZones (task B8b) the extended ones
+                    ZoneSystem zones = hagrid.lausitz.drt.RebalancingDepotZones.rebalancingZones(getter);
                     return new PaxOnlyPreviousIterationDrtDemandEstimator(zones, getMode(), period);
                 })).asEagerSingleton();
                 bindModal(ZonalDemandEstimator.class).to(modalKey(PaxOnlyPreviousIterationDrtDemandEstimator.class));

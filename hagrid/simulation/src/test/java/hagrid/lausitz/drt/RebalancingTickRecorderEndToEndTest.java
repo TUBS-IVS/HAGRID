@@ -161,7 +161,39 @@ class RebalancingTickRecorderEndToEndTest {
         assertThat(lines).as("MinCostFlow sends the visible vehicle into cell 1 (demand at B)")
                 .anyMatch(l -> l.startsWith("RELOCATION;28800;") && l.endsWith(";1"));
         assertRowsMatchEvents(lines, relocations(out, 1));
+        // task B8b positive control: the vehicle on the outside depot link is never relocated (the defect)
+        assertThat(lines).as("its start link").contains("ZONE;1800;outside;;;1;1;0;;;;;;");
+        for (int it = 0; it <= 1; it++) {
+            assertThat(relocations(out, it)).as("iteration %d: no relocation from the outside depot", it)
+                    .noneMatch(r -> r.from.equals(OUTSIDE_DEPOT_LINK));
+        }
     }
+
+    /**
+     * Task B8b: the same scenario with {@code rebalancingDepotZones=true}. The depot cell 2 becomes a zone: target 0
+     * (no departure there), its idle vehicle rebalancable surplus 1, and MinCostFlow sends it to the demand in cell 1.
+     */
+    @Test
+    @DisplayName("rebalancingDepotZones: the outside depot's cell is a zone with target 0; its idle vehicle is surplus and relocated")
+    void depotZonesMakeTheOutsideDepotRebalancable() throws Exception {
+        Path out = run(Path.of(utils.getOutputDirectory()), false, true, true, true);
+        for (int it = 0; it <= 1; it++) {
+            assertThat(Files.readAllLines(ticksFile(out, it))).as("iteration %d: no 'outside' bucket", it)
+                    .noneMatch(l -> l.contains(";outside;") || l.endsWith(";outside"));
+        }
+        List<String> lines = Files.readAllLines(ticksFile(out, 1));
+        assertThat(lines).as("depot cell 2: raw and scaled target 0, idle 1, rebalancable 1, surplus 1")
+                .contains("ZONE;1800;2;0;0;1;1;0;1;;;;;");
+        assertThat(lines).as("08:00: the depot vehicle leaves cell 2 for the demand in cell 1")
+                .anyMatch(l -> l.startsWith("RELOCATION;28800;") && l.split(";", -1)[10].equals(OUTSIDE_DEPOT_LINK)
+                        && l.split(";", -1)[11].equals("2") && l.endsWith(";1"));
+        assertRowsMatchEvents(lines, relocations(out, 1));
+        assertThat(relocations(out, 1)).as("events: a RELOCATE from the outside depot link")
+                .anyMatch(r -> r.from.equals(OUTSIDE_DEPOT_LINK) && r.start >= TICK_0800 && r.start < TICK_0800 + 1800);
+    }
+
+    /** Start link of the second depot (coordinate of {@code dc}; {@code cd} is the nearest link, same geometry). */
+    private static final String OUTSIDE_DEPOT_LINK = "cd";
 
     // ------------------------------------------------------------------ assertions
 
@@ -274,6 +306,11 @@ class RebalancingTickRecorderEndToEndTest {
      *                  area, passengers from {@code cb} to {@code dep} (stops at the to-nodes: access at B, egress at A or S)); false: door2door on {@link #row()}
      */
     static Path run(Path dir, boolean windowOn, boolean record, boolean areaBased) throws Exception {
+        return run(dir, windowOn, record, areaBased, false);
+    }
+
+    /** @param depotZones runner key {@code rebalancingDepotZones} (task B8b) */
+    static Path run(Path dir, boolean windowOn, boolean record, boolean areaBased, boolean depotZones) throws Exception {
         Files.createDirectories(dir);
         Network net = areaBased ? rowInArea() : row();
         Path netFile = dir.resolve("drt_network.xml.gz");
@@ -333,7 +370,7 @@ class RebalancingTickRecorderEndToEndTest {
 
         Controler controler = new Controler(scenario);
         DrtConfigComposer.installModules(controler, depots, window.homingStart(), 2.0,
-                DrtConfigComposer.DEMAND_ESTIMATION_PERIOD_S, DrtFareSettings.NATIVE, window, record);
+                DrtConfigComposer.DEMAND_ESTIMATION_PERIOD_S, DrtFareSettings.NATIVE, window, record, depotZones);
         DrtConfigComposer.installServiceWindow(config, controler::addOverridingModule, window);
         controler.run();
         return dir;

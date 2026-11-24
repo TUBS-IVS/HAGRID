@@ -164,7 +164,7 @@ public final class SimulationRunnerUtils {
             "parcelFareExempt", "paxStopTimes", "drtMaxDetourAlpha", "drtMaxAbsoluteDetourS",
             "drtMaxPickupDelayS", "drtRequestOpen", "drtLastPickup", "drtStops", "drtPaxMaxWalkM",
             "chiGateForm", "depotLoading", "modularDispatch", "backgroundTraffic", "drtOff",
-            "fixFreezeLinks");
+            "fixFreezeLinks", "rebalancingDepotZones");
 
     /**
      * Keys that act on the DRT fleet, its optimiser or its fares only. With {@code drtOff=true} there is no
@@ -174,7 +174,7 @@ public final class SimulationRunnerUtils {
     static final java.util.List<String> DRT_ONLY_KEYS = java.util.List.of(
             "drtThreads", "drtFare", "drtFareBSurchargeEur", "drtAscOffset", "parcelFareExempt", "paxStopTimes",
             "drtMaxDetourAlpha", "drtMaxAbsoluteDetourS", "drtMaxPickupDelayS", "drtRequestOpen", "drtLastPickup",
-            "drtStops", "drtPaxMaxWalkM");
+            "drtStops", "drtPaxMaxWalkM", "rebalancingDepotZones");
 
     /**
      * The passenger-side switch modules of a DRT run, added right after
@@ -439,6 +439,10 @@ public final class SimulationRunnerUtils {
         // QSim freeze links (Teilplan C task C10b, user decision D1 = A): lengthen, at network load, the car links on
         // which the kinematic-waves inflow accumulator freezes. Default false = the state before the key.
         boolean fixFreezeLinks = bool(map.getOrDefault("fixFreezeLinks", "false"), "fixFreezeLinks");
+        // Rebalancing zones for depots outside the service area (task B8b, user decision 2026-11-24 option A): the
+        // cells of the depot links join the rebalancing zones. Default false = the state before the key.
+        boolean rebalancingDepotZones = bool(map.getOrDefault("rebalancingDepotZones", "false"),
+                "rebalancingDepotZones");
         boolean drtWithFreight = bool(map.getOrDefault("freight", "true"), "freight");
         boolean kpiDashboard = bool(map.getOrDefault("kpiDashboard", "true"), "kpiDashboard");
         // chi-gate threshold (seconds): max acceptable DRIVE-only added vehicle time per parcel
@@ -648,6 +652,13 @@ public final class SimulationRunnerUtils {
                     + " acts on the network of the Lausitz DRT concepts (drt_baseline, drt_sharedUse, drt_modular)"
                     + " only. Remove the key.");
         }
+        // rebalancingDepotZones acts on the rebalancing of the Lausitz DRT fleet; the LMD baseline and Hannover have
+        // none, so true is rejected there (false stays accepted). With drtOff it is a DRT_ONLY_KEY (rejected above).
+        if (!drtConcept && rebalancingDepotZones) {
+            throw new IllegalArgumentException("rebalancingDepotZones=true has no effect on concept '" + concept
+                    + "': it acts on the rebalancing of the Lausitz DRT fleet (drt_baseline, drt_sharedUse,"
+                    + " drt_modular) only. Remove the key.");
+        }
         // Parcel fares (final review of Teilplan B, I1/B2). parcelFareExempt acts on parcel_ persons, and
         // those exist only in drt_sharedUse with noParcels=false; set true elsewhere it would be recorded
         // without any effect. Under drtStops=virtual a 1c parcel rides door to door as ONE drt leg without
@@ -683,7 +694,7 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={} backgroundTraffic={} drtOff={} fixFreezeLinks={}",
+        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={} backgroundTraffic={} drtOff={} fixFreezeLinks={} rebalancingDepotZones={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
@@ -692,7 +703,8 @@ public final class SimulationRunnerUtils {
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
                 drtStops, Double.isNaN(drtPaxMaxWalkM) ? "(unset)" : drtPaxMaxWalkM, chiGateForm, depotLoading,
-                modularDispatch, backgroundTraffic.isEmpty() ? "(off)" : backgroundTraffic, drtOff, fixFreezeLinks);
+                modularDispatch, backgroundTraffic.isEmpty() ? "(off)" : backgroundTraffic, drtOff, fixFreezeLinks,
+                rebalancingDepotZones);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
@@ -704,7 +716,7 @@ public final class SimulationRunnerUtils {
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
                 drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, backgroundTraffic, drtOff,
-                fixFreezeLinks);
+                fixFreezeLinks, rebalancingDepotZones);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -925,7 +937,7 @@ public final class SimulationRunnerUtils {
             hagrid.lausitz.drt.DrtConfigComposer.installModules(controler, depots,
                     window.homingStart(), perDepotCapacity,
                     hagrid.lausitz.drt.DrtConfigComposer.DEMAND_ESTIMATION_PERIOD_S,
-                    hagrid.lausitz.drt.fare.DrtFareSettings.of(cfg), window);
+                    hagrid.lausitz.drt.fare.DrtFareSettings.of(cfg), window, cfg.isRebalancingDepotZones());
             installPassengerSwitchModules(controler.getConfig(), controler::addOverridingModule, cfg, sharedUse,
                     window);
             hagrid.lausitz.simulation.SimEndRecorder simEnd =
@@ -1353,6 +1365,13 @@ public final class SimulationRunnerUtils {
                              tour conversion; the run checks that its network has no such link.
                              Set it for PrepareLausitzDrtInputs and the run alike.
                              Rejected on non-DRT concepts
+              rebalancingDepotZones true/false (default false) - DRT concepts: the rebalancing zones
+                             (2 km cells that intersect the service area) also get the cells that
+                             hold a depot (fleet start) link, so the idle vehicles of a depot
+                             outside the area (Spreetal) become rebalancable surplus (target 0,
+                             no demand invented). Requests, stops, served activities, depot
+                             location and homing unchanged. Run-time only (no preparation step).
+                             Rejected on non-DRT concepts and with drtOff
               freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular
               kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard

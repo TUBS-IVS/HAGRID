@@ -238,6 +238,13 @@ public class HAGRIDSimulationConfig {
      */
     private final boolean fixFreezeLinks;
 
+    /**
+     * Key {@code rebalancingDepotZones} (task B8b, user decision 2026-11-24 option A), DRT concepts with a fleet only:
+     * the rebalancing zones also hold the grid cells of the depot links ({@code hagrid.lausitz.drt.RebalancingDepotZones}).
+     * Default false = the state before the key.
+     */
+    private final boolean rebalancingDepotZones;
+
     /** Rule key and number of patched links the run verified ({@code fixFreezeLinks}); set by the runner. */
     private String freezeLinksRule = null;
     private Integer freezeLinksPatched = null;
@@ -1090,7 +1097,7 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the key {@code fixFreezeLinks} (Teilplan C task C10b).
+     * Adds the key {@code fixFreezeLinks} (Teilplan C task C10b); {@code rebalancingDepotZones} off.
      *
      * @param fixFreezeLinks {@code fixFreezeLinks}: true = lengthen the QSim freeze links at network load (DRT
      *                       concepts only); false (default) = the state before the key
@@ -1112,6 +1119,57 @@ public class HAGRIDSimulationConfig {
                           String drtStops, double drtPaxMaxWalkM,
                           String chiGateForm, String depotLoading, String modularDispatch,
                           String backgroundTraffic, boolean drtOff, boolean fixFreezeLinks) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpenS, drtLastPickupS,
+                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, backgroundTraffic, drtOff,
+                fixFreezeLinks, false);
+    }
+
+    /**
+     * Fullest form: adds the key {@code rebalancingDepotZones} (task B8b).
+     *
+     * @param rebalancingDepotZones {@code rebalancingDepotZones}: true = the rebalancing zones also hold the
+     *                              cells of the depot links ({@code hagrid.lausitz.drt.RebalancingDepotZones}; DRT
+     *                              concepts with a fleet only); false (default) = the state before the key
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
+                          boolean rideCongested, boolean accessEgressNative, boolean ptBus,
+                          String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
+                          boolean parcelFareExempt, String paxStopTimes,
+                          double drtMaxDetourAlpha, double drtMaxAbsoluteDetourS, double drtMaxPickupDelayS,
+                          double drtRequestOpenS, double drtLastPickupS,
+                          String drtStops, double drtPaxMaxWalkM,
+                          String chiGateForm, String depotLoading, String modularDispatch,
+                          String backgroundTraffic, boolean drtOff, boolean fixFreezeLinks,
+                          boolean rebalancingDepotZones) {
+        if (rebalancingDepotZones) {
+            // The parser rejects the key elsewhere; this guards a programmatic config.
+            boolean drt;
+            try {
+                drt = HagridConfig.Scenario.valueOf(concept.toUpperCase()).isDrt();
+            } catch (IllegalArgumentException | NullPointerException ex) {
+                drt = false;
+            }
+            if (!drt || drtOff) {
+                throw new IllegalArgumentException("rebalancingDepotZones=true acts on the rebalancing of the Lausitz"
+                        + " DRT fleet only, not on concept '" + concept + "'" + (drtOff ? " with drtOff=true" : ""));
+            }
+        }
+        this.rebalancingDepotZones = rebalancingDepotZones;
         if (fixFreezeLinks) {
             // The parser rejects the key elsewhere; this guards a programmatic config.
             boolean drt;
@@ -1605,6 +1663,11 @@ public class HAGRIDSimulationConfig {
     /** Key {@code drtOff}: true = control run without DRT ({@code drt_baseline} only); false (default). */
     public boolean isDrtOff() {
         return drtOff;
+    }
+
+    /** Key {@code rebalancingDepotZones}: true = depot cells join the rebalancing zones; false (default). */
+    public boolean isRebalancingDepotZones() {
+        return rebalancingDepotZones;
     }
 
     /** Key {@code fixFreezeLinks}: true = lengthen the QSim freeze links at network load; false (default). */

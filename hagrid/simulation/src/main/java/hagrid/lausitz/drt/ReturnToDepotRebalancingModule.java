@@ -1,17 +1,19 @@
 package hagrid.lausitz.drt;
 
-import com.google.inject.Provider;
-import com.google.inject.TypeLiteral;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.Point;
 import org.matsim.api.core.v01.Coord;
 import org.matsim.contrib.common.zones.Zone;
 import org.matsim.contrib.common.zones.ZoneSystem;
-import org.matsim.contrib.drt.optimizer.rebalancing.RebalancingModule;
 import org.matsim.contrib.drt.optimizer.rebalancing.RebalancingParams;
 import org.matsim.contrib.drt.optimizer.rebalancing.RebalancingStrategy;
+import org.matsim.contrib.drt.analysis.zonal.DrtZoneTargetLinkSelector;
+import org.matsim.contrib.drt.analysis.zonal.MostCentralDrtZoneTargetLinkSelector;
+import org.matsim.contrib.drt.analysis.zonal.RandomDrtZoneTargetLinkSelector;
+import org.matsim.contrib.drt.optimizer.rebalancing.demandestimator.PreviousIterationDrtDemandEstimator;
 import org.matsim.contrib.drt.optimizer.rebalancing.mincostflow.MinCostFlowRebalancingStrategy;
+import org.matsim.contrib.drt.optimizer.rebalancing.mincostflow.MinCostFlowRebalancingStrategyParams;
 import org.matsim.contrib.drt.optimizer.rebalancing.mincostflow.ZonalRelocationCalculator;
 import org.matsim.contrib.drt.run.DrtConfigGroup;
 import org.matsim.contrib.drt.run.MultiModeDrtConfigGroup;
@@ -62,6 +64,7 @@ public final class ReturnToDepotRebalancingModule extends AbstractDvrpModeModule
     private final double demandEstimationPeriod;
     private final ServiceWindow window;
     private final boolean recordTicks;
+    private final boolean depotZones;
 
     public ReturnToDepotRebalancingModule(String mode, List<Coord> depotCoords,
                                           double returnStart, double perDepotCapacity,
@@ -86,8 +89,21 @@ public final class ReturnToDepotRebalancingModule extends AbstractDvrpModeModule
     ReturnToDepotRebalancingModule(String mode, List<Coord> depotCoords,
                                    double returnStart, double perDepotCapacity,
                                    double demandEstimationPeriod, ServiceWindow window, boolean recordTicks) {
+        this(mode, depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod, window, recordTicks, false);
+    }
+
+    /**
+     * @param depotZones runner key {@code rebalancingDepotZones} (task B8b): true adds the depot cells to the
+     *                   rebalancing zone system ({@link RebalancingDepotZones}) and rebinds its native
+     *                   controller-scope consumers; false (default) binds exactly as before the key
+     */
+    ReturnToDepotRebalancingModule(String mode, List<Coord> depotCoords,
+                                   double returnStart, double perDepotCapacity,
+                                   double demandEstimationPeriod, ServiceWindow window, boolean recordTicks,
+                                   boolean depotZones) {
         super(mode);
         this.recordTicks = recordTicks;
+        this.depotZones = depotZones;
         if (window.isOn() && returnStart != window.homingStart()) {
             throw new IllegalArgumentException("returnStart " + returnStart + " differs from the window's homingStart "
                     + window.homingStart() + ": one source for the homing start");
@@ -106,6 +122,9 @@ public final class ReturnToDepotRebalancingModule extends AbstractDvrpModeModule
         if (recorder != null) {
             addControlerListenerBinding().toInstance(recorder);
         }
+        if (depotZones) {
+            installDepotZones();
+        }
         // RebalancingTargetCalculator is bound inside the QSim child injector by
         // DrtModeMinCostFlowRebalancingModule$1 (AbstractDvrpModeQSimModule scope). To override it we
         // must bind in the SAME QSim scope via installOverridingQSimModule — a controller-scope
@@ -114,13 +133,14 @@ public final class ReturnToDepotRebalancingModule extends AbstractDvrpModeModule
         // matsim 2025.0: ZoneSystem is NOT bound directly; RebalancingModule registers it in a modal
         // MapBinder<String, Provider<ZoneSystem>> keyed REBALANCING_ZONE_SYSTEM (reachable from the
         // QSim getter). Retrieve it exactly like the stock QSim target calculators do — a plain
-        // getModal(ZoneSystem.class) fails with "ZoneSystem ... not explicitly bound".
+        // getModal(ZoneSystem.class) fails with "ZoneSystem ... not explicitly bound". Task B8b: through
+        // RebalancingDepotZones.rebalancingZones, which returns the depot-zones entry when the key is on and
+        // exactly that native entry otherwise.
         installOverridingQSimModule(new AbstractDvrpModeQSimModule(getMode()) {
             @Override
             protected void configureQSim() {
                 bindModal(RebalancingTargetCalculator.class).toProvider(modalProvider(getter -> {
-                    ZoneSystem zones = getter.getModal(new TypeLiteral<Map<String, Provider<ZoneSystem>>>() {})
-                            .get(RebalancingModule.REBALANCING_ZONE_SYSTEM).get();
+                    ZoneSystem zones = RebalancingDepotZones.rebalancingZones(getter);
                     ZonalDemandEstimator estimator = getter.getModal(ZonalDemandEstimator.class);
                     RebalancingTargetCalculator daytime =
                             new DemandEstimatorAsTargetCalculator(estimator, demandEstimationPeriod);
@@ -131,11 +151,11 @@ public final class ReturnToDepotRebalancingModule extends AbstractDvrpModeModule
                 })).asEagerSingleton();
                 // Window on: DepotHomingStrategy around MinCostFlow. Recorder on (window off): the native
                 // MinCostFlow strategy rebuilt as DrtModeMinCostFlowRebalancingModule builds it, so it can be
-                // wrapped (Guice cannot decorate the native binding). Neither: the native binding untouched.
-                if (window.isOn() || recorder != null) {
+                // wrapped (Guice cannot decorate the native binding). Depot zones on (task B8b): rebuilt, too, so
+                // the strategy reads the extended zones. None of these: the native binding untouched.
+                if (window.isOn() || recorder != null || depotZones) {
                     bindModal(RebalancingStrategy.class).toProvider(modalProvider(getter -> {
-                        ZoneSystem zones = getter.getModal(new TypeLiteral<Map<String, Provider<ZoneSystem>>>() {})
-                                .get(RebalancingModule.REBALANCING_ZONE_SYSTEM).get();
+                        ZoneSystem zones = RebalancingDepotZones.rebalancingZones(getter);
                         RebalancingStrategy strategy = new MinCostFlowRebalancingStrategy(
                                 getter.getModal(RebalancingTargetCalculator.class), zones,
                                 getter.getModal(Fleet.class), getter.getModal(ZonalRelocationCalculator.class),
@@ -153,12 +173,58 @@ public final class ReturnToDepotRebalancingModule extends AbstractDvrpModeModule
         });
     }
 
-    private RebalancingParams rebalancingParams() {
-        DrtConfigGroup drt = MultiModeDrtConfigGroup.get(getConfig()).getModalElements().stream()
+    private DrtConfigGroup drtConfig() {
+        return MultiModeDrtConfigGroup.get(getConfig()).getModalElements().stream()
                 .filter(d -> d.getMode().equals(getMode())).findFirst()
                 .orElseThrow(() -> new IllegalStateException("no DRT config group for mode " + getMode()));
-        return drt.getRebalancingParams().orElseThrow(() -> new IllegalStateException(
+    }
+
+    private RebalancingParams rebalancingParams() {
+        return drtConfig().getRebalancingParams().orElseThrow(() -> new IllegalStateException(
                 "DRT mode " + getMode() + " has no rebalancing params: depot homing needs the MinCostFlow strategy"));
+    }
+
+    /**
+     * Runner key {@code rebalancingDepotZones} (task B8b), controller scope: registers the extended zone system
+     * as the map entry {@value RebalancingDepotZones#ZONE_SYSTEM} and rebinds the two native controller-scope
+     * consumers of MATSim's rebalancing zones ({@code RebalancingModule}'s target-link selector and
+     * {@code DrtModeMinCostFlowRebalancingModule}'s {@code PreviousIterationDrtDemandEstimator}) to it. The QSim
+     * consumers (target calculator, strategy) above and the 1c {@code SharedUseModule} estimator resolve it through
+     * {@link RebalancingDepotZones#rebalancingZones}.
+     */
+    private void installDepotZones() {
+        DrtConfigGroup drt = drtConfig();
+        RebalancingParams rebalancing = rebalancingParams();
+        double cellSize = RebalancingDepotZones.cellSize(rebalancing);
+        modalMapBinder(String.class, ZoneSystem.class).addBinding(RebalancingDepotZones.ZONE_SYSTEM)
+                .toProvider(modalProvider(getter -> {
+                    Network network = getter.getModal(Network.class);
+                    java.util.function.Predicate<Zone> area =
+                            RebalancingDepotZones.serviceAreaFilter(drt, getConfig().getContext());
+                    java.util.Set<org.matsim.api.core.v01.Id<org.matsim.api.core.v01.network.Link>> depots =
+                            RebalancingDepotZones.depotLinks(getter.getModal(
+                                    org.matsim.contrib.dvrp.fleet.FleetSpecification.class));
+                    ZoneSystem zones = RebalancingDepotZones.build(network, cellSize, area, depots);
+                    RebalancingDepotZones.logAddedCells(network, cellSize, area, depots, zones);
+                    return zones;
+                })).asEagerSingleton();
+
+        bindModal(DrtZoneTargetLinkSelector.class).toProvider(modalProvider(getter -> {
+            ZoneSystem zones = RebalancingDepotZones.rebalancingZones(getter);
+            return switch (rebalancing.getTargetLinkSelection()) {
+                case mostCentral -> new MostCentralDrtZoneTargetLinkSelector(zones);
+                case random -> new RandomDrtZoneTargetLinkSelector(zones);
+            };
+        })).asEagerSingleton();
+
+        if (rebalancing.getRebalancingStrategyParams() instanceof MinCostFlowRebalancingStrategyParams mcf
+                && mcf.getZonalDemandEstimatorType()
+                == MinCostFlowRebalancingStrategyParams.ZonalDemandEstimatorType.PreviousIterationDemand) {
+            // the native event-handler, listener and ZonalDemandEstimator bindings point at this key
+            bindModal(PreviousIterationDrtDemandEstimator.class).toProvider(modalProvider(getter ->
+                    new PreviousIterationDrtDemandEstimator(RebalancingDepotZones.rebalancingZones(getter), drt,
+                            mcf.getDemandEstimationPeriod()))).asEagerSingleton();
+        }
     }
 
     /**

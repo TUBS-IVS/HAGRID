@@ -649,10 +649,31 @@ public final class DrtConfigComposer {
                                       DrtFareSettings fares,
                                       ServiceWindow window) {
         installModules(controler, depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod, fares, window,
-                true);
+                false);
     }
 
-    /** Test seam (task B8): {@code recordRebalancingTicks=false} is the binding as before the tick recorder. */
+    /**
+     * As above, plus runner key {@code rebalancingDepotZones} (task B8b): true adds the cells holding a depot
+     * (fleet start) link to the rebalancing zones ({@link RebalancingDepotZones}), in every arm (1c and 1d resolve
+     * the zones and the strategy bound by {@link ReturnToDepotRebalancingModule}); false (default) = the state
+     * before the key.
+     */
+    public static void installModules(Controler controler,
+                                      java.util.List<org.matsim.api.core.v01.Coord> depotCoords,
+                                      double returnStart,
+                                      double perDepotCapacity,
+                                      double demandEstimationPeriod,
+                                      DrtFareSettings fares,
+                                      ServiceWindow window,
+                                      boolean rebalancingDepotZones) {
+        installModules(controler, depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod, fares, window,
+                true, rebalancingDepotZones);
+    }
+
+    /**
+     * Test seam (task B8): {@code recordRebalancingTicks=false} is the binding as before the tick recorder;
+     * {@code rebalancingDepotZones} as in the public overload.
+     */
     static void installModules(Controler controler,
                                java.util.List<org.matsim.api.core.v01.Coord> depotCoords,
                                double returnStart,
@@ -660,11 +681,13 @@ public final class DrtConfigComposer {
                                double demandEstimationPeriod,
                                DrtFareSettings fares,
                                ServiceWindow window,
-                               boolean recordRebalancingTicks) {
+                               boolean recordRebalancingTicks,
+                               boolean rebalancingDepotZones) {
         installModules(controler, fares);
         controler.addOverridingModule(new ReturnToDepotRebalancingModule(
                 org.matsim.api.core.v01.TransportMode.drt,
-                depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod, window, recordRebalancingTicks));
+                depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod, window, recordRebalancingTicks,
+                rebalancingDepotZones));
         // window on AND off (task B6b): the only output it adds is drt_homing_residual.csv
         controler.addOverridingModule(new HomingResidualModule(org.matsim.api.core.v01.TransportMode.drt));
     }

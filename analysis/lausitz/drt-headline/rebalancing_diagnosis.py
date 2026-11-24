@@ -23,7 +23,9 @@ fleet did:
 
 Zones: MATSim's SquareGridZoneSystem (common 2025.0), rebuilt exactly -- bounding box of the DRT
 network's nodes, 2,000 m cells, index r * cols + c, a link belongs to the cell of its TO node, a
-cell exists only if it intersects the service area (serviceAreaBased filter of RebalancingModule).
+cell exists only if it intersects the service area (serviceAreaBased filter of RebalancingModule). With
+rebalancing_depot_zones=true in the run's run_metadata.json (runner key rebalancingDepotZones, task B8b) the
+cells of the fleet's start links exist, too. The zones of the ticks file are checked against the rebuilt grid.
 Core = the polygon named `hoyerswerda` of the service-area shapefile; a link is "core" when its
 to-node lies inside it, a cell is "core" when at least half of its DRT links are.
 
@@ -119,15 +121,18 @@ class SquareGrid:
     """MATSim's SquareGridZoneSystem (contribs/common 2025.0) over the given node coordinates.
 
     `area` (a shapely geometry or None): cells not intersecting it do not exist (RebalancingModule's
-    serviceAreaBased filter); None keeps every cell (door2door)."""
+    serviceAreaBased filter); None keeps every cell (door2door). `extra_cells` (cell indices): kept although
+    outside the area -- the depot cells of runner key rebalancingDepotZones (Java RebalancingDepotZones:
+    filter = area OR index in the depot cells)."""
 
-    def __init__(self, xs, ys, cell=CELL_M, area=None):
+    def __init__(self, xs, ys, cell=CELL_M, area=None, extra_cells=()):
         self.minx, self.maxx = float(min(xs)), float(max(xs))
         self.miny, self.maxy = float(min(ys)), float(max(ys))
         self.cell = float(cell)
         self.rows = max(1, int(math.ceil((self.maxy - self.miny) / self.cell)))
         self.cols = max(1, int(math.ceil((self.maxx - self.minx) / self.cell)))
         self.area = area
+        self.extra_cells = set(extra_cells)
         self._zones = set()   # MATSim's internalZones: only CREATED zones are kept
         self._geom_ok = {}    # filter result per cell geometry (depends on the plain bins only)
 
@@ -160,6 +165,9 @@ class SquareGrid:
             return str(idx)
         if idx in self._zones:
             return str(idx)
+        if idx in self.extra_cells:
+            self._zones.add(idx)
+            return str(idx)
         rc = (self._bin(y, self.miny), self._bin(x, self.minx))
         if rc not in self._geom_ok:
             import shapely
@@ -188,13 +196,20 @@ def read_drt_network(path, mode="drt"):
 
 
 class Geography:
-    """Link -> cell and link -> core, from the DRT network, the service area and its core polygon."""
+    """Link -> cell and link -> core, from the DRT network, the service area and its core polygon.
 
-    def __init__(self, nodes, links, area=None, core=None, cell=CELL_M):
+    `depot_links`: the fleet's start links when the run had rebalancingDepotZones=true (task B8b); the cells of
+    their to-nodes are zones even outside the area. Empty (default) = MATSim's zones without the key."""
+
+    def __init__(self, nodes, links, area=None, core=None, cell=CELL_M, depot_links=()):
         xs = [xy[0] for xy in nodes.values()]
         ys = [xy[1] for xy in nodes.values()]
         self.grid = SquareGrid(xs, ys, cell, area)
         self.nodes, self.links, self.core = nodes, links, core
+        missing = [l for l in depot_links if l not in links]
+        if missing:
+            raise ValueError("depot links not in the DRT network: %s" % missing)
+        self.grid.extra_cells = {self.grid.index(*self.to_xy(l)) for l in depot_links}
         self._zone, self._core = {}, {}
         for link in links:  # SquareGridZoneSystem(filterByNetwork): create the zones in network link order
             self.grid.zone(*self.to_xy(link))
@@ -520,10 +535,12 @@ def diagnose(run_dir, service_area_shp, events=None, network=None, iteration=Non
                                 " (t_1) are needed for idle / rebalancable at the ticks; pass fleet=..." % run_dir)
     area, core = read_service_area(service_area_shp) if service_area_shp else (None, None)
     nodes, links = read_drt_network(network)
-    geo = Geography(nodes, links, area, core)
+    depot_zones = depot_zones_on(run_dir)
+    geo = Geography(nodes, links, area, core, depot_links=read_start_links(fleet) if depot_zones else ())
     ev = parse_events(events)
     ticks_path = find_ticks(run_dir, iteration)
     ticks = read_ticks(ticks_path)
+    check_ticks_zones(ticks, geo, ticks_path)
     by_zone, by_area = idle_hours(ev["stays"], geo)
     windows = dst.read_shift_windows(fleet)
     if not windows:
@@ -543,6 +560,42 @@ def diagnose(run_dir, service_area_shp, events=None, network=None, iteration=Non
         "proxy_day": proxy_day_sums(proxy, idle_ticks, geo.zone_core_share()),
         "grid": geo.grid, "geo": geo, "ev": ev,
     }
+
+
+RUN_METADATA = "run_metadata.json"
+RE_START_LINK = re.compile(r'\bstart_link="([^"]*)"')
+
+
+def depot_zones_on(run_dir):
+    """True when the run's run_metadata.json says rebalancing_depot_zones=true (task B8b); absent file or key
+    (every run before the key) = False."""
+    path = os.path.join(str(run_dir), RUN_METADATA)
+    if not os.path.exists(path):
+        return False
+    import json
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f).get("rebalancing_depot_zones") is True
+
+
+def read_start_links(fleet):
+    """The fleet's start links (= depot links), in file order, without duplicates."""
+    with dst._open(str(fleet)) as f:
+        return list(dict.fromkeys(RE_START_LINK.findall(f.read())))
+
+
+def check_ticks_zones(ticks, geo, ticks_path=None):
+    """Every zone the Java recorder wrote must be a zone of the rebuilt grid (or `outside`): a mismatch means the
+    grid was rebuilt for the wrong zone system (e.g. rebalancingDepotZones not detected), and every per-zone table
+    would silently mix the two."""
+    if ticks is None:
+        return
+    known = {geo.zone(link) for link in geo.links} - {OUTSIDE}
+    seen = {z["zone"] for z in ticks["ZONE"]}
+    seen |= {r[k] for r in ticks["RELOCATION"] for k in ("from_zone", "to_zone")}
+    foreign = sorted(z for z in seen - {OUTSIDE, ""} if z not in known)
+    if foreign:
+        raise ValueError("%s: zones %s are not zones of the rebuilt grid - check rebalancing_depot_zones in %s"
+                         % (ticks_path, foreign, RUN_METADATA))
 
 
 def _one(run_dir, pattern):

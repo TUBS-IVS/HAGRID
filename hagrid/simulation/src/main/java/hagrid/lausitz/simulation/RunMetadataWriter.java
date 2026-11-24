@@ -132,6 +132,9 @@ public final class RunMetadataWriter {
         boolean freeze = cfg.isDrtScenario() && cfg.isFixFreezeLinks();
         m.put("freeze_links_rule", freeze ? cfg.getFreezeLinksRule() : null);
         m.put("freeze_links_patched", freeze ? cfg.getFreezeLinksPatched() : null);
+        // Rebalancing zones for depots outside the service area (task B8b): true/false on a DRT run with a fleet,
+        // null elsewhere (LMD baseline, Hannover, drtOff)
+        m.put("rebalancing_depot_zones", drt ? cfg.isRebalancingDepotZones() : null);
         m.put("drt_with_freight", cfg.isDrtWithFreight());
         // I2/M5: chiThreshold/noParcels define the DRT_SHAREDUSE sweep point but are NOT part
         // of the runId — persisting them here is the only machine-readable binding between a

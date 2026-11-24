@@ -150,3 +150,82 @@ def test_core_polygon_found_by_field_name(tmp_path):
     area, core = rd.read_service_area(str(shp))
     assert core is not None and core.equals(shapely.box(2, 2, 4, 4))
     assert area.equals(shapely.box(0, 0, 10, 10))
+
+
+# ---------------------------------------------------------------- task B8b: rebalancingDepotZones
+# Fixture `fixtures/rebal_ticks_depot/` = iteration 1 of the Java E2E
+# RebalancingTickRecorderEndToEndTest#depotZonesMakeTheOutsideDepotRebalancable: the scenario above with the key
+# on. drt_1 starts on `cd` in cell 2 (outside the area), which is now a zone; MinCostFlow relocates it at 08:00.
+FIX_DEPOT = Path(__file__).resolve().parent / "fixtures" / "rebal_ticks_depot"
+
+
+def _depot_geo(depot_links):
+    nodes, links = rd.read_drt_network(str(FIX_DEPOT / "drt_network.xml.gz"))
+    return rd.Geography(nodes, links, area=AREA, core=None, depot_links=depot_links)
+
+
+def _square_shp(tmp_path):
+    import numpy as np
+    import pyogrio
+    shp = tmp_path / "area.shp"
+    pyogrio.raw.write(str(shp), np.array([shapely.to_wkb(AREA)], dtype=object), [np.array(["a"], dtype=object)],
+                      fields=["name"], geometry_type="Polygon", crs="EPSG:25832")
+    return str(shp)
+
+
+def test_depot_cells_reproduce_the_zones_matsim_wrote_with_the_key():
+    links = rd.read_start_links(str(FIX_DEPOT / "fleet.xml.gz"))
+    assert links == ["dep", "cd"]
+    geo = _depot_geo(links)
+    assert geo.zone("cd") == "2" and geo.zone("dc") == "2"
+    t = rd.read_ticks(str(FIX_DEPOT / "1.drt_rebalancing_ticks.csv"))
+    assert any(r["from_zone"] == "2" for r in t["RELOCATION"]), "fixture: a relocation out of the depot cell"
+    for r in t["RELOCATION"]:
+        assert geo.zone(r["from_link"]) == r["from_zone"]
+        assert geo.zone(r["to_link"]) == r["to_zone"]
+    # positive control: without the depot links the same network has no cell 2
+    assert _depot_geo(()).zone("cd") == rd.OUTSIDE
+
+
+def test_idle_at_ticks_with_depot_cells_matches_the_recorder_and_has_no_outside():
+    geo = _depot_geo(rd.read_start_links(str(FIX_DEPOT / "fleet.xml.gz")))
+    ev = rd.parse_events(str(FIX_DEPOT / "1.events.xml.gz"))
+    windows = dst.read_shift_windows(str(FIX_DEPOT / "fleet.xml.gz"))
+    idle = rd.idle_at_ticks(ev, geo, [t * 1800.0 for t in range(49)], windows, min_service_time=3600.0)
+    t = rd.read_ticks(str(FIX_DEPOT / "1.drt_rebalancing_ticks.csv"))
+    recorded = {(z["time"], z["zone"]): z["idle"] for z in t["ZONE"] if z["idle"] > 0}
+    ours = {k: v["idle"] for k, v in idle.items() if v["idle"] > 0}
+    assert ours == recorded
+    assert all(z != rd.OUTSIDE for (_, z) in ours)
+    assert ours[(1800.0, "2")] == 1
+
+
+def test_diagnose_reads_the_key_from_run_metadata_and_checks_the_ticks_zones(tmp_path):
+    import json
+    import shutil
+    it = tmp_path / "ITERS" / "it.1"
+    it.mkdir(parents=True)
+    shutil.copyfile(FIX_DEPOT / "1.drt_rebalancing_ticks.csv", it / "RUN.1.drt_rebalancing_ticks.csv")
+    args = dict(events=str(FIX_DEPOT / "1.events.xml.gz"), network=str(FIX_DEPOT / "drt_network.xml.gz"),
+                fleet=str(FIX_DEPOT / "fleet.xml.gz"))
+    shp = _square_shp(tmp_path)
+    # no run_metadata.json (every run before the key): the grid lacks cell 2 -> the recorded zone 2 is foreign
+    with pytest.raises(ValueError, match="rebalancing_depot_zones"):
+        rd.diagnose(tmp_path, shp, **args)
+    (tmp_path / rd.RUN_METADATA).write_text(json.dumps({"rebalancing_depot_zones": False}), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"\['2'\]"):
+        rd.diagnose(tmp_path, shp, **args)
+    (tmp_path / rd.RUN_METADATA).write_text(json.dumps({"rebalancing_depot_zones": True}), encoding="utf-8")
+    d = rd.diagnose(tmp_path, shp, **args)
+    assert all(z != rd.OUTSIDE for (_, z) in d["idle_at_ticks"])
+    assert any(r["zone"] == "2" for r in d["targets"])
+
+
+def test_diagnose_without_the_key_keeps_the_outside_bucket(tmp_path):
+    import shutil
+    it = tmp_path / "ITERS" / "it.1"
+    it.mkdir(parents=True)
+    shutil.copyfile(FIX / "1.drt_rebalancing_ticks.csv", it / "RUN.1.drt_rebalancing_ticks.csv")
+    d = rd.diagnose(tmp_path, _square_shp(tmp_path), events=str(FIX / "1.events.xml.gz"),
+                    network=str(FIX / "drt_network.xml.gz"), fleet=str(FIX / "fleet.xml.gz"))
+    assert any(z == rd.OUTSIDE for (_, z) in d["idle_at_ticks"])
