@@ -14,7 +14,6 @@ import org.matsim.core.network.algorithms.TransportModeNetworkFilter;
 import org.matsim.core.network.io.MatsimNetworkReader;
 import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
-import hagrid.core.util.Region;
 
 import java.util.HashSet;
 import java.util.Set;

@@ -1,6 +1,5 @@
 package hagrid.core;
 
-import hagrid.core.util.Region;
 import hagrid.core.util.StudyArea;
 import org.matsim.freight.carriers.TimeWindow;
 
@@ -38,7 +37,10 @@ public class HagridConfig {
     private LocalDate simulationDate;
     private String tag = "";
     private String runId;
-    private Set<Region> filterRegions = new LinkedHashSet<>(Set.of(Region.ALL));
+    /** Region-filter sentinel for "no filter" (the name of {@code hagrid.hannover.util.Region.ALL}). */
+    public static final String ALL_REGIONS = "ALL";
+
+    private Set<String> filterRegions = new LinkedHashSet<>(Set.of(ALL_REGIONS));
     private StudyArea studyArea = StudyArea.HANNOVER;
 
     // =========================================================================
@@ -632,16 +634,21 @@ public class HagridConfig {
 
     public String getRunId() { return runId; }
 
-    public Set<Region> getFilterRegions() { return filterRegions; }
-    
-    public void addFilterRegion(Region region) {
-        if (filterRegions.contains(Region.ALL)) {
-            filterRegions.remove(Region.ALL);
+    /**
+     * Region filter of the legacy (Hannover) pipeline as upper-case region names, in insertion
+     * order; {@link #ALL_REGIONS} means "no filter". Core keeps names only, so it does not depend
+     * on the Hannover region list: {@code hagrid.hannover.util.Region.fromNames} resolves them.
+     */
+    public Set<String> getFilterRegions() { return filterRegions; }
+
+    public void addFilterRegion(String region) {
+        if (filterRegions.contains(ALL_REGIONS)) {
+            filterRegions.remove(ALL_REGIONS);
         }
         filterRegions.add(region);
     }
 
-    public void setFilterRegions(Set<Region> regions) {
+    public void setFilterRegions(Set<String> regions) {
         this.filterRegions = new LinkedHashSet<>(regions);
     }
 
@@ -867,11 +874,14 @@ public class HagridConfig {
         providers.initializeDefaultRates(scenario);
     }
 
+    /**
+     * Parses a comma-separated region list (trimmed, upper-cased). The names are not checked here;
+     * the Hannover caller validates them right after via {@code Region.fromNames}.
+     */
     public void setFilterRegionsAsString(String filterRegions) {
         this.filterRegions = Arrays.stream(filterRegions.split(","))
                 .map(String::trim)
                 .map(String::toUpperCase)
-                .map(Region::valueOf)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 

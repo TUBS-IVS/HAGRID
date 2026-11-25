@@ -22,7 +22,8 @@ import hagrid.core.HagridConfig;
 import hagrid.core.util.GeoUtils;
 import hagrid.core.util.Hub;
 import hagrid.core.util.HAGRIDUtils;
-import hagrid.core.util.Region;
+import hagrid.hannover.util.Region;
+import hagrid.hannover.util.RegionFilter;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -67,7 +68,7 @@ public class LogisticsDataProcessor implements Runnable {
             // Filter out all Hubs that are not located in the Hanover region, e.g. Nienburg
             LOGGER.info("Reading hub data from file: {}", hagridConfig.getHubDataPath());
             Map<Id<Hub>, Hub> hubList = readDataFromFile(hagridConfig.getHubDataPath(), DataType.HUB);
-            hubList =  GeoUtils.filterHubsByRegions(hubList, hanoverGeoData,
+            hubList =  RegionFilter.filterHubsByRegions(hubList, hanoverGeoData,
                             EnumSet.complementOf(EnumSet.of(Region.ALL)));
 
             // Read parcel locker data from file
@@ -88,11 +89,11 @@ public class LogisticsDataProcessor implements Runnable {
             // Filter out all parcel lockers and shipping points that are not located in the in the config defined regions
             scenario.addScenarioElement("hubList", hubList);
             scenario.addScenarioElement("parcelLockerList",
-                    GeoUtils.filterHubsByRegions(parcelLockerList, hanoverGeoData,
-                            hagridConfig.getFilterRegions()));
+                    RegionFilter.filterHubsByRegions(parcelLockerList, hanoverGeoData,
+                            Region.fromNames(hagridConfig.getFilterRegions())));
             scenario.addScenarioElement("shippingPointList",
-                    GeoUtils.filterHubsByRegions(shippingPointList, hanoverGeoData,
-                            hagridConfig.getFilterRegions()));
+                    RegionFilter.filterHubsByRegions(shippingPointList, hanoverGeoData,
+                            Region.fromNames(hagridConfig.getFilterRegions())));
             scenario.addScenarioElement("hanoverGeoData", hanoverGeoData);
 
             LOGGER.info("Loading carrier vehicle types...");

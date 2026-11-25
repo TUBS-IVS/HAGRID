@@ -36,11 +36,12 @@ import org.apache.logging.log4j.Logger;
 import com.google.inject.Guice;
 import com.google.inject.Injector;
 
-import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
+import hagrid.core.HagridPaths;
 import hagrid.core.util.StudyArea;
 import hagrid.hannover.HagridModule;
-import hagrid.core.HagridPaths;
+import hagrid.hannover.HannoverPaths;
+import hagrid.hannover.util.Region;
 import hagrid.hannover.pipeline.ScenarioConfig.DispatchWindow;
 import hagrid.hannover.pipeline.ScenarioConfig.VehicleConfig;
 import hagrid.hannover.pipeline.ScenarioConfig.VehicleSchedule;
@@ -224,6 +225,8 @@ public final class ScenarioRunner {
 		hagridConfig.setTag(scenarioConfig.getTag());
 		hagridConfig.setSimulationDate(date);
 		hagridConfig.setFilterRegionsAsString(scenarioConfig.getFilterRegions());
+		// Fail fast on an unknown region name, as before the names moved out of core.
+		Region.fromNames(hagridConfig.getFilterRegions());
 
 		// Vehicle configuration
 		VehicleConfig vehicleConfig = scenarioConfig.getVehicleConfig();
