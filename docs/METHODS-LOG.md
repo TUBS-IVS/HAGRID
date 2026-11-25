@@ -5547,6 +5547,7 @@ nicht gemergt. Spec `docs/superpowers/specs/2026-11-17-lausitz-v2-update-design.
   gleiche Summe je Person und Zeit).
 - **Zahlen (L1, it.250):** 3.556 Tarif-A-Buchungen = reine DRT-Wege, 3,16 €/Fahrt. Tarif A trägt
   praktisch die ganze DRT-Halbierung (§2.99): Spike gegen L1 +106 Fahrten, innerhalb des Bodens.
+  _Überholt mit beiden Schaltern an: §2.107 (Nachfrage +20–27 %, die Aussage trägt so nicht mehr)._
 - Die KPI-Quelle `fare_revenue_drt_or_intermodal_native` sagt noch „nicht trennbar“. Unter Tarif A
   trägt dieser Zweck nur die DRT+ÖV-Wege (L1: 554). Kein Wert betroffen, Text veraltet.
 
