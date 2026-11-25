@@ -8,6 +8,7 @@ sequential blue; ink/grid tokens), light + dark via prefers-color-scheme."""
 import html
 import importlib
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -82,8 +83,19 @@ table.kpis td, table.kpis th { padding:4px 8px; border-bottom:1px solid var(--gr
   text-align:left; font-variant-numeric: tabular-nums; }
 table.kpis th { color:var(--muted); font-weight:600; }
 .tablewrap { overflow-x:auto; }
-.warnbanner { background:rgba(237,161,0,0.14); border:1px solid #eda100;
-  border-radius:8px; padding:8px 12px; font-size:12.5px; margin:0 0 10px; }
+.note { position:relative; display:inline-flex; align-items:center; gap:5px; margin-left:8px;
+  vertical-align:middle; cursor:help; font-weight:400; }
+.notei { display:inline-flex; align-items:center; justify-content:center; width:16px;
+  height:16px; border-radius:50%; background:rgba(237,161,0,0.18); border:1px solid #eda100;
+  color:#b97a00; font-size:11px; font-weight:700; }
+.notel { font-size:11.5px; color:var(--ink2); }
+.note:hover::after, .note:focus::after { content:attr(data-tip); position:absolute; left:0;
+  top:calc(100% + 6px); z-index:1000; width:max-content; max-width:min(520px,80vw);
+  background:var(--surface); color:var(--ink); border:1px solid #eda100; border-radius:8px;
+  padding:8px 10px; font-size:12px; font-weight:400; line-height:1.4; white-space:normal;
+  text-align:left; box-shadow:0 4px 14px rgba(0,0,0,0.18); }
+.note.note-left:hover::after, .note.note-left:focus::after { left:auto; right:0; }
+.runnotes { margin:0 0 10px; } .runnotes .note { margin:0 14px 0 0; }
 """
 
 TAB_CSS = """
@@ -103,6 +115,14 @@ function showTab(i) {
   document.querySelectorAll('.tabbar button').forEach((b, j) => b.classList.toggle('on', i === j));
   window.dispatchEvent(new Event('resize'));
 }
+// A note mark (render.note) close to the right edge opens its tooltip to the left.
+['mouseover', 'focusin'].forEach(function(ev){
+  document.addEventListener(ev, function(e){
+    var n = e.target && e.target.closest ? e.target.closest('.note') : null;
+    if (!n) return;
+    n.classList.toggle('note-left', n.getBoundingClientRect().left > window.innerWidth - 560);
+  });
+});
 """
 
 HEADLINE_KPIS = [
@@ -354,11 +374,13 @@ def _run_banner(kpis):
         return ""
     parts = []
     if (kpis["kpi_name"] == "model_v1").any():
-        parts.append('<div class="warnbanner">v1-Modell: Lauf vor dem Lausitz-v2-Update. '
-                     'Zahlen nicht ungekennzeichnet neben v2-L&auml;ufe stellen.</div>')
+        parts.append('<p class="runnotes">' + note(
+            "v1-Modell: Lauf vor dem Lausitz-v2-Update. Zahlen nicht ungekennzeichnet neben "
+            "v2-L&auml;ufe stellen.", label="v1-Modell") + "</p>")
     if is_drt_off(kpis):
-        parts.append('<div class="warnbanner">Kontrolllauf ohne DRT (drtOff): keine DRT-Flotte, '
-                     'DRT-Kennzahlen n/a (nicht 0).</div>')
+        parts.append('<p class="runnotes">' + note(
+            "Kontrolllauf ohne DRT (drtOff): keine DRT-Flotte, DRT-Kennzahlen n/a (nicht 0).",
+            label="Kontrolllauf ohne DRT") + "</p>")
     bg = kpis[kpis["kpi_name"] == "background_traffic"]
     if len(bg):
         on = float(bg.iloc[0]["value"]) == 1.0
@@ -446,6 +468,21 @@ def _donut(cid, title, labels, values, color_marker, height=200, center_label=No
     cfg = {"type": "doughnut", "data": {"labels": list(labels), "datasets": [ds]},
            "options": options}
     return (title, cid, cfg, height)
+
+
+_TAG = re.compile(r"<[^>]+>")
+
+
+def note(text_html, label=""):
+    """A note as a small yellow (i) mark; the full text is its tooltip (user 2026-11-25: the
+    yellow banner boxes were too dominant). `label`: a few visible words beside the mark,
+    for notes that must not be missed (v1 model, control run, a balance that does not add
+    up). The tooltip is plain text: tags are dropped and entities resolved. Hover or
+    keyboard focus shows it (CSS `.note::after`)."""
+    tip = html.escape(html.unescape(_TAG.sub("", text_html)), quote=True)
+    lab = ('<span class="notel">' + label + "</span>") if label else ""
+    return ('<span class="note" tabindex="0" data-tip="' + tip + '">'
+            '<span class="notei">i</span>' + lab + "</span>")
 
 
 def _fold(title, inner_html, count=""):
@@ -813,10 +850,11 @@ def _config_block(checks):
                          + " Parametern.</p>")
             continue
         n = len(real)
-        parts.append('<p class="warnbanner">' + pair + ": " + str(n) + " substanzielle "
+        parts.append("<p>" + pair + ": " + str(n) + " substanzielle "
                      + ("Abweichung" if n == 1 else "Abweichungen") + " von " + str(res["compared"])
-                     + " Parametern. Der Vergleich trägt nur, wenn genau diese der "
-                     "untersuchte Unterschied sind (METHODS-LOG §3.14).</p>")
+                     + " Parametern." + note("Der Vergleich trägt nur, wenn genau diese der "
+                                             "untersuchte Unterschied sind (METHODS-LOG §3.14).")
+                     + "</p>")
         rows = "".join(
             "<tr><td>" + html.escape(k) + "</td><td>" + html.escape(_one(a)) + "</td><td>"
             + html.escape(_one(b)) + "</td></tr>" for k, a, b in real)

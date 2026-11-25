@@ -165,7 +165,7 @@ def test_konvergenz_banner_only_on_contaminated_runs(tmp_path):
 
     html = render.render_run_page(_with_meta_row(data), title="DRT_TEST")
     assert "Iterationsreihen enthalten Paket-Agenten" in html
-    konv = html.index("<h2>Konvergenz</h2>")
+    konv = html.index("<h2>Konvergenz")       # the note mark sits inside the heading
     banner = html.index("Iterationsreihen enthalten Paket-Agenten")
     assert banner > konv
     # directly attached to the heading, before the chart grid
@@ -411,7 +411,7 @@ def test_contamination_badge_absent_without_marker_even_with_pax_rows(tmp_path):
     assert "pax-bereinigt: 80,0 h" in html   # sub-line is independent of the badge
 
 
-CONTAMINATION_BADGE_HTML = '<div class="warnbanner">' + CONTAMINATION_BADGE + '</div>'
+CONTAMINATION_BADGE_HTML = render.note(CONTAMINATION_BADGE)
 
 
 def test_contamination_badge_helper_is_kpi_name_gated():
@@ -573,3 +573,51 @@ def test_comparison_page_table_and_notes_are_collapsed_too(tmp_path):
     html = render.render_comparison_page(runs, title="Vergleich")
     assert '<details class="fold"><summary><h2>Alle KPIs im Vergleich</h2>' in html
     assert '<details class="fold"><summary><h2>Hinweise</h2>' in html
+
+
+# Notes as (i) marks instead of yellow banners (user 2026-11-25) --------------------------
+
+def test_note_is_a_small_mark_with_the_plain_text_as_tooltip():
+    n = render.note('Läufe von <b>vor dem 2026-08-13</b> &mdash; "alt" & <neu>')
+    assert n.startswith('<span class="note" tabindex="0" data-tip="')
+    assert '<span class="notei">i</span>' in n
+    # tags are dropped, entities resolved, then the attribute is escaped again
+    assert 'data-tip="Läufe von vor dem 2026-08-13 \u2014 &quot;alt&quot; &amp; "' in n
+    assert "<b>" not in n and "warnbanner" not in n
+
+
+def test_note_can_carry_a_short_visible_label():
+    n = render.note("Lauf vor dem Lausitz-v2-Update.", label="v1-Modell")
+    assert '<span class="notel">v1-Modell</span>' in n
+
+
+def test_run_page_has_no_yellow_banner_boxes(tmp_path):
+    """The contamination note of the Konvergenz group sits inside its heading as an (i)."""
+    data = _with_meta_row(render.load_run_data(_build_clean(tmp_path)))
+    html = render.render_run_page(data, title="DRT_TEST")
+    assert 'class="warnbanner"' not in html
+    konv = html.index("<h2>Konvergenz")
+    assert 'class="note"' in html[konv:html.index("</h2>", konv)]
+
+
+def test_modular_badge_sits_inside_the_tile_label_and_the_chart_heading():
+    import extract_drt
+    import render_drt
+    kpis = pd.DataFrame([
+        {"kpi_group": "meta", "kpi_name": extract_drt.MODULAR_CONTAMINATION_KPI,
+         "value": 8, "unit": "kpis", "source": "x"}])
+    tile = render_drt._noted_tile(render._tile("1 km", "Fahrzeug-km"),
+                                  render_drt._contamination_badge(kpis, "drt_vehicle_km"))
+    lab = tile.index('<div class="l">Fahrzeug-km')
+    assert 'class="note"' in tile[lab:tile.index("</div>", lab)]
+    panel = render_drt._noted_panel(render._panel("Titel", "c1"), render_drt._MODULAR_BADGE_HTML)
+    assert 'class="note"' in panel[panel.index("<h3>"):panel.index("</h3>")]
+
+
+def test_note_tooltip_flips_to_the_left_near_the_right_edge(tmp_path):
+    """A note in the last tile of a row opened its tooltip past the viewport (seen on the
+    Fahrzeug-km tile of a 1d board, 2026-11-25). The page script marks such a note
+    `note-left`, the stylesheet anchors that tooltip at the right."""
+    html = render.render_run_page(render.load_run_data(_build_clean(tmp_path)), title="X")
+    assert "classList.toggle('note-left'" in html
+    assert ".note.note-left:hover::after" in html

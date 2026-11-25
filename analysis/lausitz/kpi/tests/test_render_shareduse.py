@@ -180,3 +180,14 @@ def test_a_run_without_the_new_rows_renders_the_old_tab():
     html, _ = _tab(_REAL)
     assert "Fracht-km" not in html
     assert "Fracht im Flottenbetrieb" not in html
+
+
+def test_tab_notes_are_marks_not_banner_boxes():
+    """User 2026-11-25: the yellow boxes were too dominant."""
+    rows = _REAL + [("chi_detour_segments_evaluated", 956)]
+    assert 'class="warnbanner"' not in render_shareduse._caveats(_data(rows).kpis, None)
+    assert 'class="note"' in render_shareduse._caveats(_data(rows).kpis, None)
+    broken = [(n, v + 5 if n == "parcels_walked" else v) for n, v in _REAL]
+    warn = render_shareduse._balance_warning(_data(broken).kpis)
+    assert 'class="warnbanner"' not in warn
+    assert '<span class="notel">Paketbilanz geht nicht auf</span>' in warn

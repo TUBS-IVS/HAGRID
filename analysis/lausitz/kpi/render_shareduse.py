@@ -21,7 +21,7 @@ Everything is guarded by its KPIs being present (`v is None -> continue`), so a 
 the detour instrumentation (every 1c run before 2026-08-10) simply renders fewer blocks.
 """
 from render import (_kpi, _tile, _fmt_de, _fmt_pct, _render_group, _series,
-                    coverage_label)
+                    coverage_label, note)
 
 
 _QUANTILES = [("p25_s", "p25"), ("median_s", "Median"), ("p75_s", "p75"), ("p90_s", "p90")]
@@ -146,7 +146,7 @@ def _caveats(k, dist):
                              "die Quantile links maßgeblich, nicht die Balken.")
     if not notes:
         return ""
-    return "".join('<p class="warnbanner">' + t + "</p>" for t in notes)
+    return "".join(note(t) for t in notes)
 
 
 # ---------------------------------------------------------------------------
@@ -298,8 +298,9 @@ def _balance_warning(k):
     parts = [_balance_value(k, name) for _, name in _BALANCE_PARTS]
     if demand is None or any(p is None for p in parts) or sum(parts) == demand:
         return ""
-    return ('<p class="warnbanner">Paketbilanz geht nicht auf: Nachfrage ' + _fmt_de(demand)
-            + ", Summe der Kanäle " + _fmt_de(sum(parts)) + ".</p>")
+    return note("Paketbilanz geht nicht auf: Nachfrage " + _fmt_de(demand)
+                + ", Summe der Kanäle " + _fmt_de(sum(parts)) + ".",
+                label="Paketbilanz geht nicht auf")
 
 
 def _channel_charts(k, uid):
@@ -462,9 +463,9 @@ def build_tab(data, uid, compact=False, map_block=None):
         h, j = _render_group(title, charts)
         if h:
             if title.startswith("χ-Gate"):
-                h = h.replace("</h2>", "</h2>" + _caveats(k, dist), 1)
+                h = h.replace("</h2>", _caveats(k, dist) + "</h2>", 1)
             elif title == "Kanal-Bilanz":
-                h = h.replace("</h2>", "</h2>" + _balance_warning(k), 1)
+                h = h.replace("</h2>", _balance_warning(k) + "</h2>", 1)
             groups_html.append(h)
             groups_js.append(j)
 
