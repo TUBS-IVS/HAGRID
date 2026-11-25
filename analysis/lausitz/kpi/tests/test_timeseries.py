@@ -205,14 +205,17 @@ def test_parcel_deliveries_count_the_dropoffs_of_parcel_persons_per_hour(tmp_pat
     rows = timeseries.parcel_deliveries(_drt_cache_lines(tmp_path, _DROPS),
                                         {"parcel_a": 4, "parcel_b": 12})
     ts = {(r["series"], r["hour"]): r["value"] for r in rows}
-    assert ts == {("parcel_segments_delivered", 7): 1, ("parcel_segments_delivered", 10): 1,
+    # parcel_a is loaded at 27000 s (hour 7); parcel_b's boarding is not in the fixture
+    assert ts == {("parcel_segments_picked_up", 7): 1,
+                  ("parcel_segments_delivered", 7): 1, ("parcel_segments_delivered", 10): 1,
                   ("parcels_delivered", 7): 4, ("parcels_delivered", 10): 12}
 
 
 def test_parcels_series_is_left_out_when_a_segment_has_no_known_size(tmp_path):
     """Better no parcel curve than one that silently misses segments."""
     rows = timeseries.parcel_deliveries(_drt_cache_lines(tmp_path, _DROPS), {"parcel_a": 4})
-    assert {r["series"] for r in rows} == {"parcel_segments_delivered"}
+    assert {r["series"] for r in rows} == {"parcel_segments_picked_up",
+                                           "parcel_segments_delivered"}
 
 
 def test_no_parcel_persons_no_rows(tmp_path):

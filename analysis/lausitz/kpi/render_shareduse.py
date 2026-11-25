@@ -370,35 +370,44 @@ def _nonzero(k, names):
 
 
 def _parcel_flow_chart(ts, uid):
-    """Parcel segments per hour, picked up and dropped off (final iteration). Pickups = the
-    hourly rides including parcel persons minus the passenger rides; they mirror the
-    submission window 07:30-10:00 (SharedUse.SUBMIT_FROM_S/TO_S). Drop-offs are the series
-    `parcel_segments_delivered`; a board built before it exists shows the pickups alone."""
+    """Parcel segments per hour through their three steps (final iteration):
+
+    * Einreichung -- the request is placed at the depot: the hourly rides including parcel
+      persons minus the passenger rides, both bucketed by departureTime. Mirrors the
+      submission window 07:30-10:00 (SharedUse.SUBMIT_FROM_S/TO_S).
+    * Abholung   -- a vehicle loads the segment (`parcel_segments_picked_up`).
+    * Zustellung -- it is dropped off (`parcel_segments_delivered`).
+
+    The gap between the first and the other two is the time a segment waits at the depot
+    for a vehicle. A board built before the event series exist shows the submissions alone."""
     if ts is None or ts.empty or "series" not in ts.columns:
         return None
     hours, total = _series(ts, "drt_rides_incl_parcels")
     pax = dict(zip(*_series(ts, "drt_rides")))
-    pick = {h: round(max(0.0, t - pax.get(h, 0.0)), 1) for h, t in zip(hours, total)}
+    sub = {h: round(max(0.0, t - pax.get(h, 0.0)), 1) for h, t in zip(hours, total)}
+    pick = {h: round(v, 1) for h, v in zip(*_series(ts, "parcel_segments_picked_up"))}
     drop = {h: round(v, 1) for h, v in zip(*_series(ts, "parcel_segments_delivered"))}
-    if not any(pick.values()) and not any(drop.values()):
+    if not (any(sub.values()) or any(pick.values()) or any(drop.values())):
         return None
     opts = {"responsive": True, "maintainAspectRatio": False}
-    if not drop:
-        title = "Paket-Segmente je Stunde (Abholung)"
+    if not pick and not drop:
+        title = "Paket-Segmente je Stunde (Einreichung)"
         cfg = {"type": "bar",
                "data": {"labels": [str(h) + ":00" for h in hours],
                         "datasets": [{"label": title, "__seq": True, "borderRadius": 4,
-                                      "data": [pick[h] for h in hours]}]},
+                                      "data": [sub[h] for h in hours]}]},
                "options": dict(opts, plugins={"legend": {"display": False}})}
         return (title, "c_s_pick_" + uid, cfg, 210)
-    span = sorted(h for h in set(pick) | set(drop) if pick.get(h) or drop.get(h))
-    title = "Paket-Segmente je Stunde: Abholung und Zustellung"
+    span = sorted(h for h in set(sub) | set(pick) | set(drop)
+                  if sub.get(h) or pick.get(h) or drop.get(h))
+    title = "Paket-Segmente je Stunde: Einreichung, Abholung, Zustellung"
     cfg = {"type": "bar",
            "data": {"labels": [str(h) + ":00" for h in span],
-                    "datasets": [{"label": "Abholung", "__slot": 0, "borderRadius": 4,
-                                  "data": [pick.get(h, 0.0) for h in span]},
-                                 {"label": "Zustellung", "__slot": 1, "borderRadius": 4,
-                                  "data": [drop.get(h, 0.0) for h in span]}]},
+                    "datasets": [{"label": lab, "__slot": slot, "borderRadius": 3,
+                                  "data": [d.get(h, 0.0) for h in span]}
+                                 for slot, (lab, d) in enumerate(
+                                     [("Einreichung", sub), ("Abholung", pick),
+                                      ("Zustellung", drop)])]},
            "options": dict(opts, plugins={"legend": {"position": "bottom"}})}
     return (title, "c_s_pick_" + uid, cfg, 230)
 

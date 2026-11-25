@@ -139,11 +139,15 @@ def test_fleet_use_group_charts_km_and_hours_by_use():
     assert '"sonst leer"' not in js            # a class with 0 km is left out
 
 
-def test_parcel_pickups_per_hour_are_the_rides_with_parcels_minus_the_passenger_rides():
+def test_submissions_per_hour_are_the_rides_with_parcels_minus_the_passenger_rides():
+    """The hourly rides are bucketed by departureTime, i.e. the hour the segment is
+    SUBMITTED at the depot -- not the hour a vehicle loads it. Until 2026-11-25 the chart
+    called this "Abholung", which read as "loaded at 10:00, delivered at 18:00"."""
     ts = [("drt_rides_incl_parcels", 8, 400.0), ("drt_rides", 8, 250.0),
           ("drt_rides_incl_parcels", 9, 300.0), ("drt_rides", 9, 300.0)]
     html, js = _tab(_L2, ts)
-    assert "Paket-Segmente je Stunde (Abholung)" in html
+    assert "Paket-Segmente je Stunde (Einreichung)" in html
+    assert "(Abholung)" not in html
     assert '"data": [150.0, 0.0]' in js
 
 
@@ -229,13 +233,16 @@ def test_detour_histogram_title_says_what_the_bins_hold():
     assert "Verteilung zugestellt" not in html
 
 
-def test_parcel_flow_chart_shows_pickups_and_deliveries_per_hour():
+def test_parcel_flow_chart_shows_submission_pickup_and_delivery_per_hour():
     ts = [("drt_rides_incl_parcels", 8, 400.0), ("drt_rides", 8, 250.0),
+          ("parcel_segments_picked_up", 8, 30.0), ("parcel_segments_picked_up", 11, 120.0),
           ("parcel_segments_delivered", 8, 20.0), ("parcel_segments_delivered", 11, 130.0),
           ("parcels_delivered", 8, 100.0), ("parcels_delivered", 11, 800.0)]
     html, js = _tab(_L2, ts)
-    assert "Paket-Segmente je Stunde: Abholung und Zustellung" in html
-    assert '"Abholung"' in js and '"Zustellung"' in js
+    assert "Paket-Segmente je Stunde: Einreichung, Abholung, Zustellung" in html
+    assert '"Einreichung"' in js and '"Abholung"' in js and '"Zustellung"' in js
     assert '"labels": ["8:00", "11:00"]' in js
-    assert '"data": [150.0, 0.0]' in js and '"data": [20.0, 130.0]' in js
+    assert '"data": [150.0, 0.0]' in js          # submitted
+    assert '"data": [30.0, 120.0]' in js         # loaded
+    assert '"data": [20.0, 130.0]' in js         # dropped off
     assert "Zugestellte Pakete je Stunde" in html
