@@ -5613,6 +5613,8 @@ nicht gemergt. Spec `docs/superpowers/specs/2026-11-17-lausitz-v2-update-design.
   2-km-Zelle): 131,6 Leer-Fz-h 08–18 h in L1 (L2 71,6, L3 102,9), 0 Umsetzungen von dort.
   **Entschieden (User 2026-11-24, B8b = A): nur Spreetal sichtbar machen; Umsetzung folgt.**
 - α/β: siehe Nachtrag §2.80.
+- **Umgesetzt 2026-11-25:** Schalter `rebalancingDepotZones=true`; Wirkung, 1d-Nebenwirkung und
+  Limitation C21 in §2.105.
 
 ### 2.88 v2-Baustein DRT-Threadzahl fest (Spec §4.6)
 
@@ -5695,6 +5697,7 @@ Heimfahrt > Leerlauf > außer Dienst; Summe = Flotte × Simulationsdauer (L1 4.3
   „Einfügebedingung“.
 - **Entschieden:** Die Schranke wird für Fahrgäste an Bord nachgerüstet (eigene Aufgabe nach C11);
   danach werden L1–L3 neu gerechnet.
+- **Umgesetzt 2026-11-25:** Schalter `drtEnforceRideCap=true`; Wirkung in L1r–L3r in §2.106.
 
 ### 2.94 v2-Bausteine 1c-Mechanik (Audit SU-01, SU-02, SU-03)
 
@@ -5812,6 +5815,9 @@ User-Entscheidung C4 = A (2026-11-20).
 
 ### 2.99 Verständnisläufe L1/L2/L3 (v2, je ein Seed): Zahlen, Rauschboden, Confounder
 
+`Zahlen überholt` · Zahlen aus L1–L3 (beide Schalter `rebalancingDepotZones`/`drtEnforceRideCap`
+aus); Stand mit Schaltern: §2.107. Inhalt unten unverändert.
+
 `trägt` (Richtung, Größenordnung) · `vorläufig` (Einzelseeds). Läufe auf dem Sim, je 250 It.,
 Seed 1337, alle v2-Schalter an:
 
@@ -5857,6 +5863,9 @@ L2 f140 und L3 f130 gegen L1 f120 (L2 +596 km, L3 +437 km Rebalancing + Heimfahr
 größere Flotte).
 
 ### 2.100 Fahrleistungsanteile: was die „5,2 %“ sind, und die v2-Werte
+
+`Zahlen überholt` · v2-Zahlen aus L1–L3 (beide Schalter aus); Stand mit Schaltern (Anteile, Paare
+1c/1d gegen Baseline): §2.107. Definitionen unten gelten weiter, Inhalt unverändert.
 
 `trägt` · Definitionen für Paper und Pitch. Quelle: Events it.250 (`entered link` × Länge) und
 Plateau-KPIs; Prüfsummen gegen `drt_vehicle_stats` und `pkm_modestats` exakt.
@@ -5904,6 +5913,11 @@ gegen v1 `b120rgs` 9,11 h.
 - **Folge:** Der Unterschied ist **Maschinenzustand**, weder Code noch Modell. Der Sim war im
   September und 12.–17.11. etwa 1,7-mal langsamer, seit ~18.11. schnell; die Ursache ist unbekannt.
   „v2 3,5 h gegen v1 9,1 h“ ist keine Aussage über v2; Laufzeiten nur back-to-back vergleichen.
+- **Betrieb L1r–L3r (§2.107):** zwei native JVM-Abstürze am identischen PC `jvm.dll+0x8ddfef` in
+  einem ZGC-Worker (L1r it.223, L2r it.62; seit dem Windows-Update 26H2, davor bei `+0xc520`,
+  §2.102), je einmal von der Startkette wiederholt; Ergebnisse unberührt, keine GC-Entscheidung bisher.
+  L3r-Laufzeit nicht vergleichbar: it.0–69 liefen über Windows-EcoQoS der fensterlosen Aufgabe auf
+  E-Kernen (~158 s/It.), danach ~61 s/It.
 
 **Nebenbefund Reproduzierbarkeit (C23):** Der Wiederholungslauf mit dem `b120rgs`-JAR reproduziert
 `b120rgs` nur bis it.0; ab it.1 weicht er ab (avg_executed 73,26 heute gegen 76,04). Mögliche
@@ -5936,6 +5950,9 @@ des Sim, ~1 von 8 Läufen) und lief unverändert neu.
 
 ### 2.104 Flottengröße v2: überdimensioniert, nicht neu bemessen
 
+`Zahlen überholt` · Zahlen aus L1–L3 (beide Schalter aus); Stand mit Schaltern: §2.107 und die
+Kernaussagen am Ende dieses Abschnitts. Inhalt sonst unverändert.
+
 `vorläufig` · Limitation (User 2026-11-24: Variante A jetzt; Flottenraster/Rekalibrierung später,
 wenn das Grundmodell fertig ist).
 - Die Flotten sind die v1-Betriebspunkte (f120/f140/f130), bemessen auf v1-Nachfrage (~9.200
@@ -5944,6 +5961,264 @@ wenn das Grundmodell fertig ist).
 - Folgen: Wartezeiten, Leerfahrtanteil und alle Kennzahlen je Fahrzeug oder km sind gegen v1 durch
   die Flotte mitbestimmt; die Fracht findet immer ein freies Fahrzeug (L3: Budget bindet nie).
 - 1c ist anders: Die morgendliche Paketwelle nutzt bis zu 127 von 140 Fahrzeugen.
+- **Kernaussagen mit beiden Schaltern (L1r–L3r, it.250, §2.107):**
+  - „Baseline überdimensioniert“ **gilt weiter**: Nachfrage ~5.100 statt ~4.100 Fahrten (Plateau
+    5.077,3); Spitze 65,6 Fz im Fahrgastbetrieb um 15:10 bei 54,4 leer, Minimum leer 08–18 h 42,9;
+    1.600,9 Leer-Fz-h/Tag.
+  - „Die Fracht findet immer ein freies Fahrzeug (1d)“ **gilt weiter**, mit halber Reserve: Budget
+    bindet nie, Minimum leer 07–12 h 15,3 statt 32,3 (C28).
+  - „1c: bis zu 127 von 140“ **überholt**: 133,5 von 140 um 08:00, Minimum leer 6,5 (L2r-Bericht
+    C23); „überdimensioniert“ gilt für 1c nur noch nachmittags (Fahrgastspitze 64,9 um 15:45).
+
+### 2.105 v2-Baustein Spreetal-Depotzone im Rebalancing (B8b)
+
+`trägt` · 2026-11-25 · Schalter `rebalancingDepotZones=true` (Default `false`), Commit `fce7223`;
+in L1r–L3r an. Umsetzung von §2.87 (User 2026-11-24, B8b = A).
+- **Mechanik:** Die Rebalancing-Zonen bleiben MATSims Quadratraster; der Zellfilter lautet jetzt
+  „schneidet das Bediengebiet **oder** enthält den To-Knoten eines Flotten-Startlinks“. Auf
+  v2-Daten liegt nur `-180240646` (Spreetal: Flottendepot, 1d-Swap-Hof, 1c-Tür-Abhollink) in keiner
+  Zone; hinzu kommt genau Zelle 87 (47 → 48 Zonen), die Gebietszonen behalten Id und Links. Eine
+  reine Depotzelle hat keine Abfahrten, also Ziel 0: ihre leeren Fahrzeuge sind Überschuss, Nachfrage
+  wird nicht erfunden. Anfragegebiet, Halte, Depotort, Flottendatei und `DepotHomingStrategy`
+  unverändert. Alle Zonen-Konsumenten (Zielrechner, Strategie, Tick-Recorder, 1c-Pax-Schätzer,
+  `DrtZoneTargetLinkSelector`, `PreviousIterationDrtDemandEstimator`) lesen dieselbe erweiterte
+  Zonenmenge; 1d nutzt die modale Strategie der Baseline.
+- **Aus = bytegleich** (37/37 Dateien; 1d nur Reihenfolge gleichsekündiger `personMoney`-Events,
+  §2.102). Laufzeitschalter ohne Wirkung auf `DrtInputsFingerprint` und jsprit-Cache-Schlüssel;
+  `run_metadata.json` `rebalancing_depot_zones`. Startlog: `rebalancingDepotZones: 7 depot links,
+  1 of them in no service-area zone [-180240646]; zones 47 -> 48, added depot-only cells [87]`.
+- **Smoke S4 (it.3, beide Schalter an):** 0 `outside`-Zeilen in den Ticks (L-Smokes 41); 17 / 20 /
+  20 Umsetzungen aus Zone 87 (Baseline/1c/1d), alle am 06:30-Tick; Spreetal-Leer-Fz-h 08–18 h
+  0 / 0 / 1,5 (L1-Smoke 159,5, L2-Smoke 73,0, L3 it.3 126,5).
+- **Volle Läufe (it.250, Ereignisse, kein Boden):**
+
+| | L1 → L1r | L2 → L2r | L3 → L3r |
+|---|---|---|---|
+| Spreetal-Leer-Fz-h am Depot 08–18 h | 131,6 → 0,0 | 71,6 → 0,0 | 102,9 → 0,3 |
+| Tick-Zeilen `outside` / Zone 87 | 41 / 0 → 0 / 8 | 41 / 0 → 0 / 8 | 41 / 0 → 0 / 11 |
+| Umsetzungen aus Zone 87 um 05:30 / 06:00 / 06:30 (nur Lr) | 4 / 5 / 7 | 2 / 1 / 16 | 1 / 2 / 13 |
+| Spreetal-Fz, die das Depot verlassen; Median erste Abfahrt | 10 von 17, 15:42 → 17 von 17, 06:00 | 16 von 20, 09:16 → 20 von 20, 06:30 | 11 von 18, 08:15 → 18 von 18, 06:30 |
+| Fahrgastfahrten der Spreetal-Fz (Tag) | 266 → 720 | 425 → 714 | 379 → 641 |
+
+  Im vollen Lauf verteilt sich die Freigabe auf drei Ticks (Smoke: alle um 06:30); je ein Fahrzeug
+  verlässt das Depot vorher mit einer Fahrgastfahrt (L1r 05:19, L2r 05:23). Rückkehr nur über die
+  Heimfahrt ab 23:00. L3r: zwei weitere Umsetzungen (09:30, 10:00) sind die Fahrzeuge, die nach
+  `spreetal_t1`/`spreetal_t0` am Spreetal-Hof zurücktauschten; in L3 standen sie außerhalb jeder Zone.
+- **Was das nicht belegt:** Welche Fahrten die Spreetal-Fahrzeuge bedienen, ist kein Gegenfaktum;
+  bei nicht bindender Flotte hätte ein anderes leeres Fahrzeug sie genommen. Wartezeit- und
+  Nachfrageänderung sind mit §2.106 konfundiert (§2.107).
+- **Limitation Spreetal-Umfeld (L1r-Bericht C3):** B8b macht die Spreetal-Fahrzeuge zu
+  Kernkapazität, nicht zu Spreetal-Kapazität. Fahrgastfahrten mit Start oder Ziel in den Zonen
+  77/78/87, Wartezeit-Mittel: L1r 430 → 514 s (n 68 → 52), L2r 449 → 627 s (n 41 → 33), L3r 472 →
+  583 s (n 50 → 58). Eine Iteration, kleines n, kein Boden.
+- **1d-Nebenwirkung (C27):** Die freigesetzten Spreetal-Fahrzeuge stehen zum Release 07:16 im Kern
+  und fahren 11 der 54 Kapseltouren (L3: 2), davon 8 der 13 an hoy_nord. Touren ohne Anfahrt 8 → 2;
+  Anfahrt 165,0 → 187,5 km (+22,5 km, +13,6 %), beladen und Rückfahrt unverändert. Zustellung
+  unberührt: 6.052/6.052, letzte Tour fertig 10:55:38, erster Stopp je Tour Median +7 s. Bei vier
+  der sechs Touren mit neuer Anfahrt (nicht Spreetal) ist die Ursache (mehr Morgennachfrage oder
+  B8b) nicht trennbar.
+
+**Limitation C21 (1c): Das Spreetal-Paketdepot verliert seine Fahrzeuge**
+
+`Limitation` · User 2026-11-25, Variante A: B8b bleibt, kein Mindestbestand in Spreetal; kein Neulauf.
+- **Befund (L2r gegen L2, it.250):** Keines der 27 Spreetal-Paketsegmente wird von
+  Spreetal-Fahrzeugen abgeholt (L2: 20), weil B8b sie 05:30–06:30 umsetzt. Abholverzug Mittel
+  396 → 4.234 s, max 975 → 29.209 s; 17 von 27 verspätet, 10 um mehr als 1 h; größte Verspätung
+  gegen `latestPickupTime` 28.009 s (**7,8 h**; `parcel_spreetal_652`, angefragt 09:30, eingeplant
+  17:20). Letzte Abholung 09:52 → 17:37, letzte Zustellung 12:05 → 17:48. Die Segmente warten
+  uneingeplant mit je einer χ-Bewertung (L2: 9–14): Kandidatenmangel, keine χ-Schleife; der Schritt
+  in der Kandidatensuche ist erschlossen, nicht im Code verfolgt.
+- **Keine KPI zeigt es:** Zustellquote unverändert 0,998843 (alle vor 21:00); die mittlere Zeit bis
+  zur Zustellung fällt sogar (2.197 → 1.935 s), weil die übrigen fünf Depots gewinnen. Unter einer
+  späteren Frist oder einem engeren Paketfenster würde es scheitern.
+- **Begründung des Users (sinngemäß):** Das Spreetal-Depot ist ohnehin synthetisch; dass es sich
+  leert, ist optimierter Betrieb und kein unrealistisches Artefakt. 1c durch einen künstlichen Fix
+  (Mindestbestand) zu schwächen, ist nicht sinnvoll.
+- Paket-Gegenstück zur Spreetal-Umfeld-Limitation oben; zusammen mit C12 (§2.89) lesen.
+
+### 2.106 v2-Baustein Fahrzeitschranke für Mitfahrende (`drtEnforceRideCap`)
+
+`trägt` · 2026-11-25 · Schalter `drtEnforceRideCap=true` (Default `false`), Commit `e0f71ea`; in
+L1r–L3r an. Umsetzung von §2.93 (User 2026-11-24, Variante B).
+- **Änderung gegen §2.93:** MATSim (drt 2025.0) prüft `maxRideDuration` nur für die eingefügte
+  Anfrage (`CostCalculationStrategy.RejectSoftConstraintViolations.calcCost`; der in §2.93 genannte
+  Name `violatesMaxRideDuration` existiert in 2025.0 nicht). Angenommene Fahrgäste schützte nur der
+  Slack aus `latestArrival` = min(latestStart + maxRide, Buchung + 1,5 × direkt + 1.200 s)
+  (`DefaultOfferAcceptor`); eine spätere Einfügung durfte eine Fahrt um bis zu maxWaitTime = 1.200 s
+  über ihre Schranke strecken (L1 max +1.133 s). **Jetzt** ist jede Einfügung unzulässig, die einen
+  eingeplanten, am Halt stehenden oder an Bord befindlichen Fahrgast über seine eigene
+  `maxRideDuration` hebt (Budget max(0, maxRide − geplante Fahrt)).
+- **Umsetzung:** je DRT-Modus zwei QSim-Overrides (`RideCapEntryFactory`,
+  `RideCapCostCalculationStrategy` um die native Strategie; die Wahl unter zulässigen Einfügungen
+  bleibt nativ), wirksam in Baseline, 1c (auch im χ-Vorfilter) und 1d; Haltezeiten aus dem modalen
+  `StopTimeCalculator`. Aus = bytegleich (70/72 Event-Dateien, 2 1d-Dateien sortiert gleich,
+  §2.102). Kein Fingerprint-/jsprit-Effekt; `run_metadata.json` `drt_enforce_ride_cap`. KPI-Zeilen
+  (it.250): `ride_cap_rides`, `ride_over_cap_share_scheduled`, `ride_over_cap_share_realized`,
+  `ride_over_cap_over_60s_share_realized`, `ride_over_cap_over_300s_share_realized`,
+  `ride_over_cap_max_excess_s_realized`.
+- **Pakete nicht gedeckelt:** `parcel_`-Personen (1c) und 1d-Frachtmodule fallen nicht unter die
+  Schranke. Eine 1c-Paketeinfügung wird aber abgelehnt, wenn sie einen Fahrgast über seine Schranke
+  streckt. L2r: 0 von 956 Segmenten über Schranke, Paket-Fahrzeit Mittel 526 → 536 s (der Art nach
+  unverändert); 1d-Frachtfahrten tragen keinen Fahrgast.
+- **Smoke S4 (it.3):** realisiert über Schranke 0,74 / 1,12 / 1,17 % (Baseline/1c/1d), > 300 s 0,
+  max +44,5 / +56,5 / +64,7 s; ohne Schranke L1-Smoke 21,2 %, L2-Smoke 21,8 %.
+- **Volle Läufe (it.250, Fahrgäste mit endlicher Schranke, kein Boden):**
+
+| | L1 → L1r | L2 → L2r | L3 → L3r |
+|---|---|---|---|
+| Fahrten mit Schranke | 4.114 → 5.081 | 3.998 → 4.841 | 3.993 → 5.057 |
+| realisiert über Schranke | 1.119 (27,2 %) → 64 (1,26 %) | 1.051 (26,3 %) → 65 (1,34 %) | 1.111 (27,8 %) → 64 (1,27 %) |
+| davon > 60 s / > 300 s | 967 / 534 → 1 / 0 | 912 / 431 → 0 / 0 | 946 / 488 → 1 / 0 |
+| größte Überschreitung | +1.133,4 → +64,9 s | +1.154,8 → +51,3 s | +1.096,1 → +62,8 s |
+| bei Einplanung über Schranke | 22 → 24 | 31 → 36 (max +541 s, C24) | 37 → 27 |
+| Fahrten > 2 × ungeteilte Fahrzeit | 921 → 39 | 839 → 41 | 919 → 34 |
+| über oberem Befragungsquartil, alle Klassen | 26,1 → 6,4 % | 26,0 → 6,0 % | 27,0 → 6,5 % |
+| dto., 10-min-Klasse | 25,9 → 10,1 % | 23,7 → 9,7 % | 28,5 → 11,2 % |
+
+- **Rest ~1,3 % unter ~65 s:** Ausstiegszeit (die Einfügeprüfung misst Halt-Abfahrt bis
+  Halt-Ankunft, die Events enthalten den Ausstieg) plus Abstand zwischen Router- und QSim-Fahrzeiten;
+  kein Leck. L1r: 64 Fahrten, zusammen 676 s auf 53 Fahrzeugen.
+- **Befragungskriterium (Spec §4.12):** „höchstens wenige Prozent über dem oberen Quartil“ ist über
+  alle Klassen erfüllt (6,0–6,5 %). Die 10-min-Klasse (9,7–11,2 %) lässt die Schranke selbst zu
+  (α = 2: bei 7,5–12,5 min direkt bis 12,5 min Verlängerung, Quartil 10 min), Parameterwahl, kein
+  Defekt. Ob „wenige Prozent“ je Klasse gelten muss, ist eine offene User-Frage (L1r-Bericht C5).
+- **Durch Mechanismus der Schranke zurechenbar** (B8b kann Fahrten nicht über die Schranke hinaus
+  kürzen), Plateau: Fahrzeit im Fahrzeug −151 / −155 / −159 s, Fahrtweite −1,28 / −1,33 / −1,39 km
+  bei gleicher Direktweite (L1r), Teilungsfaktor −0,54 / −0,39 / −0,58. Die Schranke senkt das
+  Pooling (L1r-Bericht C4): km je Fahrt +2,9 % (L1r), Pooling-Rate unverändert.
+- **Review-DC-Beobachtung 6 (Budget 0 friert Einfügungen ein):** kein Hinweis über volle Läufe.
+  Ablehnungen je Iteration folgen L1/L2/L3 (Laufsummen 2.811 gegen 2.511, 3.159 gegen 3.216, 2.792
+  gegen 2.436, jeweils bei mehr Fahrten), Plateau 0,08 / 0,40 / 0,16.
+- **Hinweis χ-Gate:** Die Schranke ändert die χ-Blockzähler nicht (das χ-Gate entscheidet vorher).
+  In 1c zählen Paketeinfügungen, die die Schranke danach ablehnt, aber als χ-Bewertung und
+  Wiederholung: `chi_detour_evaluations_total` S4 9.171 gegen 7.930 (+16 %), L2r it.250 5.869
+  gegen 5.366 (+9,4 %; ohne Spreetal +15,1 %), Wiederholungen +11,4 %; im vollen Lauf mit +20 %
+  Fahrgästen konfundiert. Die Verteilung „kleinster erreichbarer Umweg je Segment“ enthält damit
+  auch schrankenunzulässige Kandidaten; 1c-Vergleiche an/aus sind dort nicht gleichartig. **In 1d
+  (C29)** gibt es keinen χ-Zähler, und von der Schranke abgelehnte Einfügungen werden nirgends
+  geloggt; Stellvertreter sind nur Ablehnungen und das Wartezeitprofil.
+- **Lesehinweis C24:** `ride_over_cap_share_scheduled` enthält in 1c die Paket-Haltezeit. Das
+  Scheduled-Event setzt `pickupTime` auf den Stoppbeginn; steigt ein Fahrgast an einem Halt mit
+  Paketabgabe zu (Haltezeit bis 600 s), zählt die Wartezeit am Halt mit (L2r max +541 s; Fall
+  `drt_652`: realisierte Fahrt 1.591 s < Schranke 1.635 s). Kein Leck. In 1d tritt es nicht auf
+  (max +17,6 s).
+
+### 2.107 Verständnisläufe L1r/L2r/L3r (beide Schalter an)
+
+`trägt` (Richtung, Größenordnung) · `vorläufig` (Einzelseeds, geborgter Boden). Läufe auf dem Sim
+2026-11-24/25, je 250 It., Seed 1337; Schalter wie L1–L3 (§2.99) plus
+`rebalancingDepotZones=true,drtEnforceRideCap=true`. Ersetzt §2.99, §2.100 und §2.104 für jede
+Aussage über den aktuellen v2-Stand.
+
+| Lauf | Arm | Flotte | Ordner | Commit / JAR | Versuch |
+|---|---|---|---|---|---|
+| L1r | Baseline | f120 | `DRT_BASELINE_13052025_v2_L1r_base_f120_iter250_jsprit100` | `ecb54ae` / `78a6bcf4…` | 2 (1: nativer Absturz it.223) |
+| L2r | 1c | f140 | `DRT_SHAREDUSE_13052025_v2_L2r_1c_f140_iter250_jsprit100` | `ecb54ae` / `78a6bcf4…` | 2 (1: nativer Absturz it.62) |
+| L3r | 1d | f130 | `DRT_MODULAR_13052025_v2_L3r_1d_f130_iter250_jsprit100` | `d76d766` / `78a6bcf4…` | Neustart (1. Lauf bei it.216 mit `STATUS_CONTROL_C_EXIT` beendet) |
+
+`78a6bcf4…` ist der Code-Fingerprint in `run_metadata.json` (JAR-SHA-256 `0C1264C0…` = S4-JAR);
+`d76d766` ist nur die neue Startkette, der Java-Code ist seit `ecb54ae` unverändert. jsprit: L1r
+HIT, L3r HIT `modular-65c220c99bbdf629` (Plan strukturgleich zu L3: 54 Touren, 0 mit anderer
+Stopp- oder Paketzahl); 1c ohne jsprit. Abgebrochene Versuche (`*_CRASH1`, `*_ABORT1`) nicht
+ausgewertet. Auswerteberichte `.superpowers/sdd/…-C-…/task-L{1,2,3}r-eval-report.md`.
+
+**Rauschboden** wie §2.99: sd5 der fünf v1-Seeds desselben Arms, z = Δ / (√2 · sd5); Paare zwischen
+Armen z = Δ / √(sd5_a² + sd5_b²). Geborgt (v1 bei ~9.200 Fahrten, kein v2-Seed-Fächer): z nahe 2 ist
+schwach, der ÖV-Boden (v1-Anteil 0,5 %) nicht repräsentativ.
+
+**Drei Arme mit beiden Schaltern:**
+
+| Kennzahl | Basis | L1r Baseline f120 | L2r 1c f140 | L3r 1d f130 |
+|---|---|---|---|---|
+| Flotten-km DRT (+ LMD) | Plateau (LMD fester Plan) | 34.453,8 | 34.397,0 | 33.196,5 |
+| DRT-Fz-km | Plateau | 31.851,4 | 34.397,0 | 33.196,5 |
+| LMD-Van-km | it.250 (fester Plan) | 2.602,4 | 0 | 0 |
+| Fahrgast-DRT-Fahrten | Plateau | 5.077,3 | 4.821,7 | 5.069,8 |
+| Ablehnungen | Plateau | 0,08 | 0,40 (inkl. Pakete) | 0,16 |
+| Wartezeit Mittel / Median | Plateau | 490,3 / 413,7 s | 510,9 / 450,2 s | 497,2 / 426,2 s |
+| Walk-Fallback-Wege | it.250 | 939 | 935 | 975 |
+| Pakete zugestellt / angeboten | it.250 | 6.052 / 6.052 (Vans) | 6.045 / 6.052 (Stopp 848) | 6.052 / 6.052 |
+| Fracht / (DRT + LMD) Flotten-km (§2.100) | it.250 | 7,52 % | 10,3 % (11,2 % inkl. gemischter km) | 2,87 % |
+| Fracht-km / ersetzte Van-km | it.250 | 1 | 1,36 × | 0,37 × |
+
+**Gegen L1/L2/L3 (Δ = Lr − L, gleicher Seed):**
+
+| Kennzahl | Basis | L1 → L1r | L2 → L2r | L3 → L3r |
+|---|---|---|---|---|
+| Fahrgast-DRT-Fahrten | Plateau | 4.126,6 → 5.077,3 (+23,0 %, z 6,4) | 4.021,9 → 4.821,7 (+19,9 %, z 8,4) | 4.004,4 → 5.069,8 (+26,6 %, z 11,8) |
+| Wartezeit Mittel | Plateau | 511,4 → 490,3 s (−4,1 %, z −4,2) | 536,9 → 510,9 s (−4,8 %, z −5,0) | 518,3 → 497,2 s (−4,1 %, z −7,0) |
+| Fahrzeit im Fahrzeug | Plateau | 1.343,3 → 1.192,1 s (z −21) | 1.345,1 → 1.190,2 s (z −20,5) | 1.350,9 → 1.191,8 s (z −20,7) |
+| DRT-Fz-km | Plateau | 25.167 → 31.851 (+26,6 %, z 8,2) | 29.159 → 34.397 (+18,0 %, z 12,1) | 25.974 → 33.197 (+27,8 %, z 21,3) |
+| Leerfahrtanteil | Plateau | 17,16 → 15,80 % (z −8,8) | 22,6 → 20,0 % (z −7,5) | 21,8 → 18,9 % (z −8,3) |
+| DRT-Anteil geplant | Plateau | 2,47 → 3,12 % (z 6,3) | 3,02 → 3,58 % (z 8,5) | 2,35 → 3,12 % (z 14,9) |
+| Score avg_executed | Plateau | +0,06 (z 2,1) | +0,06 (z 1,4) | +0,10 (z 3,9) |
+| Bedienspitze Fahrgast | it.250 | 51,5 → 65,6 Fz | 51,7 → 64,9 Fz | 47,8 → 69,6 Fz |
+| Fracht-Anteil (§2.100) | it.250 | 9,35 → 7,52 % | 12,0 → 10,3 % | 3,62 → 2,87 % |
+
+- **Der km-Zuwachs ist überwiegend Nachfrageantwort:** DRT-km = Fahrten × km je Fahrt, L1r
+  1,230 × 1,029, L2r 1,161 × 1,016 (je Fahrt inkl. Pakete), L3r 1,266 × 1,0095. In it.0 (identische
+  Pläne) lag km je Fahrt +7–8 % / +2,8 % / +6,6 % höher.
+- **Der Wartezeitgewinn schrumpft** vom Smoke (S4 it.3: −14 bis −18 %) auf −4 bis −5 % im Plateau,
+  weil die Nachfrage in die frei gewordene Kapazität wächst.
+- **Fracht-Anteile fallen**, weil die DRT-km steigen, nicht weil sich Fracht-km ändern (Baseline
+  LMD-Plan identisch; 1d Anfahrt +22,5 km, §2.105).
+
+**Paare gegen die Baseline (Flotten-km DRT + LMD):**
+
+| Paar | alt: L − L1 (Plateau) | neu: Lr − L1r (Plateau) | neu: it.250 |
+|---|---|---|---|
+| 1c − Baseline | +1.390 km (+5,0 %, z 2,1) | −56,8 km (−0,16 %, z −0,09) | −435,7 km (−1,26 %, z −0,54) |
+| 1d − Baseline | −1.795 km (−6,5 %, z −2,9) | −1.257,3 km (−3,65 %, z −2,0) | −1.184,4 km (−3,42 %, z −1,9) |
+
+- **1c gegen Baseline: Vorzeichen kippt, Differenz im Boden.** Die Frachtseite ist unverändert
+  (1,36 × die ersetzten Van-km; L2 1,34 ×). Gekippt haben zwei Dinge: (1) L2r trägt 5,0 % weniger
+  Fahrgastfahrten als L1r (−255,6, z −2,1; alt −2,5 %, z −0,8), Fz-km in Fahrgast- und gemischten
+  Fahrten −1.352,7 (it.250; alt −219); (2) der Flottengrößen-Confounder ist weg: Rebalancing +
+  Heimfahrt +21,8 km (alt +596), weil B8b in L1r 577 km zusätzliches Rebalancing erzeugt, während
+  die Spreetal-Fahrzeuge in 1c schon vorher Pakete fuhren. km je Leistung (Fahrgastfahrten + Pakete)
+  weiter +2,2 % (alt +6,2 %). **Weder als Einsparung noch als Mehrfahrleistung darstellen:** Die
+  gleichen Flotten-km kommen aus weniger Fahrgästen, nicht aus billigerer Fracht. Ein Seed je Arm.
+- **1d gegen Baseline: Vorzeichen hält, Größe −30 %, am Rand des Bodens (C26).** Frachtseite
+  unverändert: 0,37 × Van-km (alt 0,36 ×), −1.642,6 km (alt −1.665). Geändert hat sich die
+  Fahrgastseite: L3 trug 3,0 % weniger Fahrgastfahrten als L1, L3r gleich viele wie L1r (−7,6;
+  −0,15 %, z −0,1); Fz-km mit Fahrgast an Bord +372,0 (alt −760); Rebalancing + Heimfahrt −61,3 km
+  (alt +437). Lesart: 1d fährt 3,65 % weniger Flotten-km als die Baseline (Plateau, z −2,0, auf
+  geborgtem Boden kein robustes „außerhalb“); die Einsparung ist die Frachtseite.
+- **L3r gegen L2r:** Fahrgastfahrten +248 (+5,2 %, z 2,7), Wartezeit −13,7 s (z −3,2), DRT-km −1.200
+  (−3,5 %, z −3,1).
+
+**Nachfrage +20–27 % mit beiden Schaltern:**
+- Die Aussage aus §2.83/§2.99 „Tarif A trägt die ganze DRT-Halbierung, die übrigen v2-Schalter
+  bewegen keine DRT-Zahl“ **gilt so nicht mehr**: L1r liegt 1.056,5 Fahrten über dem Spike `fareA`
+  (4.020,8). Gegen v1 b120rgs (9.181,6) fehlen mit beiden Schaltern 44,7 % statt 55 %.
+- Welcher Schalter die Nachfrage treibt, trennen die Läufe nicht (je ein Seed, kein
+  Ein-Schalter-Arm). Die Fahrzeit im Fahrzeug sinkt in Sekunden 6- bis 7,5-mal so stark wie die
+  Wartezeit, was die Schranke zum plausibleren Treiber macht; das ist ein Größenordnungsschluss,
+  Nutzengewichte ungeprüft, nichts getestet.
+- Aufbau: it.0 (nahezu) identisch, danach wachsend, bei it.200–224 +17–22 %, im Plateau +20–27 %. Die
+  Nachfrage-Drift ist der Art nach unverändert (Spitze um it.50–99, Abfall bis it.225 und beim
+  Abschalten der Innovation); das Plateau-Niveau hängt am Abschaltpunkt (§2.99).
+
+**Morgenreserve (it.250):**
+- 1c (L2r-Bericht C23): 133,5 von 140 Fahrzeugen im Einsatz um 08:00 (Fahrgast 56,5, Fracht 71,0,
+  Rebalancing 6,1), Minimum leer 07–12 h 6,5, zehn 5-min-Slots unter 10 leer (L2: 127,2 um 09:30,
+  Minimum 12,8). In der Paketwelle ist die Flotte fast erschöpft.
+- 1d (C28): 114,7 von 130 um 08:00, Minimum leer 07–12 h 15,3 (L3: 97,7 um 08:30, Minimum 32,3).
+  Das Budget bindet weiter nie (0 blockiert, 0 Dringlichkeit, 0 Overrides); die Verfallkette
+  (§2.90, MOD-01) bleibt ungeprüft.
+- Baseline: Minimum leer 08–18 h 42,9 (L1 59,7); weiter überdimensioniert (§2.104).
+
+**Weitere Befunde (it.250, ohne Boden):**
+- Spreetal-Umfeld und Spreetal-Pakete: §2.105.
+- 1d-Umland verliert (C30): Umland-Wartezeit 7,27 → 7,63 min, Kern 9,62 → 9,40 min; 8 von 19
+  Zonen schlechter; Ursache nicht trennbar. L1r: Kern und Umland besser (−0,46 / −0,34 min); L2r:
+  Umland flach (−0,05 min).
+- Alle Fahrzeuge enden am eigenen Depot-Link, Restweg 0 km; Plateau-CV der Fahrten 0,13 / 0,19 /
+  0,16 %. L2r it.0: einmalig 1 Segment (9 Pakete) verfallen (C25), ab it.1 sauber.
+
+**Confounder:** wie §2.99, dazu beide neuen Schalter gleichzeitig. Mechanistisch zurechenbar sind
+nur die Schranken-Größen (§2.106) und die Spreetal-Leerstunden (§2.105); Wartezeit, Nachfrage,
+χ-Anstieg, Anfahrt-Plus in 1d und Morgenreserve sind konfundiert.
 
 ---
 
