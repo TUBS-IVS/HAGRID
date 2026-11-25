@@ -80,3 +80,103 @@ def test_vintage_caveat_is_dropped_when_the_run_proves_it_is_post_fix():
 def test_vintage_caveat_stays_without_that_proof():
     rows = _REAL + [("chi_detour_segments_evaluated", 956)]
     assert "Versionsstempel" in render_shareduse._caveats(_data(rows).kpis, None)
+
+
+# Dashboard package part 2 (2026-11-25): the freight side of 1c, readable next to the LMD tab.
+# Numbers are L2 (v2_L2_1c_f140, 2026-11-23) where they exist.
+
+_L2 = [("delivery_rate", 0.998843), ("parcels_delivered", 6045), ("parcels_late", 0),
+       ("segments_delivered", 956), ("segments_injected", 956), ("segments_submitted", 956),
+       ("segments_window_expired", 0), ("segments_never_submitted", 0),
+       ("segments_rejected_final", 0), ("segments_pending_eod", 0),
+       ("segments_pending_open", 0), ("share_channel_door", 1), ("share_channel_locker", 0),
+       ("vehicle_hours_passenger", 634.785), ("vehicle_hours_freight", 271.188),
+       ("vehicle_hours_rebalancing", 71.8031), ("vehicle_hours_homing", 37.1972),
+       ("vehicle_km_mixed", 456.0), ("vehicle_km_passenger", 20000.0),
+       ("vehicle_km_parcel_only", 1921.0), ("vehicle_km_freight_task", 0.0),
+       ("vehicle_km_empty_to_parcel", 1568.0), ("vehicle_km_empty_to_passenger", 2000.0),
+       ("vehicle_km_rebalancing", 900.0), ("vehicle_km_homing", 400.0),
+       ("vehicle_km_empty_other", 0.0),
+       ("fleet_km_freight", 3489.0), ("fleet_km_freight_share", 0.1198),
+       ("fleet_km_freight_share_incl_mixed", 0.1355),
+       ("district_parcels_hoy_nord", 1886), ("district_segments_hoy_nord", 274),
+       ("district_parcels_spreetal", 89), ("district_segments_spreetal", 27)]
+
+
+def _tab(rows, ts=None):
+    data = _data(rows)
+    if ts is not None:
+        data.ts = pd.DataFrame(ts, columns=["series", "hour", "value"])
+    return render_shareduse.build_tab(data, uid="s")
+
+
+def test_freight_km_tile_shows_the_km_and_their_share_of_the_fleet_km():
+    html, _ = _tab(_L2)
+    assert '<div class="v">3.489 km</div><div class="l">Fracht-km</div>' in html
+    assert "12,0 % der Flotten-km" in html
+
+
+def test_freight_hours_tile_carries_parcels_per_freight_vehicle_hour():
+    """6.045 parcels / 271,2 h = 22,3 -- the figure to read next to the Baseline's parcels
+    per tour hour."""
+    html, _ = _tab(_L2)
+    assert '<div class="v">271,2 h</div><div class="l">Fracht-Fahrzeugstunden</div>' in html
+    assert "22,3 Pakete je Fracht-Fzg-h" in html
+
+
+def test_parcels_per_segment_is_a_tile_not_a_one_bar_chart():
+    html, js = _tab(_L2)
+    assert '<div class="v">6,3</div><div class="l">Ø Pakete je Segment</div>' in html
+    assert "Mitnahme-Kontext" not in html
+
+
+def test_fleet_use_group_charts_km_and_hours_by_use():
+    html, js = _tab(_L2)
+    assert "<h2>Fracht im Flottenbetrieb</h2>" in html
+    assert "Fahrleistung nach Nutzung [km]" in html
+    assert "Fahrzeugstunden nach Nutzung [h]" in html
+    assert '"nur Pakete"' in js and '"leer zum Paket"' in js
+    assert '"sonst leer"' not in js            # a class with 0 km is left out
+
+
+def test_parcel_pickups_per_hour_are_the_rides_with_parcels_minus_the_passenger_rides():
+    ts = [("drt_rides_incl_parcels", 8, 400.0), ("drt_rides", 8, 250.0),
+          ("drt_rides_incl_parcels", 9, 300.0), ("drt_rides", 9, 300.0)]
+    html, js = _tab(_L2, ts)
+    assert "Paket-Segmente je Stunde (Abholung)" in html
+    assert '"data": [150.0, 0.0]' in js
+
+
+def test_districts_chart_lists_parcels_and_segments_per_depot_district():
+    html, js = _tab(_L2)
+    assert "Pakete und Segmente je Zustellbezirk" in html
+    assert '"hoy_nord"' in js and '"spreetal"' in js
+
+
+def test_loss_chart_is_left_out_when_nothing_was_lost():
+    html, _ = _tab(_L2)
+    assert "Wo Segmente verloren gehen" not in html
+
+
+def test_loss_chart_stays_when_segments_were_lost():
+    rows = [(n, 12 if n == "segments_window_expired" else v) for n, v in _L2]
+    html, _ = _tab(rows)
+    assert "Wo Segmente verloren gehen" in html
+
+
+def test_channel_share_chart_needs_a_second_channel():
+    """share_channel_locker is not a variable of the model (METHODS-LOG 2.10): with 100 %
+    door delivery the chart was a single full bar."""
+    html, _ = _tab(_L2)
+    assert "Kanal-Anteile" not in html
+    rows = [(n, {"share_channel_door": 0.8, "share_channel_locker": 0.2}.get(n, v))
+            for n, v in _L2]
+    html, _ = _tab(rows)
+    assert "Kanal-Anteile" in html
+
+
+def test_a_run_without_the_new_rows_renders_the_old_tab():
+    """Boards built before part 2 have no vehicle_km_* rows: no new tile, no new group."""
+    html, _ = _tab(_REAL)
+    assert "Fracht-km" not in html
+    assert "Fracht im Flottenbetrieb" not in html

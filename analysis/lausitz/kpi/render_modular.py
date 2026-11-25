@@ -129,6 +129,16 @@ def _tiles(data):
                        tip="freight_vehicle_hours: Flottenzeit im Frachtmodus. Basis für die "
                            "Kostenzurechnung Fracht/Pax."))
 
+    # Same tile as on the Cargo-Hitching tab, so the three arms read on one definition.
+    v = _kpi(k, "fleet_km_freight")
+    if v is not None:
+        share = _kpi(k, "fleet_km_freight_share")
+        sub = (_fmt_pct(share) + " der Flotten-km") if share is not None else ""
+        t.append(_tile(_fmt_de(v) + " km", "Fracht-km", sub,
+                       tip="fleet_km_freight: gefahrene km in den Fracht-Aufgaben (Anfahrt zum "
+                           "Tourdepot, beladene Tour, Rückfahrt), aus den Events (METHODS-LOG "
+                           "§2.100)."))
+
     dead, serv = _kpi(k, "deadhead_km_planned"), _kpi(k, "service_km_planned")
     if dead is not None and serv is not None and (dead + serv) > 0:
         t.append(_tile(_fmt_pct(dead / (dead + serv)), "Deadhead-Anteil",

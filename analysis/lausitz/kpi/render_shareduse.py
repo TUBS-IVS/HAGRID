@@ -20,7 +20,8 @@ measured against it:
 Everything is guarded by its KPIs being present (`v is None -> continue`), so a run without
 the detour instrumentation (every 1c run before 2026-08-10) simply renders fewer blocks.
 """
-from render import _kpi, _tile, _fmt_de, _fmt_pct, _render_group
+from render import (_kpi, _tile, _fmt_de, _fmt_pct, _render_group, _series,
+                    coverage_label)
 
 
 _QUANTILES = [("p25_s", "p25"), ("median_s", "Median"), ("p75_s", "p75"), ("p90_s", "p90")]
@@ -231,6 +232,34 @@ def _tiles(data):
         t.append(_tile(_fmt_de(v / 60.0, 1) + " min", "Ø Zeit bis Zustellung",
                        tip="mean_time_to_delivery_s, ab Injektion."))
 
+    # The freight side of the fleet, readable next to the Baseline's LMD tab (part 2 of the
+    # dashboard package, 2026-11-25).
+    parcels, segs = _kpi(k, "parcels_delivered"), _kpi(k, "segments_delivered")
+    if parcels and segs:
+        t.append(_tile(_fmt_de(parcels / segs, 1), "Ø Pakete je Segment",
+                       tip="parcels_delivered / segments_delivered. Ein Segment ist ein "
+                           "gebündelter Stopp: eine Abholung am Depot, eine Zustellung."))
+
+    v = _kpi(k, "fleet_km_freight")
+    if v is not None:
+        share = _kpi(k, "fleet_km_freight_share")
+        sub = (_fmt_pct(share) + " der Flotten-km") if share is not None else ""
+        t.append(_tile(_fmt_de(v) + " km", "Fracht-km", sub,
+                       tip="fleet_km_freight: km nur mit Paketen an Bord plus Leerfahrten zur "
+                           "Paket-Abholung, ohne die km mit Fahrgast UND Paket (METHODS-LOG "
+                           "§2.100). In der Baseline entspricht dem die Distanz der Vans.",
+                       cov=coverage_label(k, "fleet_km_freight")))
+
+    v = _kpi(k, "vehicle_hours_freight")
+    if v is not None:
+        sub = ((_fmt_de(parcels / v, 1) + " Pakete je Fracht-Fzg-h")
+               if parcels is not None and v else "")
+        t.append(_tile(_fmt_de(v, 1) + " h", "Fracht-Fahrzeugstunden", sub,
+                       tip="vehicle_hours_freight: Fahrzeugzeit mit Paket an Bord oder auf der "
+                           "Anfahrt zu einer Paket-Abholung, ohne Fahrgast (Bedienprofil). "
+                           "Gegenstück zu den Tourstunden der Vans in der Baseline.",
+                       cov=coverage_label(k, "vehicle_hours_freight")))
+
     return "".join(t)
 
 
@@ -281,13 +310,97 @@ def _channel_charts(k, uid):
             ("eingereicht", _kpi(k, "segments_submitted")),
             ("zugestellt", _kpi(k, "segments_delivered")),
         ], horizontal=True),
-        _bar("Wo Segmente verloren gehen", "c_s_lost_" + uid, [
-            ("nie eingereicht", _kpi(k, "segments_never_submitted")),
-            ("Fenster verfallen", _kpi(k, "segments_window_expired")),
-            ("final abgelehnt", _kpi(k, "segments_rejected_final")),
-            ("offen bei Betriebsende", _kpi(k, "segments_pending_eod")),
-            ("noch offen", _kpi(k, "segments_pending_open")),
-        ], horizontal=True),
+        _lost_chart(k, uid),
+    ]
+
+
+def _lost_chart(k, uid):
+    """Where segments drop out. Left out when nothing was lost: five bars of zero on an
+    axis from 0 to 1 said less than the "0 verfallen" tile above."""
+    pairs = [("nie eingereicht", _kpi(k, "segments_never_submitted")),
+             ("Fenster verfallen", _kpi(k, "segments_window_expired")),
+             ("final abgelehnt", _kpi(k, "segments_rejected_final")),
+             ("offen bei Betriebsende", _kpi(k, "segments_pending_eod")),
+             ("noch offen", _kpi(k, "segments_pending_open"))]
+    if not any(v for _, v in pairs):
+        return None
+    return _bar("Wo Segmente verloren gehen", "c_s_lost_" + uid, pairs, horizontal=True)
+
+
+# --- Fracht im Flottenbetrieb (part 2, 2026-11-25) -------------------------------------
+
+_KM_USE = [("vehicle_km_passenger", "nur Fahrgäste"),
+           ("vehicle_km_mixed", "Fahrgäste und Pakete"),
+           ("vehicle_km_parcel_only", "nur Pakete"),
+           ("vehicle_km_freight_task", "Fracht-Tour"),
+           ("vehicle_km_empty_to_parcel", "leer zum Paket"),
+           ("vehicle_km_empty_to_passenger", "leer zum Fahrgast"),
+           ("vehicle_km_rebalancing", "Rebalancing"),
+           ("vehicle_km_homing", "Heimfahrt"),
+           ("vehicle_km_empty_other", "sonst leer")]
+
+_HOURS_USE = [("vehicle_hours_passenger", "Fahrgastdienst"),
+              ("vehicle_hours_freight", "Frachtdienst"),
+              ("vehicle_hours_rebalancing", "Rebalancing"),
+              ("vehicle_hours_homing", "Heimfahrt")]
+
+
+def _nonzero(k, names):
+    """(label, value) for the KPIs that exist and are not 0."""
+    out = []
+    for name, label in names:
+        v = _kpi(k, name)
+        if v:
+            out.append((label, v))
+    return out
+
+
+def _pickups_chart(ts, uid):
+    """Parcel segments picked up per hour: the hourly rides including parcel persons minus
+    the passenger rides (both in kpi_timeseries.csv, final iteration)."""
+    if ts is None or ts.empty or "series" not in ts.columns:
+        return None
+    hours, total = _series(ts, "drt_rides_incl_parcels")
+    if not hours:
+        return None
+    pax = dict(zip(*_series(ts, "drt_rides")))
+    vals = [round(max(0.0, t - pax.get(h, 0.0)), 1) for h, t in zip(hours, total)]
+    if not any(vals):
+        return None
+    title = "Paket-Segmente je Stunde (Abholung)"
+    cfg = {"type": "bar",
+           "data": {"labels": [str(h) + ":00" for h in hours],
+                    "datasets": [{"label": title, "__seq": True, "borderRadius": 4,
+                                  "data": vals}]},
+           "options": {"responsive": True, "maintainAspectRatio": False,
+                       "plugins": {"legend": {"display": False}}}}
+    return (title, "c_s_pick_" + uid, cfg, 210)
+
+
+def _district_chart(k, uid):
+    """Parcels and segments per depot district, largest first."""
+    if k.empty:
+        return None
+    rows = k[k["kpi_name"].astype(str).str.startswith("district_parcels_")]
+    if not len(rows):
+        return None
+    pairs = sorted(((str(r["kpi_name"])[len("district_parcels_"):], float(r["value"]))
+                    for _, r in rows.iterrows()), key=lambda x: -x[1])
+    names = [n for n, _ in pairs]
+    return _grouped_bar("Pakete und Segmente je Zustellbezirk", "c_s_dist_" + uid, names,
+                        [("Pakete", [v for _, v in pairs], 0),
+                         ("Segmente", [_kpi(k, "district_segments_" + n) for n in names], 1)])
+
+
+def _fleet_charts(k, ts, uid):
+    km, hours = _nonzero(k, _KM_USE), _nonzero(k, _HOURS_USE)
+    return [
+        _bar("Fahrleistung nach Nutzung [km]", "c_s_km_" + uid, km, horizontal=True)
+        if km else None,
+        _bar("Fahrzeugstunden nach Nutzung [h]", "c_s_vh_" + uid, hours, horizontal=True)
+        if hours else None,
+        _pickups_chart(ts, uid),
+        _district_chart(k, uid),
     ]
 
 
@@ -307,16 +420,21 @@ def _gate_charts(k, dist, uid):
 
 
 def _context_charts(k, uid):
-    return [
-        _bar("Kanal-Anteile", "c_s_chan_" + uid, [
+    """Both charts are comparisons and need their second bar: the locker channel is not a
+    variable of the model (METHODS-LOG §2.10), and without expired segments the parcels
+    aboard are the tile "Ø Pakete je Segment"."""
+    charts = []
+    if _kpi(k, "share_channel_locker"):
+        charts.append(_bar("Kanal-Anteile", "c_s_chan_" + uid, [
             ("Haustür", _kpi(k, "share_channel_door")),
             ("Packstation", _kpi(k, "share_channel_locker")),
-        ]),
-        _bar("Mitnahme-Kontext", "c_s_ctx_" + uid, [
+        ]))
+    if _kpi(k, "chi_detour_expired_mean_parcels") is not None:
+        charts.append(_bar("Mitnahme-Kontext", "c_s_ctx_" + uid, [
             ("Ø Pakete an Bord (zugestellt)", _kpi(k, "chi_detour_delivered_mean_parcels")),
             ("Ø Pakete an Bord (verfallen)", _kpi(k, "chi_detour_expired_mean_parcels")),
-        ]),
-    ]
+        ]))
+    return charts
 
 
 def build_tab(data, uid, compact=False, map_block=None):
@@ -332,8 +450,10 @@ def build_tab(data, uid, compact=False, map_block=None):
         map_js = map_block.get("js", "")
 
     gate = _gate_charts(k, dist, uid)
-    groups = [("Kanal-Bilanz", _channel_charts(k, uid)),
-              ("χ-Gate: Umweg-Diagnose", gate[:2] if compact else gate)]
+    groups = [("Kanal-Bilanz", _channel_charts(k, uid))]
+    if not compact:
+        groups.append(("Fracht im Flottenbetrieb", _fleet_charts(k, data.ts, uid)))
+    groups.append(("χ-Gate: Umweg-Diagnose", gate[:2] if compact else gate))
     if not compact:
         groups.append(("Kontext", _context_charts(k, uid)))
 

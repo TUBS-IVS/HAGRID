@@ -601,3 +601,14 @@ def test_missed_parcels_tile_is_labelled_as_the_overlay():
     assert "Verpasste Pakete" not in html
     assert '<div class="l">Not-at-home-Overlay</div>' in html
     assert "nicht in der Zustellquote" in html
+
+
+def test_distance_and_tour_hour_tiles_carry_the_figures_comparable_to_the_integrated_arms():
+    """Part 2 (2026-11-25): van km as a share of the fleet km and parcels per tour hour, the
+    counterparts of the Cargo-Hitching tab's Fracht-km and Pakete je Fracht-Fzg-h."""
+    rows = _full_kpis() + _kpi_rows([("fleet_km_freight_share", 0.093542)], group="system")
+    html, _ = render_lmd.build_tab(_data(rows, _full_provider()), uid="lmd")
+    assert "9,4 % der Flotten-km" in html
+    kp = {r["kpi_name"]: r["value"] for r in rows}
+    per_h = kp["parcels_total"] / kp["freight_tour_hours"]
+    assert ("{:.1f}".format(per_h).replace(".", ",") + " Pakete je Tourstunde") in html

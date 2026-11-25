@@ -214,7 +214,11 @@ def _tiles(data):
     # 12. Distanz gesamt
     v = _kpi(kpis, "freight_vehicle_km")
     if v is not None:
-        t.append(_tile(_fmt_de(v, 1) + " km", "Distanz gesamt",
+        # Counterpart of the Cargo-Hitching tab's "Fracht-km": the vans' km as a share of
+        # all fleet km, DRT plus vans (fleet_km_freight_share, METHODS-LOG 2.100).
+        share = _kpi(kpis, "fleet_km_freight_share")
+        sub = (_fmt_pct(share) + " der Flotten-km") if share is not None else ""
+        t.append(_tile(_fmt_de(v, 1) + " km", "Distanz gesamt", sub,
                         tip="Gesamt-Fahrzeugkilometer ueber alle Carrier "
                             "(TimeDistance_perCarrier, autoritativ)."))
 
@@ -234,7 +238,11 @@ def _tiles(data):
     # 15. Tourstunden
     tour_hours = _kpi(kpis, "freight_tour_hours")
     if tour_hours is not None:
-        t.append(_tile(_fmt_de(tour_hours, 1) + " h", "Tourstunden",
+        # Counterpart of "Pakete je Fracht-Fzg-h" on the Cargo-Hitching tab.
+        parcels_total = _kpi(kpis, "parcels_total")
+        sub = ((_fmt_de(parcels_total / tour_hours, 1) + " Pakete je Tourstunde")
+               if parcels_total is not None and tour_hours else "")
+        t.append(_tile(_fmt_de(tour_hours, 1) + " h", "Tourstunden", sub,
                         tip="Summe der Tourdauern (Fahrzeit + Servicezeit) ueber alle "
                             "Carrier."))
 
