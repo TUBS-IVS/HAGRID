@@ -60,6 +60,7 @@ import events_cache
 import pax_only
 import run_paths
 from common import row
+from parse_checks import MissingColumnError
 
 #: 21:00, the delivery deadline of all three arms. Mirrors the Java single
 #: source of truth hagrid.lausitz.DeliveryDay.END_S (same mirroring convention
@@ -143,6 +144,8 @@ def _baseline(run_dir, prefix, streams):
     f = Path(run_dir) / (prefix + ".output_carriers.xml.gz")
     try:
         carriers = carriers_parse.parse_carriers(f)
+    except MissingColumnError:  # a broken input aborts, it is not an absent source
+        raise
     except Exception as e:  # noqa: BLE001 - a missing source is a None, not a crash
         carriers = None
         missing.append("carriers XML unreadable (" + type(e).__name__ + ")")

@@ -199,3 +199,31 @@ def test_baseline_carrier_without_the_attribute_is_unaffected(tmp_path):
     assert "dhl" in labels
     assert not any(lbl.startswith("district:") for lbl in labels)
     assert not [r for r in rows if r["kpi_name"] == "parcels"]
+
+
+# ------------------------------------------------- H2: fail fast on a missing column
+
+def test_time_distance_tsv_without_km_column_names_column_and_file(tmp_path):
+    """A TimeDistance_perCarrier.tsv without travelDistances[km] used to die with a bare
+    KeyError naming neither the file nor the reader."""
+    import shutil
+    import pytest
+    from parse_checks import MissingColumnError
+    run = tmp_path / "mini"
+    shutil.copytree(FIX, run)
+    tsv = run / "analysis" / "freight" / "TimeDistance_perCarrier.tsv"
+    lines = tsv.read_text(encoding="utf-8").splitlines()
+    k = lines[0].split("\t").index("travelDistances[km]")
+    tsv.write_text("\n".join("\t".join(c for i, c in enumerate(line.split("\t")) if i != k)
+                             for line in lines) + "\n", encoding="utf-8")
+    with pytest.raises(MissingColumnError) as exc:
+        efp.extract(run, "MINI")
+    assert "'travelDistances[km]'" in str(exc.value)
+    assert "TimeDistance_perCarrier.tsv" in str(exc.value)
+
+
+def test_provider_parcel_sums_are_printed(capsys):
+    efp.extract(FIX, "MINI")
+    out = capsys.readouterr().out
+    assert "[provider] parcels_total per provider:" in out
+    assert "dhl=100" in out

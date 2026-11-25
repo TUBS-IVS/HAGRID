@@ -10,6 +10,7 @@ import pandas as pd
 
 import parcel_counts
 from common import row
+from parse_checks import MissingColumnError
 
 
 def _carrier_attrs(carriers_xml_gz):
@@ -46,6 +47,8 @@ def _provider_cost_totals(run_dir, prefix, pf):
         if pf is None:
             pf = efp.parse_run(run_dir, prefix)
         prov_rows = efp.extract(run_dir, prefix, pf=pf)
+    except MissingColumnError:  # a broken input aborts, it is not an absent source
+        raise
     except Exception as e:
         print("[freight] provider cost basis unavailable, "
               "falling back to TSV-sourced costs: " + str(e))  # ASCII only
@@ -209,6 +212,8 @@ def _retimer_rows(run_dir, prefix):
             continue
         try:
             carriers = carriers_parse.parse_carriers(cand)
+        except MissingColumnError:  # a broken input aborts, it is not an absent source
+            raise
         except Exception as e:  # noqa: BLE001 - degrade, never abort the build
             misses.append(cand.name + " (" + type(e).__name__ + ")")
             continue

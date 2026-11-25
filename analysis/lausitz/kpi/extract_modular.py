@@ -133,6 +133,7 @@ import pandas as pd
 
 import parcel_counts
 from common import row
+from parse_checks import MissingColumnError
 
 
 def has_modular_stats(run_dir, meta):
@@ -233,6 +234,8 @@ def _district_rows(run_dir, prefix):
         try:
             carriers = carriers_parse.parse_carriers(cand)
             break
+        except MissingColumnError:  # a broken input aborts, it is not an absent source
+            raise
         except Exception as e:
             misses.append(cand.name + " (" + str(e) + ")")
     if carriers is None:

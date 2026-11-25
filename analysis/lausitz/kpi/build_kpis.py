@@ -23,6 +23,7 @@ import service_peak
 import timeseries
 from common import row as common_row
 from events_cache import STREAMS, CacheStreams, ensure_streams, has_any_cache
+from parse_checks import MissingColumnError
 from run_meta import load_run_meta
 import run_paths
 
@@ -233,6 +234,8 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
         try:
             import extract_freight_provider as efp
             pf = efp.parse_run(run_dir, meta.prefix)
+        except MissingColumnError:  # a broken input aborts, it is not an absent source
+            raise
         except Exception as e:
             print("[build] freight provider parse skipped: " + str(e))  # ASCII only
 
@@ -369,6 +372,8 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
                 "total_* nan, not partial: DRT run without its drt event "
                 "stream (" + stream_missing["drt"] + ")"))
         rows += emis_rows
+    except MissingColumnError:  # a broken input aborts, it is not an absent source
+        raise
     except Exception as e:
         note = type(e).__name__ + ": " + str(e)
         print("[build] emissions skipped: " + note)  # ASCII only
@@ -433,6 +438,8 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
         try:
             prov_rows = efp.extract(run_dir, meta.prefix, pf=pf)
             efp.write(prov_rows, meta, out / "kpis_provider.csv")
+        except MissingColumnError:  # a broken input aborts, it is not an absent source
+            raise
         except Exception as e:
             print("[build] provider KPIs skipped: " + str(e))  # ASCII only
     print("v2 CSVs: iterations={} distributions={} provider={}".format(

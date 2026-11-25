@@ -208,7 +208,7 @@ public final class LausitzFreightPreprocessor {
         }
 
         // 3. demand -> per-LSP deliveries ; depots -> per-LSP link
-        Map<String, List<Delivery>> byProvider = LmdDemandReader.group(LmdDemandReader.read(in.demandShp().toString()));
+        Map<String, List<Delivery>> byProvider = LmdDemandReader.readAndGroup(in.demandShp().toString());
         if (in.serviceAreaShp() != null) {
             byProvider = clipToServiceArea(byProvider, in.serviceAreaShp().toString());
         }
@@ -344,7 +344,7 @@ public final class LausitzFreightPreprocessor {
         VehicleType[] capsuleArr = capsuleTypes.getVehicleTypes().values().toArray(new VehicleType[0]);
 
         // 3. demand -> pooled stops in districts anchored at the nearest OPEN depot
-        Map<String, List<Delivery>> byProvider = LmdDemandReader.group(LmdDemandReader.read(in.demandShp().toString()));
+        Map<String, List<Delivery>> byProvider = LmdDemandReader.readAndGroup(in.demandShp().toString());
         if (in.serviceAreaShp() != null) {
             byProvider = clipToServiceArea(byProvider, in.serviceAreaShp().toString());
         }

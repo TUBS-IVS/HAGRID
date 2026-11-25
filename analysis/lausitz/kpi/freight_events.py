@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import freight_classify
+from parse_checks import MissingColumnError
 
 RE_TIME = re.compile(r'time="([0-9.]+)"')
 RE_PERSON = re.compile(r'person="([^"]+)"')
@@ -50,28 +51,41 @@ class FreightEvents:
     veh_links: dict = field(default_factory=dict)
 
 
+def _require(match, attribute, source):
+    """match or MissingColumnError: an event line that lacks an attribute the parser keys on
+    used to be skipped, so its service start / link entry vanished without a trace."""
+    if match is None:
+        raise MissingColumnError(attribute, source, "event attribute")
+    return match
+
+
 def parse_freight_cache(cache_path):
     fev = FreightEvents()
+    source = str(cache_path)
     with open(cache_path, "r", encoding="utf-8") as f:
         for line in f:
-            m_time = RE_TIME.search(line)
-            if not m_time:
+            if not line.strip():
                 continue
-            time = float(m_time.group(1))
+            time = float(_require(RE_TIME.search(line), "time", source).group(1))
 
             if 'type="entered link"' in line:
-                m_veh = RE_VEHICLE.search(line)
-                m_link = RE_LINK.search(line)
-                if not (m_veh and m_link and "freight" in m_veh.group(1)):
+                veh = _require(RE_VEHICLE.search(line), "vehicle", source).group(1)
+                link = _require(RE_LINK.search(line), "link", source).group(1)
+                if "freight" not in veh:
                     continue
-                fev.veh_links.setdefault(m_veh.group(1), []).append((m_link.group(1), time))
+                fev.veh_links.setdefault(veh, []).append((link, time))
                 continue
 
+            is_act = 'type="actstart"' in line or 'type="actend"' in line
             m_person = RE_PERSON.search(line)
+            if is_act:
+                _require(m_person, "person", source)
             if not (m_person and "freight" in m_person.group(1)):
                 continue
             person = m_person.group(1)
             m_act = RE_ACT_TYPE.search(line)
+            if is_act:
+                _require(m_act, "actType", source)
             act_type = m_act.group(1) if m_act else None
 
             if 'type="actstart"' in line and act_type == "service":

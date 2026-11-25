@@ -372,7 +372,7 @@ public final class LausitzDrtPreprocessor {
                     DrtDepotReader.readBySite(Path.of(cfg.getLmdDepotCsv()));
             // Clip BEFORE districting so 1c and 1d district the identical delivery set (D9).
             List<Delivery> clipped = LausitzFreightPreprocessor.clipToArea(
-                    LmdDemandReader.group(LmdDemandReader.read(cfg.getLmdDemandShapefile())), area)
+                    LmdDemandReader.readAndGroup(cfg.getLmdDemandShapefile()), area)
                     .values().stream().flatMap(List::stream).toList();
             List<DeliveryDistrictBuilder.District> districts = DeliveryDistrictBuilder.build(
                     clipped,
