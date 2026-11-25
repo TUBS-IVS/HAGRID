@@ -155,7 +155,10 @@ def parse_run(run_dir, prefix):
                           vehrecords=vehrecords)
 
 
-def extract(run_dir, prefix, pf=None):
+def extract(run_dir, prefix, pf=None, quiet=False):
+    """Per-provider rows. `quiet`: skip the two build-log lines (provider count, provider
+    sums) -- for a second call within the same build (extract_freight's cost basis), so the
+    sums appear once in the console (final review H2-m3 / HS-c1); the rows are the same."""
     run_dir = Path(run_dir)
     if pf is None:
         pf = parse_run(run_dir, prefix)
@@ -324,6 +327,8 @@ def extract(run_dir, prefix, pf=None):
     rows += _vehicle_type_rows(pf, tv)
     rows += _vehicle_typeid_rows(pf, tv)
 
+    if quiet:
+        return rows
     print("[provider] {} providers, {} excluded delivery vehicles".format(
         len(providers), len(excluded)))
     # provider sums (handover point 3): what the carrier attributes say each provider carries,

@@ -46,7 +46,8 @@ def _provider_cost_totals(run_dir, prefix, pf):
         import extract_freight_provider as efp
         if pf is None:
             pf = efp.parse_run(run_dir, prefix)
-        prov_rows = efp.extract(run_dir, prefix, pf=pf)
+        # quiet: build_kpis' provider block calls extract once more and prints the sums there
+        prov_rows = efp.extract(run_dir, prefix, pf=pf, quiet=True)
     except MissingColumnError:  # a broken input aborts, it is not an absent source
         raise
     except Exception as e:
