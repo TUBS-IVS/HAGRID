@@ -5505,6 +5505,7 @@ weiter, hier nur die Messwerte, die nirgends sonst standen.
 - **1d-Testcode:** behoben (Code-Hygiene H4): Die Erhaltungsprüfung nimmt jetzt einen `record`
   (`ModularKpiHandler.ConservationCounters`, Aufbau nur über benannte Setter) und nennt im Fehlerlog
   jeden Zähler mit Wert; gemeinsame 1d-Fixtures in `ModularTestFixtures`, `fixtureLink()` einheitlich.
+- **ArbZG-Parameter:** `max_daily_working_hours_legal` in `cost_parameters.csv` steht auf `SET` (User-Entscheidung 2026-11-25, Code-Hygiene H5): Konvention festgeschrieben (Stunden bepreist, mind. zwei Fahrer je Fahrzeug, freier Wechsel ohne Mindestschicht und ohne bezahlte Übergabe), kein Schichtmodell; Wert 10 h und alle KPI unverändert, die KPI-Schicht verzweigt nicht auf `status`.
 
 ### 2.81 Lausitz-Modell v2: Lesart, Kennzeichnung, Quellen
 
