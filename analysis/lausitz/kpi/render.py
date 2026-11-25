@@ -74,6 +74,9 @@ h1 { font-size: 20px; } h2 { font-size: 15px; color: var(--ink2); margin: 28px 0
 .grid2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); gap:14px; }
 .panel { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:14px; }
 .panel h3 { margin:0 0 8px; font-size:13px; color:var(--ink2); font-weight:600; }
+details.fold > summary { cursor:pointer; margin:28px 0 10px; color:var(--ink2); }
+details.fold > summary h2 { display:inline; margin:0; }
+details.fold > summary .s { font-size:11px; color:var(--muted); margin-left:8px; }
 table.kpis { border-collapse:collapse; width:100%; font-size:12.5px; }
 table.kpis td, table.kpis th { padding:4px 8px; border-bottom:1px solid var(--grid);
   text-align:left; font-variant-numeric: tabular-nums; }
@@ -445,6 +448,15 @@ def _donut(cid, title, labels, values, color_marker, height=200, center_label=No
     return (title, cid, cfg, height)
 
 
+def _fold(title, inner_html, count=""):
+    """A section folded away by default (user 2026-11-25: "Hinweise" and "Alle KPIs" on
+    every dashboard). The <h2> sits inside the <summary>, so the heading stays on the page
+    and is the click target; `count` says how much is behind it."""
+    hint = (' <span class="s">' + count + "</span>") if count else ""
+    return ('<details class="fold"><summary><h2>' + title + "</h2>" + hint + "</summary>"
+            + inner_html + "</details>")
+
+
 def _meta_notes(kpis):
     """Provenance rows (kpi_group == "meta", e.g. parcel_contaminated_kpis,
     run_meta_degraded, fleet_file_missing) as a small "Hinweise" block -- they
@@ -467,8 +479,9 @@ def _meta_notes(kpis):
         items.append("<li><b>" + html.escape(str(r["kpi_name"])) + "</b>: "
                      + html.escape(str(r["value"])) + " " + html.escape(str(r["unit"]))
                      + " &mdash; " + html.escape(str(r["source"])) + "</li>")
-    return ('<h2>Hinweise</h2><div class="panel">'
-            '<ul style="margin:0;padding-left:18px">' + "".join(items) + "</ul></div>")
+    return _fold("Hinweise", '<div class="panel"><ul style="margin:0;padding-left:18px">'
+                 + "".join(items) + "</ul></div>",
+                 str(len(items)) + (" Hinweis" if len(items) == 1 else " Hinweise"))
 
 
 #: READING order of the KPI table. This literal fixes only the order of the groups
@@ -516,10 +529,12 @@ def render_kpi_table(kpis):
                              + "</td><td>" + str(r["value"]) + "</td><td>"
                              + str(r["unit"]) + "</td>" + cov_cell + "<td>" + source + "</td></tr>")
     return (_meta_notes(kpis)
-            + '<h2>Alle KPIs</h2><div class="panel tablewrap"><table class="kpis">'
-            '<tr><th>Gruppe</th><th>KPI</th><th>Wert</th><th>Einheit</th>'
-            + ("<th>Abdeckung</th>" if has_cov else "") + '<th>Quelle</th></tr>'
-            + "".join(rows_html) + "</table></div>")
+            + _fold("Alle KPIs",
+                    '<div class="panel tablewrap"><table class="kpis">'
+                    '<tr><th>Gruppe</th><th>KPI</th><th>Wert</th><th>Einheit</th>'
+                    + ("<th>Abdeckung</th>" if has_cov else "") + '<th>Quelle</th></tr>'
+                    + "".join(rows_html) + "</table></div>",
+                    str(len(rows_html)) + " Kennzahlen"))
 
 
 JS_RESOLVE = """
@@ -940,8 +955,10 @@ def render_comparison_page(runs, title, config_checks=None):
             name_cell += " &mdash; " + CHANNEL_CONFIG_NOTE
         body_rows.append("<tr><td>" + grp + "</td><td>" + name_cell + "</td><td>"
                          + str(unit) + "</td>" + cells + "</tr>")
-    table = ('<h2>Alle KPIs im Vergleich</h2><div class="panel tablewrap">'
-             '<table class="kpis">' + header + "".join(body_rows) + "</table></div>")
+    table = _fold("Alle KPIs im Vergleich",
+                  '<div class="panel tablewrap"><table class="kpis">' + header
+                  + "".join(body_rows) + "</table></div>",
+                  str(len(body_rows)) + " Kennzahlen")
 
     # Task 4 (review I4): the marker payload belongs on the page that produces
     # the cross-scenario figures -- below the union table, not buried in a

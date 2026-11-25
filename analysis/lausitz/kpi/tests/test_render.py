@@ -547,3 +547,29 @@ def test_maps_drt_vehicle_layer_no_caption_when_marker_absent(tmp_path):
 
     blocks = render_maps.build_blocks(data, uid="m0")
     assert "Frachtexkursionen erscheinen als leere Fahrten" not in blocks["drt"]["html"]
+
+
+def test_notes_and_kpi_table_are_collapsed_by_default(tmp_path):
+    """User 2026-11-25: "Hinweise" and "Alle KPIs" as fold-out lists on all dashboards. The
+    heading sits in the <summary>, so it stays visible and clickable; no `open` attribute."""
+    data = _with_meta_row(_without_meta(render.load_run_data(_build_clean(tmp_path))))
+    html = render.render_kpi_table(data.kpis)
+    assert '<details class="fold"><summary><h2>Hinweise</h2>' in html
+    assert '<details class="fold"><summary><h2>Alle KPIs</h2>' in html
+    assert html.count("</details>") == 2
+    assert "<details open" not in html and 'class="fold" open' not in html
+    # the summary says how much is folded away
+    assert "1 Hinweis</span>" in html
+    assert " Kennzahlen</span>" in html
+
+
+def test_comparison_page_table_and_notes_are_collapsed_too(tmp_path):
+    out = _build_clean(tmp_path)
+    data_a = _without_meta(render.load_run_data(out))
+    data_b = _without_meta(render.load_run_data(out))
+    _with_modular_marker(data_b, source="src")
+    runs = [{"label": "Lauf A", "scenario": "DRT_BASELINE", "data": data_a},
+            {"label": "Lauf B", "scenario": "DRT_MODULAR", "data": data_b}]
+    html = render.render_comparison_page(runs, title="Vergleich")
+    assert '<details class="fold"><summary><h2>Alle KPIs im Vergleich</h2>' in html
+    assert '<details class="fold"><summary><h2>Hinweise</h2>' in html
