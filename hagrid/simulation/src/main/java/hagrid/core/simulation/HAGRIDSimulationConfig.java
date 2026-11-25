@@ -1260,7 +1260,7 @@ public class HAGRIDSimulationConfig {
             }
         }
         this.drtOff = drtOff;
-        this.backgroundTraffic = backgroundTraffic == null ? "" : backgroundTraffic.trim();
+        this.backgroundTraffic = absoluteBackgroundTraffic(backgroundTraffic);
         this.modularDispatch = hagrid.lausitz.modular.ModularDispatchMode.fromKey(modularDispatch).key();
         this.chiGateForm = hagrid.lausitz.shareduse.ChiGateForm.fromKey(chiGateForm).key();
         this.depotLoading = hagrid.lausitz.shareduse.DepotLoading.fromKey(depotLoading).key();
@@ -1749,7 +1749,27 @@ public class HAGRIDSimulationConfig {
         this.freezeLinksPatched = patched;
     }
 
-    /** Key {@code backgroundTraffic}: the C2 output directory, or empty (default, off). */
+    /**
+     * Final review C3: the {@code backgroundTraffic} value resolved once, at parse, to an absolute normalised path
+     * (as {@code RunMetadataWriter} already records it), so every later reader - validation, jsprit profile, DRT
+     * fingerprint, B6 bounds, scenario build, log lines - names one explicit directory. Resolution is against the
+     * JVM working directory, exactly what {@code Path.of(value)} did at each use before, so no input changes; a
+     * relative value therefore still depends on the directory the JVM was started in (prepare and run should get
+     * the same absolute value, as every committed run script passes). Neither the jsprit cache key nor the DRT
+     * fingerprint contains the path string (both hash the files' content and the manifest version), so neither
+     * changes. Absent or blank = "".
+     */
+    public static String absoluteBackgroundTraffic(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        return Path.of(value.trim()).toAbsolutePath().normalize().toString();
+    }
+
+    /**
+     * Key {@code backgroundTraffic}: the C2 output directory as an absolute normalised path
+     * ({@link #absoluteBackgroundTraffic}), or empty (default, off).
+     */
     public String getBackgroundTraffic() {
         return backgroundTraffic;
     }
@@ -2201,12 +2221,16 @@ public class HAGRIDSimulationConfig {
                 checkFile(Path.of(getDrtStopsFile()), "virtual DRT stops (drtStops=virtual)", missing);
             }
             if (isBackgroundTrafficOn()) {
+                int before = missing.size();
                 for (String f : new String[]{hagrid.lausitz.simulation.BackgroundTraffic.NCE_FILE,
                         hagrid.lausitz.simulation.BackgroundTraffic.DAILY_MAX_FILE,
                         hagrid.lausitz.simulation.BackgroundTraffic.JSPRIT_TT_FILE,
                         hagrid.lausitz.simulation.BackgroundTraffic.MANIFEST_FILE}) {
                     checkFile(Path.of(backgroundTraffic).resolve(f), "background traffic (backgroundTraffic) " + f,
                             missing);
+                }
+                if (missing.size() == before) {
+                    missing.addAll(backgroundTrafficContentProblems());
                 }
             }
             checkFile(Path.of(getDrtServiceAreaShapefile()), "DRT service area", missing);
@@ -2266,6 +2290,29 @@ public class HAGRIDSimulationConfig {
             LOGGER.warn("Contents may be overwritten depending on MATSim settings such as OverwriteFileSetting.");
         } else {
             LOGGER.info("Output directory will be created: {}", getOutputDirectory().toAbsolutePath());
+        }
+    }
+
+    /**
+     * Final review C3 (fail early): the checks the run would otherwise make only after the offline jsprit routing
+     * (up to an hour on a cache miss) - the manifest contract ({@code BackgroundTraffic.checkOutput}, which
+     * {@code DrtScenarioBuilder} repeats at scenario build) and, with the service window on, the two travel-time
+     * tables the B6 bounds read ({@code BackgroundTraffic.profileMaxLinkTimes}). Pure reads: a valid output passes
+     * unchanged, an invalid one fails with the same message, only earlier. Without the window the daily-max table
+     * is never read by the run, so it is not parsed here either.
+     *
+     * @return the problems found, empty when none
+     */
+    private List<String> backgroundTrafficContentProblems() {
+        Path dir = Path.of(backgroundTraffic);
+        try {
+            hagrid.lausitz.simulation.BackgroundTraffic.checkOutput(dir);
+            if (isServiceWindowOn()) {
+                hagrid.lausitz.simulation.BackgroundTraffic.profileMaxLinkTimes(dir);
+            }
+            return List.of();
+        } catch (RuntimeException e) {
+            return List.of("Invalid background traffic (backgroundTraffic) " + dir + ": " + e.getMessage());
         }
     }
 

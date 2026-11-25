@@ -385,6 +385,73 @@ class BackgroundTrafficTest {
     }
 
     @Test
+    @DisplayName("final review C3: resolving backgroundTraffic at parse leaves the DRT fingerprint of an absolute path unchanged")
+    void parseResolutionKeepsTheFingerprint(@TempDir Path tmp) throws Exception {
+        System.setProperty("hagrid.pipeline.root", tmp.toAbsolutePath().toString());
+        try {
+            Path bg = backgroundDir(tmp.resolve("bg"), List.of(nce(3600, 0.1)));
+            String raw = bg.toAbsolutePath().toString();   // what every committed run string passes
+            String window = ",drtRequestOpen=18000,drtLastPickup=82800";
+            HAGRIDSimulationConfig cfg = SimulationRunnerUtils.parseScenario(BASE + window + ",backgroundTraffic=" + raw);
+            assertThat(cfg.getBackgroundTraffic()).isEqualTo(raw);
+            Path fp = Path.of(cfg.getDrtInputsFingerprint());
+            Files.createDirectories(fp.getParent());
+            hagrid.lausitz.drt.DrtInputsFingerprint.write(cfg, fp, new ServiceWindow.Bounds(3000.0, 2500.0));
+            java.util.Properties p = new java.util.Properties();
+            try (java.io.Reader r = Files.newBufferedReader(fp)) {
+                p.load(r);
+            }
+            // the entries the fingerprint derived from the RAW string before C3 (Path.of(raw) at each use)
+            assertThat(p.getProperty("backgroundTraffic.bgVersion"))
+                    .isEqualTo(BackgroundTraffic.bgVersionOrAbsent(Path.of(raw)));
+            assertThat(p.getProperty("backgroundTraffic.dailyMaxSha256"))
+                    .isEqualTo(BackgroundTraffic.sha256(Path.of(raw).resolve(BackgroundTraffic.DAILY_MAX_FILE)));
+            assertThat(p.getProperty("backgroundTraffic.jspritTtSha256"))
+                    .isEqualTo(BackgroundTraffic.sha256(Path.of(raw).resolve(BackgroundTraffic.JSPRIT_TT_FILE)));
+            assertThat(p.getProperty("serviceWindow.formula"))
+                    .endsWith("travelTime=" + ReturnReserveCalculator.conservativeFor(raw).label());
+            // the path string itself never enters, so an unnormalised spelling of the same directory matches
+            assertThat(p.values()).noneMatch(v -> v.toString().contains(raw));
+            HAGRIDSimulationConfig unnormalised = SimulationRunnerUtils.parseScenario(BASE + window
+                    + ",backgroundTraffic=" + raw + java.io.File.separator + "." + java.io.File.separator);
+            assertThat(unnormalised.getBackgroundTraffic()).isEqualTo(raw);
+            assertThat(hagrid.lausitz.drt.DrtInputsFingerprint.mismatches(unnormalised, fp)).isEmpty();
+        } finally {
+            System.clearProperty("hagrid.pipeline.root");
+        }
+    }
+
+    @Test
+    @DisplayName("final review C3: validateInputFiles fails on an unusable background output before any jsprit work")
+    void validationChecksTheBackgroundOutputUpFront(@TempDir Path tmp) throws Exception {
+        System.setProperty("hagrid.pipeline.root", tmp.toAbsolutePath().toString());
+        try {
+            Path bg = backgroundDir(tmp.resolve("bg"), List.of(nce(3600, 0.1)));
+            String window = ",drtRequestOpen=18000,drtLastPickup=82800";
+            // a valid output adds no problem (the rest of the inputs are missing in this sandbox)
+            assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario(BASE + window + ",backgroundTraffic=" + bg)
+                    .validateInputFiles()).hasMessageNotContaining("Invalid background traffic");
+            // an unfinished extraction: reported by validation, not after jsprit
+            Files.writeString(bg.resolve(BackgroundTraffic.MANIFEST_FILE),
+                    "{\n \"bg_version\": \"bg-1\",\n \"mode\": \"run\",\n \"status\": \"running\"\n}\n");
+            assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario(BASE + ",backgroundTraffic=" + bg)
+                    .validateInputFiles()).hasMessageContaining("Invalid background traffic")
+                    .hasMessageContaining("status 'running'");
+            Files.writeString(bg.resolve(BackgroundTraffic.MANIFEST_FILE),
+                    "{\n \"bg_version\": \"bg-1\",\n \"mode\": \"run\",\n \"status\": \"ok\"\n}\n");
+            // a broken daily-max table: read by the B6 bounds only with the window on
+            Files.writeString(bg.resolve(BackgroundTraffic.DAILY_MAX_FILE), "# BG_VERSION=bg-1\nwrong;header\n");
+            assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario(BASE + window + ",backgroundTraffic=" + bg)
+                    .validateInputFiles()).hasMessageContaining("Invalid background traffic")
+                    .hasMessageContaining(BackgroundTraffic.DAILY_MAX_FILE);
+            assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario(BASE + ",backgroundTraffic=" + bg)
+                    .validateInputFiles()).hasMessageNotContaining("Invalid background traffic");
+        } finally {
+            System.clearProperty("hagrid.pipeline.root");
+        }
+    }
+
+    @Test
     @DisplayName("ARTIFACT_VERSION bumped for the background reserve (v2-5)")
     void artifactVersionBumped() throws Exception {
         java.lang.reflect.Field f = hagrid.lausitz.drt.DrtInputsFingerprint.class.getDeclaredField("ARTIFACT_VERSION");

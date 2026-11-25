@@ -265,6 +265,26 @@ class CongestedStaticTravelTimeTest {
     }
 
     @Test
+    @DisplayName("final review C3: resolving backgroundTraffic at parse leaves the jsprit cache key of an absolute path unchanged")
+    void parseResolutionKeepsTheJspritKey() throws Exception {
+        Path shp = areaShp();
+        Path dir = c2Output(tmp.resolve("bg"), shp, null, "B_C;120.0;50\n");
+        LmdPreprocessInputs base = JspritCacheKeyTest.stage(tmp.resolve("in")).baseline();
+        String raw = dir.toAbsolutePath().toString();                         // what every committed run string passes
+        String unnormalised = raw + java.io.File.separator + "." + java.io.File.separator;
+        for (String before : List.of(raw, unnormalised)) {
+            String after = hagrid.core.simulation.HAGRIDSimulationConfig.absoluteBackgroundTraffic(before);
+            JspritCacheKey kBefore = JspritCacheKeyTest.key(
+                    base.withBackgroundProfile(CongestedStaticTravelTime.profile(before, shp.toString())));
+            JspritCacheKey kAfter = JspritCacheKeyTest.key(
+                    base.withBackgroundProfile(CongestedStaticTravelTime.profile(after, shp.toString())));
+            assertThat(kAfter.fullHash()).as(before).isEqualTo(kBefore.fullHash());
+            assertThat(kAfter.canonicalText()).isEqualTo(kBefore.canonicalText()).doesNotContain(raw);
+        }
+        assertThat(hagrid.core.simulation.HAGRIDSimulationConfig.absoluteBackgroundTraffic(raw)).isEqualTo(raw);
+    }
+
+    @Test
     @DisplayName("profile(): fails without a service area (no mask), on another area and on a row under min_obs")
     void profileGuards() throws Exception {
         Path shp = areaShp();
