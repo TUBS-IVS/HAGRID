@@ -25,19 +25,33 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 # (auch in PowerShell-Array-Form '-pl', 'hagrid').
 # (?-i) ist Pflicht: -match ist sonst case-insensitiv und der REPO-Ordner heisst HAGRID, womit
 # jeder absolute Pfad (...\GitHub\HAGRID\hagrid\simulation) ein falscher Befund waere.
-$oldStrings = 'parcel-demand-2-matsim-pipeline', 'hagrid-input', 'hagrid\.integrated\.', 'hagrid\.HAGRID',
+$pOldRoot   = 'parcel-demand-2-matsim-pipeline'
+$pOldInput  = 'hagrid-input'
+$pOldRunner = 'hagrid\.HAGRID'
+$pOldSub    = '(?-i)hagrid[\\/](?!simulation|demand|core|hannover|lausitz|\{|2025)'
+$pOldQuote  = '(?-i)[\\/]hagrid["'']'
+$pOldPl     = '-pl(\s+|'',\s*'')hagrid\b'
+$oldStrings = $pOldRoot, $pOldInput, 'hagrid\.integrated\.', $pOldRunner,
               'hagrid\.simulation\.', 'hagrid\.utils\.', 'hagrid\.Hagrid(Paths|Config)',
-              '(?-i)hagrid[\\/](?!simulation|demand|core|hannover|lausitz|\{|2025)',
-              '(?-i)[\\/]hagrid["'']', '-pl(\s+|'',\s*'')hagrid\b'
+              $pOldSub, $pOldQuote, $pOldPl
 # Diese Werkzeuge FUEHREN die alten Namen als Daten mit: die Migrationsskripte lesen den alten
-# Layoutpfad, und die Selbsttests bauen ihre Fixtures daraus. Fuer sie ist ein alter
-# String kein Befund; alle anderen Regeln gelten fuer sie unveraendert weiter.
-# resync-freight.ps1 traegt den Fork-Branchnamen hagrid/2025.0, Test-Installers.ps1 den
-# Fixture-String T:\hagrid\input - beides Daten, kein Modulpfad.
-$oldStringAllowlist = 'migrate-input-layout.ps1', 'migrate-module-layout.ps1', 'Migrate-Common.ps1',
-                      'Test-MigrateInputLayout.ps1', 'Test-MigrateModuleLayout.ps1',
-                      'check-run-scripts.ps1', 'Test-CheckRunScripts.ps1',
-                      'resync-freight.ps1', 'Test-Installers.ps1'
+# Layoutpfad, und die Selbsttests bauen ihre Fixtures daraus. Die Erlaubnis gilt je Datei UND
+# je Muster: ein erlaubtes Skript, das ein weiteres, nicht aufgefuehrtes altes Muster enthaelt,
+# bleibt ein Befund. Alle anderen Regeln gelten unveraendert weiter.
+# resync-freight.ps1 traegt den Fork-Branchnamen hagrid/2025.0 und Migrate-Common.ps1 keinen
+# alten String: beide matchen kein Muster (die 2025-Ausnahme im Unterordner-Muster), also leer.
+# Test-Installers.ps1 traegt den Fixture-String T:\hagrid\input - Daten, kein Modulpfad.
+$oldStringAllowlist = @{
+    'migrate-input-layout.ps1'      = @($pOldRoot, $pOldInput, $pOldSub)
+    'migrate-module-layout.ps1'     = @($pOldSub)
+    'Migrate-Common.ps1'            = @()
+    'Test-MigrateInputLayout.ps1'   = @($pOldRoot, $pOldInput, $pOldSub)
+    'Test-MigrateModuleLayout.ps1'  = @($pOldSub)
+    'check-run-scripts.ps1'         = @($pOldRoot, $pOldInput, $pOldSub, $pOldPl)
+    'Test-CheckRunScripts.ps1'      = @($pOldRoot, $pOldInput, $pOldRunner, $pOldSub, $pOldQuote, $pOldPl)
+    'resync-freight.ps1'            = @()
+    'Test-Installers.ps1'           = @($pOldSub, $pOldQuote)
+}
 # Von SimulationBatGenerator erzeugt und per .gitignore ignoriert: auf einem frischen
 # Checkout gibt es die Datei nicht, eine Referenz darauf ist also statisch nicht pruefbar.
 $generatedScripts = 'hagrid\simulation\run_hagrid_sim.bat'
@@ -116,8 +130,9 @@ foreach ($f in $files) {
     # Werkzeuge unter analysis/common/run-monitoring/** und tools/** starten keinen Lauf;
     # fuer sie gelten die alten Strings und die Skriptreferenzen.
     $isRunScript = $f.FullName.StartsWith($runsRoot, [StringComparison]::OrdinalIgnoreCase)
-    if ($f.Name -notin $oldStringAllowlist) {
-        foreach ($o in $oldStrings) { if ($s -match $o) { $findings.Add("$rel : alter String '$o'") } }
+    $allowedOld = if ($oldStringAllowlist.ContainsKey($f.Name)) { $oldStringAllowlist[$f.Name] } else { @() }
+    foreach ($o in $oldStrings) {
+        if (($o -notin $allowedOld) -and ($s -match $o)) { $findings.Add("$rel : alter String '$o'") }
     }
 
     # cd-Ziel: Batch "cd /d "%~dp0<rel>"" / absolut, PowerShell Set-Location oder
