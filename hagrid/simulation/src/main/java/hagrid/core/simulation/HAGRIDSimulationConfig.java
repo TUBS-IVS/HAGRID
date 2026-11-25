@@ -13,6 +13,8 @@ import org.apache.logging.log4j.Logger;
 
 import hagrid.core.HagridConfig;
 import hagrid.core.HagridPaths;
+import hagrid.hannover.HannoverPaths;
+import hagrid.lausitz.LausitzPaths;
 import hagrid.lausitz.modular.Modular;
 import hagrid.core.util.StudyArea;
 
@@ -37,6 +39,8 @@ public class HAGRIDSimulationConfig {
      * Centralized path manager for all pipeline I/O.
      */
     private final HagridPaths paths;
+    private final HannoverPaths hannoverPaths;
+    private final LausitzPaths lausitzPaths;
 
     /**
      * Scenario concept name, e.g. "basecase" or "policyA".
@@ -1403,10 +1407,12 @@ public class HAGRIDSimulationConfig {
         this.runId = this.tag.isEmpty() ? baseRunId : baseRunId + "_" + this.tag;
         this.paths = new HagridPaths(studyArea);
         this.paths.initializeRun(runId);
+        this.hannoverPaths = new HannoverPaths(this.paths);
+        this.lausitzPaths = new LausitzPaths(this.paths);
 
         // Ensure shared simulation inputs are available in hagrid-output/shared/
         try {
-            this.paths.ensureSharedSimulationInputs();
+            this.hannoverPaths.ensureSharedSimulationInputs();
         } catch (java.io.IOException e) {
             LOGGER.warn("Could not ensure shared simulation inputs: {}", e.getMessage());
         }
@@ -1507,7 +1513,7 @@ public class HAGRIDSimulationConfig {
      * @return freight zone file path
      */
     public Path getFreightZonePath() {
-        return Path.of(paths.zoneShapefile());
+        return Path.of(hannoverPaths.zoneShapefile());
     }
 
     /**
@@ -1517,7 +1523,7 @@ public class HAGRIDSimulationConfig {
      * @return vehicle types file path for this run
      */
     public Path getVehicleTypePath() {
-        return Path.of(paths.vehicleTypesOutput());
+        return Path.of(hannoverPaths.vehicleTypesOutput());
     }
 
     /**
@@ -1526,7 +1532,7 @@ public class HAGRIDSimulationConfig {
      * @return car network file path
      */
     public Path getCarNetworkPath() {
-        return Path.of(paths.networkFiltered());
+        return Path.of(hannoverPaths.networkFiltered());
     }
 
     /**
@@ -1535,7 +1541,7 @@ public class HAGRIDSimulationConfig {
      * @return bike network file path
      */
     public Path getBikeNetworkPath() {
-        return Path.of(paths.cargobikeNetworkFile());
+        return Path.of(hannoverPaths.cargobikeNetworkFile());
     }
 
     /**
@@ -1544,7 +1550,7 @@ public class HAGRIDSimulationConfig {
      * @return network change events file path
      */
     public Path getNetworkChangeEventPath() {
-        return Path.of(paths.networkChangeEvents());
+        return Path.of(hannoverPaths.networkChangeEvents());
     }
 
     /**
@@ -1580,7 +1586,7 @@ public class HAGRIDSimulationConfig {
      * @return merged carriers file path
      */
     public Path getMergedCarrierPath() {
-        return Path.of(paths.carrierPlansCombined());
+        return Path.of(hannoverPaths.carrierPlansCombined());
     }
 
     /**
@@ -1589,7 +1595,7 @@ public class HAGRIDSimulationConfig {
      * @return MATSim config file path
      */
     public Path getConfigPath() {
-        return Path.of(paths.matsimConfigFile());
+        return Path.of(hannoverPaths.matsimConfigFile());
     }
 
     /**
@@ -2052,7 +2058,7 @@ public class HAGRIDSimulationConfig {
      * @return DRT service area shapefile path
      */
     public String getDrtServiceAreaShapefile() {
-        return paths.drtServiceAreaShapefile();
+        return lausitzPaths.drtServiceAreaShapefile();
     }
 
     /**
@@ -2062,7 +2068,7 @@ public class HAGRIDSimulationConfig {
      * @return Lausitz base config path
      */
     public String getLausitzBaseConfig() {
-        return paths.lausitzBaseConfig();
+        return lausitzPaths.lausitzBaseConfig();
     }
 
     /**
@@ -2071,7 +2077,7 @@ public class HAGRIDSimulationConfig {
      * @return raw Lausitz network path
      */
     public String getLausitzNetworkRaw() {
-        return paths.lausitzNetworkRaw();
+        return lausitzPaths.lausitzNetworkRaw();
     }
 
     /**
@@ -2080,7 +2086,7 @@ public class HAGRIDSimulationConfig {
      * @return raw passenger plans path
      */
     public String getPassengerPlansRaw() {
-        return paths.passengerPlansRaw();
+        return lausitzPaths.passengerPlansRaw();
     }
 
     /**
@@ -2089,7 +2095,7 @@ public class HAGRIDSimulationConfig {
      * @return clipped DRT network path
      */
     public String getDrtNetworkClipped() {
-        return paths.drtNetworkClipped();
+        return lausitzPaths.drtNetworkClipped();
     }
 
     /**
@@ -2098,7 +2104,7 @@ public class HAGRIDSimulationConfig {
      * @return clipped passenger plans path
      */
     public String getPassengerPlansClipped() {
-        return paths.passengerPlansClipped();
+        return lausitzPaths.passengerPlansClipped();
     }
 
     /**
@@ -2107,42 +2113,42 @@ public class HAGRIDSimulationConfig {
      * @return DRT fleet file path
      */
     public String getDrtFleetFile() {
-        return paths.drtFleetFile();
+        return lausitzPaths.drtFleetFile();
     }
 
     /** Virtual DRT stops ({@code drtStops=virtual}), written by the preprocessing. */
     public String getDrtStopsFile() {
-        return paths.drtStopsFile();
+        return lausitzPaths.drtStopsFile();
     }
 
     /** Coverage report of the virtual stops ({@code drtStops=virtual}), written by the preprocessing. */
     public String getDrtStopCoverageReport() {
-        return paths.drtStopCoverageReport();
+        return lausitzPaths.drtStopCoverageReport();
     }
 
     /** Staged native transit schedule (full) before rail-filtering. */
     public String getLausitzTransitScheduleRaw() {
-        return paths.lausitzTransitScheduleRaw();
+        return lausitzPaths.lausitzTransitScheduleRaw();
     }
 
     /** Staged native transit vehicles (full) before rail-filtering. */
     public String getLausitzTransitVehiclesRaw() {
-        return paths.lausitzTransitVehiclesRaw();
+        return lausitzPaths.lausitzTransitVehiclesRaw();
     }
 
     /** Staged native passenger vehicle-types (enables modeVehicleTypesFromVehiclesData). */
     public String getLausitzVehicleTypes() {
-        return paths.lausitzVehicleTypes();
+        return lausitzPaths.lausitzVehicleTypes();
     }
 
     /** Rail-only transit schedule for this run. */
     public String getRailScheduleFiltered() {
-        return paths.railScheduleFiltered();
+        return lausitzPaths.railScheduleFiltered();
     }
 
     /** Transit vehicles referenced by the rail-only schedule. */
     public String getRailTransitVehiclesFiltered() {
-        return paths.railTransitVehiclesFiltered();
+        return lausitzPaths.railTransitVehiclesFiltered();
     }
 
     /**
@@ -2161,32 +2167,32 @@ public class HAGRIDSimulationConfig {
 
     /** Fingerprint of the prepared DRT inputs (written by {@code LausitzDrtPreprocessor}). */
     public String getDrtInputsFingerprint() {
-        return paths.drtInputsFingerprint();
+        return lausitzPaths.drtInputsFingerprint();
     }
 
     /** Provider-tagged synthetic LMD depot CSV (one row per LSP). */
     public String getLmdDepotCsv() {
-        return paths.lmdDepotCsv();
+        return lausitzPaths.lmdDepotCsv();
     }
 
     /** PANDA parcel-demand shapefile staged for the LMD baseline (date-named as exported). */
     public String getLmdDemandShapefile() {
-        return paths.lmdDemandShapefile();
+        return lausitzPaths.lmdDemandShapefile();
     }
 
     /** Lausitz freight van vehicle-types: ct_cep_size_s / _m / _l, all three offered to jsprit. */
     public String getLmdVehicleTypes() {
-        return paths.lmdVehicleTypes();
+        return lausitzPaths.lmdVehicleTypes();
     }
 
     /** Routed LMD carrier plans for this run (jsprit output). */
     public String getLmdCarriersRouted() {
-        return paths.lmdCarriersRouted();
+        return lausitzPaths.lmdCarriersRouted();
     }
 
     /** Machine-local jsprit result cache: hagrid-output/shared/jsprit-cache/. */
     public Path getJspritCacheDir() {
-        return paths.jspritCacheDir();
+        return lausitzPaths.jspritCacheDir();
     }
 
     // === VALIDATION ===

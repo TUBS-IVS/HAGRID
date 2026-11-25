@@ -21,6 +21,7 @@ import org.locationtech.jts.geom.MultiPoint;
 import org.locationtech.jts.geom.MultiPolygon;
 import org.locationtech.jts.geom.Point;
 
+import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
 import hagrid.core.util.GeoUtils;
 import hagrid.core.util.SameSizeKMeans;
@@ -527,14 +528,14 @@ public class DemandProcessor implements Runnable {
         }
 
         // Create output directory if it doesn't exist
-        File outputDir = hagridConfig.io().clusteringDir().toFile();
+        File outputDir = new HannoverPaths(hagridConfig.io()).clusteringDir().toFile();
         if (!outputDir.exists()) {
             outputDir.mkdirs();
         }
 
         // Save chart to a file:
         try {
-            String chartPath = hagridConfig.io().clusteringDir().resolve(fileName).toString();
+            String chartPath = new HannoverPaths(hagridConfig.io()).clusteringDir().resolve(fileName).toString();
             BitmapEncoder.saveBitmap(chart, chartPath, BitmapEncoder.BitmapFormat.PNG);
             LOGGER.info("Chart saved: {}", chartPath);
         } catch (IOException e) {

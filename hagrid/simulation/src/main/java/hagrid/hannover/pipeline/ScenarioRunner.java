@@ -36,6 +36,7 @@ import org.apache.logging.log4j.Logger;
 import com.google.inject.Guice;
 import com.google.inject.Injector;
 
+import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
 import hagrid.core.util.StudyArea;
 import hagrid.hannover.HagridModule;
@@ -207,7 +208,7 @@ public final class ScenarioRunner {
 
 		// Create output directories for this run
 		try {
-			hagridConfig.io().createOutputDirectories();
+			new HannoverPaths(hagridConfig.io()).createOutputDirectories();
 		} catch (Exception e) {
 			LOGGER.warn("Could not create output directories: {}", e.getMessage());
 		}

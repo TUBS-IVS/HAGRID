@@ -1,6 +1,8 @@
 package hagrid.core;
 
 import hagrid.core.util.StudyArea;
+import hagrid.hannover.HannoverPaths;
+import hagrid.lausitz.LausitzPaths;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -18,7 +20,9 @@ import static org.assertj.core.api.Assumptions.assumeThat;
  * Pins the resolved path of every public path accessor, for both study areas, as literal
  * strings (separators normalised to '/'). Written against the undivided {@code HagridPaths}
  * before the split into core root detection + {@code HannoverPaths} + {@code LausitzPaths}
- * (code-hygiene wave, handover point 4); the expected values must never change with it.
+ * (code-hygiene wave, handover point 4); the expected values must never change with it. After
+ * the split only the receiver of each accessor changed ({@code p} core, {@code h} Hannover,
+ * {@code l} Lausitz), never an expected literal.
  */
 @DisplayName("Path pinning: every accessor resolves to the same path before and after the split")
 class PathPinningTest {
@@ -31,6 +35,8 @@ class PathPinningTest {
     }
 
     private static Map<String, Supplier<Object>> accessors(HagridPaths p) {
+        HannoverPaths h = new HannoverPaths(p);
+        LausitzPaths l = new LausitzPaths(p);
         Map<String, Supplier<Object>> m = new LinkedHashMap<>();
         // core: inputs
         m.put("inputBase", p::inputBase);
@@ -65,46 +71,46 @@ class PathPinningTest {
         m.put("matsimRunDir-rel", () -> p.matsimOutputBase().relativize(p.matsimRunDir()));
         m.put("matsimRunDir(it)-rel", () -> p.matsimOutputBase().relativize(p.matsimRunDir(250, 100)));
         // Hannover-specific
-        m.put("geodataDir", p::geodataDir);
-        m.put("cargobikeNetworkFile", p::cargobikeNetworkFile);
-        m.put("zoneShapefile", p::zoneShapefile);
-        m.put("matsimConfigFile", p::matsimConfigFile);
-        m.put("sharedZonesDir", p::sharedZonesDir);
-        m.put("sharedNetworkChangeEvents", p::sharedNetworkChangeEvents);
-        m.put("networkChangeEvents", p::networkChangeEvents);
-        m.put("deliveryCarriersUnrouted", p::deliveryCarriersUnrouted);
-        m.put("deliveryCarriersMerged", p::deliveryCarriersMerged);
-        m.put("supplyCarriersUnrouted", p::supplyCarriersUnrouted);
-        m.put("supplyCarriersSplitUnrouted", p::supplyCarriersSplitUnrouted);
-        m.put("carrierPlansCombined", p::carrierPlansCombined);
-        m.put("vehicleTypesOutput", p::vehicleTypesOutput);
-        m.put("networkFiltered", p::networkFiltered);
-        m.put("routingMetrics", p::routingMetrics);
-        m.put("routingStatus", p::routingStatus);
-        m.put("clusteringDir", p::clusteringDir);
-        m.put("scenarioSummary", p::scenarioSummary);
-        m.put("carrierRoutingCsv", p::carrierRoutingCsv);
+        m.put("geodataDir", h::geodataDir);
+        m.put("cargobikeNetworkFile", h::cargobikeNetworkFile);
+        m.put("zoneShapefile", h::zoneShapefile);
+        m.put("matsimConfigFile", h::matsimConfigFile);
+        m.put("sharedZonesDir", h::sharedZonesDir);
+        m.put("sharedNetworkChangeEvents", h::sharedNetworkChangeEvents);
+        m.put("networkChangeEvents", h::networkChangeEvents);
+        m.put("deliveryCarriersUnrouted", h::deliveryCarriersUnrouted);
+        m.put("deliveryCarriersMerged", h::deliveryCarriersMerged);
+        m.put("supplyCarriersUnrouted", h::supplyCarriersUnrouted);
+        m.put("supplyCarriersSplitUnrouted", h::supplyCarriersSplitUnrouted);
+        m.put("carrierPlansCombined", h::carrierPlansCombined);
+        m.put("vehicleTypesOutput", h::vehicleTypesOutput);
+        m.put("networkFiltered", h::networkFiltered);
+        m.put("routingMetrics", h::routingMetrics);
+        m.put("routingStatus", h::routingStatus);
+        m.put("clusteringDir", h::clusteringDir);
+        m.put("scenarioSummary", h::scenarioSummary);
+        m.put("carrierRoutingCsv", h::carrierRoutingCsv);
         // Lausitz-specific
-        m.put("jspritCacheDir", p::jspritCacheDir);
-        m.put("lmdCarriersRouted", p::lmdCarriersRouted);
-        m.put("drtServiceAreaShapefile", p::drtServiceAreaShapefile);
-        m.put("lausitzNetworkRaw", p::lausitzNetworkRaw);
-        m.put("passengerPlansRaw", p::passengerPlansRaw);
-        m.put("lausitzBaseConfig", p::lausitzBaseConfig);
-        m.put("lausitzTransitScheduleRaw", p::lausitzTransitScheduleRaw);
-        m.put("lausitzTransitVehiclesRaw", p::lausitzTransitVehiclesRaw);
-        m.put("lausitzVehicleTypes", p::lausitzVehicleTypes);
-        m.put("lmdDepotCsv", p::lmdDepotCsv);
-        m.put("lmdDemandShapefile", p::lmdDemandShapefile);
-        m.put("lmdVehicleTypes", p::lmdVehicleTypes);
-        m.put("drtNetworkClipped", p::drtNetworkClipped);
-        m.put("passengerPlansClipped", p::passengerPlansClipped);
-        m.put("drtFleetFile", p::drtFleetFile);
-        m.put("drtInputsFingerprint", p::drtInputsFingerprint);
-        m.put("drtStopsFile", p::drtStopsFile);
-        m.put("drtStopCoverageReport", p::drtStopCoverageReport);
-        m.put("railScheduleFiltered", p::railScheduleFiltered);
-        m.put("railTransitVehiclesFiltered", p::railTransitVehiclesFiltered);
+        m.put("jspritCacheDir", l::jspritCacheDir);
+        m.put("lmdCarriersRouted", l::lmdCarriersRouted);
+        m.put("drtServiceAreaShapefile", l::drtServiceAreaShapefile);
+        m.put("lausitzNetworkRaw", l::lausitzNetworkRaw);
+        m.put("passengerPlansRaw", l::passengerPlansRaw);
+        m.put("lausitzBaseConfig", l::lausitzBaseConfig);
+        m.put("lausitzTransitScheduleRaw", l::lausitzTransitScheduleRaw);
+        m.put("lausitzTransitVehiclesRaw", l::lausitzTransitVehiclesRaw);
+        m.put("lausitzVehicleTypes", l::lausitzVehicleTypes);
+        m.put("lmdDepotCsv", l::lmdDepotCsv);
+        m.put("lmdDemandShapefile", l::lmdDemandShapefile);
+        m.put("lmdVehicleTypes", l::lmdVehicleTypes);
+        m.put("drtNetworkClipped", l::drtNetworkClipped);
+        m.put("passengerPlansClipped", l::passengerPlansClipped);
+        m.put("drtFleetFile", l::drtFleetFile);
+        m.put("drtInputsFingerprint", l::drtInputsFingerprint);
+        m.put("drtStopsFile", l::drtStopsFile);
+        m.put("drtStopCoverageReport", l::drtStopCoverageReport);
+        m.put("railScheduleFiltered", l::railScheduleFiltered);
+        m.put("railTransitVehiclesFiltered", l::railTransitVehiclesFiltered);
         return m;
     }
 

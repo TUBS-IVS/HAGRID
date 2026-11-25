@@ -17,6 +17,7 @@ import org.matsim.freight.carriers.CarrierVehicleTypeReader;
 import org.matsim.freight.carriers.CarrierVehicleTypeWriter;
 import org.matsim.freight.carriers.CarrierVehicleTypes;
 
+import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
 import hagrid.core.util.GeoUtils;
 import hagrid.core.util.Hub;
@@ -58,7 +59,7 @@ public class LogisticsDataProcessor implements Runnable {
             LOGGER.info("Reading logistics data...");
 
             // Read geodata — path resolved from centralized HagridPaths
-            String geoDataPath = hagridConfig.io().geodataDir().resolve("Region Hannover.shp").toString();
+            String geoDataPath = new HannoverPaths(hagridConfig.io()).geodataDir().resolve("Region Hannover.shp").toString();
             LOGGER.info("Reading geodata of Hanover Region from: {}", geoDataPath);
             Collection<SimpleFeature> hanoverGeoData = GeoFileReader.getAllFeatures(geoDataPath);
 

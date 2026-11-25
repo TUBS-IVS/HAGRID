@@ -12,6 +12,7 @@ import org.matsim.core.network.NetworkUtils;
 import org.matsim.core.network.algorithms.NetworkCleaner;
 import org.matsim.core.network.algorithms.TransportModeNetworkFilter;
 import org.matsim.core.network.io.MatsimNetworkReader;
+import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
 import hagrid.core.util.Region;
 
@@ -101,7 +102,7 @@ public class NetworkProcessor implements Runnable {
                 }
             }
 
-            String output = hagridConfig.io().networkFiltered();
+            String output = new HannoverPaths(hagridConfig.io()).networkFiltered();
             new NetworkWriter(carFilteredNetwork).write(output);
             LOGGER.info("Written: {}", output);
 
