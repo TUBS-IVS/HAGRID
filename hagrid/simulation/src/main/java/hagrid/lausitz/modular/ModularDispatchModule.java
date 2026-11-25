@@ -474,6 +474,13 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
                 bindModal(OptimizerRebindGuard.class).toProvider(modalProvider(getter ->
                         new OptimizerRebindGuard(getter.getModal(DrtOptimizer.class), getMode())))
                         .asEagerSingleton();
+
+                // Final review (B8b Minor 2): WARN once when rebalancingDepotZones is on and a yard lies in no
+                // rebalancing zone. QSim scope on purpose: every controller-scope singleton (the zone systems
+                // included) exists by then, so the check builds nothing and creates no id; it binds no
+                // optimizer component and never throws.
+                bindModal(YardZoneCheck.class).toProvider(modalProvider(getter ->
+                        new YardZoneCheck(getter, tours, yardZoneChecked))).asEagerSingleton();
             }
         });
     }
@@ -499,6 +506,45 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
      * pass — see the upgrader note in the class javadoc; {@code ModularEndToEndTest} is what covers
      * that. Nor does it check install ORDER, which for these QSim keys does not decide the winner.</p>
      */
+    /** Set once the yard-zone check has run (QSim injectors are rebuilt every iteration; one check per run). */
+    private final java.util.concurrent.atomic.AtomicBoolean yardZoneChecked =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * Final review (B8b Minor 2): with {@code rebalancingDepotZones} on (the map entry
+     * {@link hagrid.lausitz.drt.RebalancingDepotZones#ZONE_SYSTEM} is bound), logs a WARN for the tour yards
+     * ({@link ModularFreightTour#depotLink()}) that lie in no zone of the extended zone system
+     * ({@link hagrid.lausitz.drt.RebalancingDepotZones#yardsOutsideZones}). Key off: nothing is looked up. Runs at
+     * the first QSim only; a failure of the check is logged, never thrown - it is a diagnostic.
+     */
+    static final class YardZoneCheck {
+        <M extends java.lang.annotation.Annotation> YardZoneCheck(
+                org.matsim.core.modal.ModalProviders.InstanceGetter<M> getter, List<ModularFreightTour> tours,
+                java.util.concurrent.atomic.AtomicBoolean done) {
+            if (!done.compareAndSet(false, true)) {
+                return;
+            }
+            try {
+                java.util.Map<String, com.google.inject.Provider<org.matsim.contrib.common.zones.ZoneSystem>> zones =
+                        getter.getModal(new com.google.inject.TypeLiteral<java.util.Map<String,
+                                com.google.inject.Provider<org.matsim.contrib.common.zones.ZoneSystem>>>() {});
+                com.google.inject.Provider<org.matsim.contrib.common.zones.ZoneSystem> depotZones =
+                        zones.get(hagrid.lausitz.drt.RebalancingDepotZones.ZONE_SYSTEM);
+                if (depotZones == null) {
+                    return;   // key off
+                }
+                java.util.List<org.matsim.api.core.v01.Id<Link>> yards = new java.util.ArrayList<>();
+                tours.forEach(t -> yards.add(t.depotLink()));
+                hagrid.lausitz.drt.RebalancingDepotZones.yardsOutsideZones(depotZones.get(),
+                        getter.getModal(Network.class), yards);
+            } catch (RuntimeException e) {
+                org.apache.logging.log4j.LogManager.getLogger(ModularDispatchModule.class).warn(
+                        "rebalancingDepotZones: could not check the 1d yards against the rebalancing zones ({})",
+                        e.toString());
+            }
+        }
+    }
+
     static final class OptimizerRebindGuard {
         OptimizerRebindGuard(DrtOptimizer inEffect, String mode) {
             if (!(inEffect instanceof ModularOptimizer)) {

@@ -648,8 +648,8 @@ public final class DrtConfigComposer {
                                       double demandEstimationPeriod,
                                       DrtFareSettings fares,
                                       ServiceWindow window) {
-        installModules(controler, depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod, fares, window,
-                false);
+        installModulesWithDepotZones(controler, depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod,
+                fares, window, false);
     }
 
     /**
@@ -657,24 +657,28 @@ public final class DrtConfigComposer {
      * (fleet start) link to the rebalancing zones ({@link RebalancingDepotZones}), in every arm (1c and 1d resolve
      * the zones and the strategy bound by {@link ReturnToDepotRebalancingModule}); false (default) = the state
      * before the key.
+     *
+     * <p>Own name, not an {@code installModules} overload (final review, B8b Minor 3): before B8b an 8-arg call
+     * ending in {@code (window, boolean)} meant "record ticks"; with both boolean-tailed methods named
+     * {@code installModules}, a stale call would have compiled with the other meaning.
      */
-    public static void installModules(Controler controler,
-                                      java.util.List<org.matsim.api.core.v01.Coord> depotCoords,
-                                      double returnStart,
-                                      double perDepotCapacity,
-                                      double demandEstimationPeriod,
-                                      DrtFareSettings fares,
-                                      ServiceWindow window,
-                                      boolean rebalancingDepotZones) {
-        installModules(controler, depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod, fares, window,
-                true, rebalancingDepotZones);
+    public static void installModulesWithDepotZones(Controler controler,
+                                                    java.util.List<org.matsim.api.core.v01.Coord> depotCoords,
+                                                    double returnStart,
+                                                    double perDepotCapacity,
+                                                    double demandEstimationPeriod,
+                                                    DrtFareSettings fares,
+                                                    ServiceWindow window,
+                                                    boolean rebalancingDepotZones) {
+        installModulesRecordingTicks(controler, depotCoords, returnStart, perDepotCapacity, demandEstimationPeriod,
+                fares, window, true, rebalancingDepotZones);
     }
 
     /**
      * Test seam (task B8): {@code recordRebalancingTicks=false} is the binding as before the tick recorder;
-     * {@code rebalancingDepotZones} as in the public overload.
+     * {@code rebalancingDepotZones} as in {@link #installModulesWithDepotZones}.
      */
-    static void installModules(Controler controler,
+    static void installModulesRecordingTicks(Controler controler,
                                java.util.List<org.matsim.api.core.v01.Coord> depotCoords,
                                double returnStart,
                                double perDepotCapacity,

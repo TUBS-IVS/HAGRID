@@ -79,6 +79,7 @@ public final class SimulationRunnerUtils {
     public static void initLogging() {
         if (System.getProperty(LOG_DIR_PROPERTY) == null) {
             Path intendedLogDir = null;
+            String intendedText = null;   // what the folder was meant to be, also when Path.of itself throws
             try {
                 // Only the compile-time constants are read here (javac inlines them, so HagridPaths is
                 // not class-initialised): HagridPaths has a static Logger, and no Log4j2 Logger may
@@ -86,6 +87,8 @@ public final class SimulationRunnerUtils {
                 // HagridPaths.resolveMatsimOutputBase: property beats env, blank = unset.
                 String outRoot = System.getProperty(HagridPaths.OUTPUT_ROOT_PROPERTY);
                 if (outRoot == null || outRoot.isBlank()) outRoot = System.getenv(HagridPaths.OUTPUT_ROOT_ENV);
+                intendedText = (outRoot == null || outRoot.isBlank()) ? "hagrid-matsim-output/logs"
+                        : outRoot.strip() + "/logs";
                 intendedLogDir = (outRoot == null || outRoot.isBlank())
                         ? Path.of("hagrid-matsim-output", "logs")
                         : Path.of(outRoot.strip(), "logs");
@@ -94,7 +97,8 @@ public final class SimulationRunnerUtils {
             } catch (Exception e) {
                 // No logger is usable yet (Log4j2 must not be initialised before hagrid.log.dir is set),
                 // so report on stderr; log4j2.xml's default folder then applies.
-                System.err.println("HAGRID: cannot create log folder " + intendedLogDir
+                System.err.println("HAGRID: cannot create log folder "
+                        + (intendedLogDir != null ? intendedLogDir : "'" + intendedText + "'")
                         + " (" + e + "); falling back to the log4j2.xml default");
             }
         }
@@ -933,7 +937,7 @@ public final class SimulationRunnerUtils {
             double perDepotCapacity = Math.ceil((double) cfg.getFleetSize() / Math.max(1, depots.size()));
             // Fares (drtFare / drtFareBSurchargeEur / parcelFareExempt): the defaults keep the
             // native PtAndDrtFareModule binding untouched.
-            hagrid.lausitz.drt.DrtConfigComposer.installModules(controler, depots,
+            hagrid.lausitz.drt.DrtConfigComposer.installModulesWithDepotZones(controler, depots,
                     window.homingStart(), perDepotCapacity,
                     hagrid.lausitz.drt.DrtConfigComposer.DEMAND_ESTIMATION_PERIOD_S,
                     hagrid.lausitz.drt.fare.DrtFareSettings.of(cfg), window, cfg.isRebalancingDepotZones());
@@ -1374,10 +1378,12 @@ public final class SimulationRunnerUtils {
                              when it pushes a passenger already in the schedule (picked up or not)
                              past that passenger's own maxRideDuration (planned dropoff minus
                              planned or actual pickup). drt 2025.0 checks the bound only for the
-                             request being inserted. Parcels (1c) are not capped; 1d freight
-                             vehicles take no passengers anyway. Run-time only.
+                             request being inserted. Parcels (1c) are not capped. 1d: a vehicle
+                             with an unperformed freight task is no insertion candidate
+                             (ModularEntryFactory lockout), so no insertion reaches a freight
+                             tour; the cap acts on its passenger insertions. Run-time only.
                              Rejected on non-DRT concepts and with drtOff
-              freight       true/false (default true) \u2014 drt_baseline: run the LMD carriers next
+              freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular
               kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard
                              (analysis/lausitz/kpi/build_kpis.py) after the run

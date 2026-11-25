@@ -137,6 +137,32 @@ public final class RebalancingDepotZones {
         return cells;
     }
 
+    /**
+     * Final review (B8b Minor 2): the 1d yard links ({@code ModularFreightTour.depotLink()}) that lie in no zone of
+     * {@code zones} (the rebalancing zone system in effect, {@link #rebalancingZones}), logged as one WARN. The key
+     * adds only the cells of the fleet start links; a 1d yard in another cell outside the service area would keep
+     * the old problem (its idle capsules are never relocated). Diagnostic only: it builds no zone system, binds
+     * nothing and changes nothing. A yard that is a link of {@code network} (the zone system's network) lies in a
+     * cell the grid already visited at construction, so the lookup creates no new zone id.
+     *
+     * @return the yard links outside every zone (empty when all are covered), in input order
+     */
+    public static Set<Id<Link>> yardsOutsideZones(ZoneSystem zones, Network network,
+                                                  Collection<Id<Link>> yardLinks) {
+        Set<Id<Link>> outside = new LinkedHashSet<>();
+        for (Id<Link> yard : yardLinks) {
+            if (!network.getLinks().containsKey(yard) || zones.getZoneForLinkId(yard).isEmpty()) {
+                outside.add(yard);
+            }
+        }
+        if (!outside.isEmpty()) {
+            LOG.warn("rebalancingDepotZones: {} of {} 1d yard links lie in no rebalancing zone (the key adds only the"
+                            + " cells of the fleet start links): {} - idle capsules there are never relocated",
+                    outside.size(), new LinkedHashSet<>(yardLinks).size(), outside);
+        }
+        return outside;
+    }
+
     /** Logs which cells the key adds (cells holding a depot link that MATSim's filter rejects). */
     static void logAddedCells(Network network, double cellSize, Predicate<Zone> areaFilter,
                               Collection<Id<Link>> depotLinks, ZoneSystem extended) {

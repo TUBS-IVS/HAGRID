@@ -369,7 +369,7 @@ class RebalancingTickRecorderEndToEndTest {
         }
 
         Controler controler = new Controler(scenario);
-        DrtConfigComposer.installModules(controler, depots, window.homingStart(), 2.0,
+        DrtConfigComposer.installModulesRecordingTicks(controler, depots, window.homingStart(), 2.0,
                 DrtConfigComposer.DEMAND_ESTIMATION_PERIOD_S, DrtFareSettings.NATIVE, window, record, depotZones);
         DrtConfigComposer.installServiceWindow(config, controler::addOverridingModule, window);
         controler.run();

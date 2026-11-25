@@ -203,7 +203,7 @@ class SharedUseRebalTest {
         // equal the config's demand-estimation period (== the pax-only estimator's timeBinSize), else
         // ZonalDemandEstimator#getExpectedDemand's estimationPeriod==timeBinSize precondition fails.
         if (depotZones) {
-            DrtConfigComposer.installModules(controler,
+            DrtConfigComposer.installModulesWithDepotZones(controler,
                     List.of(new Coord(500, 500)), /*returnStart*/ 18 * 3600.0,
                     /*perDepotCapacity*/ 4, /*demandEstimationPeriod*/ 1800.0,
                     hagrid.lausitz.drt.fare.DrtFareSettings.NATIVE, hagrid.lausitz.drt.ServiceWindow.OFF, true);
