@@ -5502,10 +5502,17 @@ weiter, hier nur die Messwerte, die nirgends sonst standen.
   0,5–2,5 (Audit MOD-01).
 - **LMD-Jitter:** `s` = 15 min ist in v2 explizit zugeordnet (B11), ohne Verhaltensänderung
   (Carrier-Datei bytegleich).
-- **1d-Testcode:** behoben (Code-Hygiene H4): Die Erhaltungsprüfung nimmt jetzt einen `record`
+- **1d-Testcode:** behoben (Code-Hygiene H4, `7cc623b`): Die Erhaltungsprüfung nimmt jetzt einen `record`
   (`ModularKpiHandler.ConservationCounters`, Aufbau nur über benannte Setter) und nennt im Fehlerlog
   jeden Zähler mit Wert; gemeinsame 1d-Fixtures in `ModularTestFixtures`, `fixtureLink()` einheitlich.
-- **ArbZG-Parameter:** `max_daily_working_hours_legal` in `cost_parameters.csv` steht auf `SET` (User-Entscheidung 2026-11-25, Code-Hygiene H5): Konvention festgeschrieben (Stunden bepreist, mind. zwei Fahrer je Fahrzeug, freier Wechsel ohne Mindestschicht und ohne bezahlte Übergabe), kein Schichtmodell; Wert 10 h und alle KPI unverändert, die KPI-Schicht verzweigt nicht auf `status`.
+- **ArbZG-Parameter:** `max_daily_working_hours_legal` in `cost_parameters.csv` steht auf `SET` (User-Entscheidung 2026-11-25, Code-Hygiene H5, `6d542d1`; die übrigen H5-Commits `e70d821`, `6f76e5d` betreffen nur Startskripte und ihre Prüfung): Konvention festgeschrieben (Stunden bepreist, mind. zwei Fahrer je Fahrzeug, freier Wechsel ohne Mindestschicht und ohne bezahlte Übergabe), kein Schichtmodell; Wert 10 h und alle KPI unverändert, die KPI-Schicht verzweigt nicht auf `status`.
+- **Hauptlog-Ort (Code-Hygiene H1, `2af6833`):** Das Hauptlog folgt jetzt `-Dhagrid.log.dir` bzw.
+  `HAGRID_OUTPUT_ROOT`; scheitert das Anlegen des Ordners, steht das mit Pfad und Ursache auf stderr.
+  Mit nur `HAGRID_OUTPUT_ROOT` (ohne `-Dhagrid.log.dir`) landet es unter `<root>/logs`; alle
+  Startskripte setzen das `-D`-Flag. **Das Hauptlog `hagrid-output\logs\run_hagrid.log` wird über
+  Läufe hinweg fortgeschrieben, nicht je Lauf neu angelegt** (HS-Smokes: 70 MB); Zeilen eines Laufs
+  über die Run-Id herausfiltern, die Datei bei Bedarf von Hand rotieren. Die Logs im Laufordner
+  (`logfile.log`, `logfileWarningsErrors.log`) sind davon unberührt.
 
 ### 2.81 Lausitz-Modell v2: Lesart, Kennzeichnung, Quellen
 
@@ -5552,8 +5559,10 @@ nicht gemergt. Spec `docs/superpowers/specs/2026-11-17-lausitz-v2-update-design.
 - **Zahlen (L1, it.250):** 3.556 Tarif-A-Buchungen = reine DRT-Wege, 3,16 €/Fahrt. Tarif A trägt
   praktisch die ganze DRT-Halbierung (§2.99): Spike gegen L1 +106 Fahrten, innerhalb des Bodens.
   _Überholt mit beiden Schaltern an: §2.107 (Nachfrage +20–27 %, die Aussage trägt so nicht mehr)._
-- Die KPI-Quelle `fare_revenue_drt_or_intermodal_native` sagt noch „nicht trennbar“. Unter Tarif A
-  trägt dieser Zweck nur die DRT+ÖV-Wege (L1: 554). Kein Wert betroffen, Text veraltet.
+- Die KPI-Quelle `fare_revenue_drt_or_intermodal_native` sagte bis zur Fix-Welle „nicht trennbar“.
+  Unter Tarif A trägt dieser Zweck nur die DRT+ÖV-Wege (L1: 554); seit `8d341a1` sagt der
+  Quelltext das auf Tarif-A-Läufen (sonst weiter „nicht trennbar“). Kein Wert betroffen, gilt beim
+  nächsten KPI-Neubau.
 
 ### 2.84 v2-Baustein Modelltreue zu matsim-lausitz (Audit DRT-02/03/04)
 
@@ -5751,8 +5760,9 @@ jeder v1/v2-Vergleich muss sie nennen.**
   Pkw-Link < 4,17 m friert.
 - **Änderung:** 279 Pkw-Links beim Laden auf die Mindestlänge aus der Bedingung + 5 cm verlängert
   (für 6,25 m/s: 6,30 m), zusammen +300,9 m; 51 Links werden dadurch 1 s langsamer. 3 reine
-  ÖV-Links bleiben unverändert. Liste als Laufausgabe `freeze_links_patched.csv`; geht in den
-  jsprit-Cache-Schlüssel und den DRT-Fingerprint.
+  ÖV-Links bleiben unverändert. Liste als Laufausgabe `freeze_links_patched.csv`. In den
+  jsprit-Cache-Schlüssel und den DRT-Fingerprint geht der Regelschlüssel (`FreezeLinks.Rule.key()`
+  bzw. `fingerprintValue`), nicht die Liste.
 - **v1-Läufe trugen die ~116-Fz/h-Decke** auf den benutzten Einfrier-Links in allen finalen
   Iterationen (65 % der Lücken auf `-259887377#1` bei 31–33 s), auch wenn der Stillstand ab ~it.20
   verschwand.
@@ -5796,7 +5806,8 @@ User-Entscheidung C4 = A (2026-11-20).
 
 ### 2.98 v2-jsprit: feste, staubereinigte Fahrzeiten; Retimer-Prüfung; keine Umplanung im Lauf
 
-`trägt` · über `backgroundTraffic` (Baseline und 1d; 1c hat keine LMD-jsprit-Planung). Ergänzt
+`trägt` · feste Fahrzeiten über `backgroundTraffic` (Baseline und 1d; 1c hat keine
+LMD-jsprit-Planung); die Retimer-Prüfung läuft **unabhängig vom Schalter** (siehe unten). Ergänzt
 §2.77.
 - **Entscheidung (User 18.11., Variante B):** jsprit plant auf einer festen Fahrzeit je Link im
   Gebiet (Mittel aller Kfz-Durchfahrten der VSP-Events mit Eintritt 07:30–21:00, nie schneller als
@@ -5809,7 +5820,12 @@ User-Entscheidung C4 = A (2026-11-20).
   erst in der Simulation.
 - **Retimer:** Nach Verschiebung und Neuroutung prüft der Code Routendeckel, Fahrzeugende 21:00 und
   Service-Fenster und sucht sonst in 300-s-Schritten eine zulässige Abfahrt (Abbruch, wenn keine).
-  C8 und L1: 0 Reparaturen, 0 Abbrüche.
+  C8 und L1: 0 Reparaturen, 0 Abbrüche. **Die Prüfung hängt nicht an `backgroundTraffic`:** Sie läuft
+  bei jeder jsprit-Routung der Baseline-Variante (Vans), auch in Aus-Läufen und im eigenständigen
+  `LMD_BASELINE` (`LmdTourRetimer.validateAndRepair` in
+  `LausitzFreightPreprocessor.routeWithDurationCap`); 1d hat keinen Retimer. Die Aus-Identität
+  (C8 Phase 2) hält, weil dort 0 Reparaturen anfielen. Ein Neulauf mit v1-Config und anderer Ziehung
+  kann repariert werden oder abbrechen, wo v1 eine überlange Tour behalten hätte.
 - **Bewusst Freifluss:** nur `ModularTourScheduler.minimumChainDurationS` (untere Schranke der
   1d-Kettendauer, so gewollt; Freifluss-Zwilling `ModularTourScheduler.java:132`). Die Kette selbst
   routet der Scheduler mit der modalen DVRP-Reisezeitschätzung (`ModularTourScheduler.java:146`,
@@ -5820,11 +5836,11 @@ User-Entscheidung C4 = A (2026-11-20).
 
 ### 2.99 Verständnisläufe L1/L2/L3 (v2, je ein Seed): Zahlen, Rauschboden, Confounder
 
-`Zahlen überholt` · Zahlen aus L1–L3 (beide Schalter `rebalancingDepotZones`/`drtEnforceRideCap`
-aus); Stand mit Schaltern: §2.107. Inhalt unten unverändert.
-
 `trägt` (Richtung, Größenordnung) · `vorläufig` (Einzelseeds). Läufe auf dem Sim, je 250 It.,
 Seed 1337, alle v2-Schalter an:
+
+`Zahlen überholt` · Zahlen aus L1–L3 (beide Schalter `rebalancingDepotZones`/`drtEnforceRideCap`
+aus); Stand mit Schaltern: §2.107. Inhalt unten unverändert.
 
 | Lauf | Arm | Flotte | Ordner | Commit |
 |---|---|---|---|---|
@@ -5869,11 +5885,11 @@ größere Flotte).
 
 ### 2.100 Fahrleistungsanteile: was die „5,2 %“ sind, und die v2-Werte
 
-`Zahlen überholt` · v2-Zahlen aus L1–L3 (beide Schalter aus); Stand mit Schaltern (Anteile, Paare
-1c/1d gegen Baseline): §2.107. Definitionen unten gelten weiter, Inhalt unverändert.
-
 `trägt` · Definitionen für Paper und Pitch. Quelle: Events it.250 (`entered link` × Länge) und
 Plateau-KPIs; Prüfsummen gegen `drt_vehicle_stats` und `pkm_modestats` exakt.
+
+`Zahlen überholt` · v2-Zahlen aus L1–L3 (beide Schalter aus); Stand mit Schaltern (Anteile, Paare
+1c/1d gegen Baseline): §2.107. Definitionen unten gelten weiter, Inhalt unverändert.
 - **Die „5,2 %“ (CL27, „dedicated LMD vehicles accounted for only 5.2 % of total vehicle mileage“)
   sind LMD / (DRT + LMD) Flotten-km**, kein Anteil an der gesamten Fahrleistung. CIRP27 archiviert
   `lmd_km_share` = 0,0517 (S1 f120, n = 5).
@@ -5955,11 +5971,11 @@ des Sim, ~1 von 8 Läufen) und lief unverändert neu.
 
 ### 2.104 Flottengröße v2: überdimensioniert, nicht neu bemessen
 
-`Zahlen überholt` · Zahlen aus L1–L3 (beide Schalter aus); Stand mit Schaltern: §2.107 und die
-Kernaussagen am Ende dieses Abschnitts. Inhalt sonst unverändert.
-
 `vorläufig` · Limitation (User 2026-11-24: Variante A jetzt; Flottenraster/Rekalibrierung später,
 wenn das Grundmodell fertig ist).
+
+`Zahlen überholt` · Zahlen aus L1–L3 (beide Schalter aus); Stand mit Schaltern: §2.107 und die
+Kernaussagen am Ende dieses Abschnitts. Inhalt sonst unverändert.
 - Die Flotten sind die v1-Betriebspunkte (f120/f140/f130), bemessen auf v1-Nachfrage (~9.200
   Fahrten). Bei v2-Nachfrage (~4.100) stehen in L1 zur Spitze 51,5 Fz im Fahrgastbetrieb gegen
   63,8 im Leerlauf (1.790 Leer-Fz-h/Tag).
@@ -5971,7 +5987,7 @@ wenn das Grundmodell fertig ist).
     5.077,3); Spitze 65,6 Fz im Fahrgastbetrieb um 15:10 bei 54,4 leer, Minimum leer 08–18 h 42,9;
     1.600,9 Leer-Fz-h/Tag.
   - „Die Fracht findet immer ein freies Fahrzeug (1d)“ **gilt weiter**, mit halber Reserve: Budget
-    bindet nie, Minimum leer 07–12 h 15,3 statt 32,3 (C28).
+    bindet nie, Minimum leer 07–12 h 15,3 statt 32,3 (L3r-Bericht C28).
   - „1c: bis zu 127 von 140“ **überholt**: 133,5 von 140 um 08:00, Minimum leer 6,5 (L2r-Bericht
     C23); „überdimensioniert“ gilt für 1c nur noch nachmittags (Fahrgastspitze 64,9 um 15:45).
 
@@ -6016,20 +6032,21 @@ in L1r–L3r an. Umsetzung von §2.87 (User 2026-11-24, B8b = A).
   Kernkapazität, nicht zu Spreetal-Kapazität. Fahrgastfahrten mit Start oder Ziel in den Zonen
   77/78/87, Wartezeit-Mittel: L1r 430 → 514 s (n 68 → 52), L2r 449 → 627 s (n 41 → 33), L3r 472 →
   583 s (n 50 → 58). Eine Iteration, kleines n, kein Boden.
-- **1d-Nebenwirkung (C27):** Die freigesetzten Spreetal-Fahrzeuge stehen zum Release 07:16 im Kern
+- **1d-Nebenwirkung (L3r-Bericht C27):** Die freigesetzten Spreetal-Fahrzeuge stehen zum Release 07:16 im Kern
   und fahren 11 der 54 Kapseltouren (L3: 2), davon 8 der 13 an hoy_nord. Touren ohne Anfahrt 8 → 2;
   Anfahrt 165,0 → 187,5 km (+22,5 km, +13,6 %), beladen und Rückfahrt unverändert. Zustellung
   unberührt: 6.052/6.052, letzte Tour fertig 10:55:38, erster Stopp je Tour Median +7 s. Bei vier
   der sechs Touren mit neuer Anfahrt (nicht Spreetal) ist die Ursache (mehr Morgennachfrage oder
   B8b) nicht trennbar.
 
-**Limitation C21 (1c): Das Spreetal-Paketdepot verliert seine Fahrzeuge**
+**Limitation C21 (L2r-Bericht; 1c): Das Spreetal-Paketdepot verliert seine Fahrzeuge**
 
 `Limitation` · User 2026-11-25, Variante A: B8b bleibt, kein Mindestbestand in Spreetal; kein Neulauf.
 - **Befund (L2r gegen L2, it.250):** Keines der 27 Spreetal-Paketsegmente wird von
   Spreetal-Fahrzeugen abgeholt (L2: 20), weil B8b sie 05:30–06:30 umsetzt. Abholverzug Mittel
   396 → 4.234 s, max 975 → 29.209 s; 17 von 27 verspätet, 10 um mehr als 1 h; größte Verspätung
-  gegen `latestPickupTime` 28.009 s (**7,8 h**; `parcel_spreetal_652`, angefragt 09:30, eingeplant
+  gegen `latestPickupTime` 28.009 s (**7,8 h** Verspätung gegen die Frist, nicht der Abholverzug:
+  der größte Abholverzug ist 29.209 s = 8,1 h; `parcel_spreetal_652`, angefragt 09:30, eingeplant
   17:20). Letzte Abholung 09:52 → 17:37, letzte Zustellung 12:05 → 17:48. Die Segmente warten
   uneingeplant mit je einer χ-Bewertung (L2: 9–14): Kandidatenmangel, keine χ-Schleife; der Schritt
   in der Kandidatensuche ist erschlossen, nicht im Code verfolgt.
@@ -6075,7 +6092,7 @@ L1r–L3r an. Umsetzung von §2.93 (User 2026-11-24, Variante B).
 | realisiert über Schranke | 1.119 (27,2 %) → 64 (1,26 %) | 1.051 (26,3 %) → 65 (1,34 %) | 1.111 (27,8 %) → 64 (1,27 %) |
 | davon > 60 s / > 300 s | 967 / 534 → 1 / 0 | 912 / 431 → 0 / 0 | 946 / 488 → 1 / 0 |
 | größte Überschreitung | +1.133,4 → +64,9 s | +1.154,8 → +51,3 s | +1.096,1 → +62,8 s |
-| bei Einplanung über Schranke | 22 → 24 | 31 → 36 (max +541 s, C24) | 37 → 27 |
+| bei Einplanung über Schranke | 22 → 24 | 31 → 36 (max +541 s, L2r-Bericht C24) | 37 → 27 |
 | Fahrten > 2 × ungeteilte Fahrzeit | 921 → 39 | 839 → 41 | 919 → 34 |
 | über oberem Befragungsquartil, alle Klassen | 26,1 → 6,4 % | 26,0 → 6,0 % | 27,0 → 6,5 % |
 | dto., 10-min-Klasse | 25,9 → 10,1 % | 23,7 → 9,7 % | 28,5 → 11,2 % |
@@ -6100,7 +6117,7 @@ L1r–L3r an. Umsetzung von §2.93 (User 2026-11-24, Variante B).
   gegen 5.366 (+9,4 %; ohne Spreetal +15,1 %), Wiederholungen +11,4 %; im vollen Lauf mit +20 %
   Fahrgästen konfundiert. Die Verteilung „kleinster erreichbarer Umweg je Segment“ enthält damit
   auch schrankenunzulässige Kandidaten; 1c-Vergleiche an/aus sind dort nicht gleichartig. **In 1d
-  (C29)** gibt es keinen χ-Zähler, und von der Schranke abgelehnte Einfügungen werden nirgends
+  (L3r-Bericht C29)** gibt es keinen χ-Zähler, und von der Schranke abgelehnte Einfügungen werden nirgends
   geloggt; Stellvertreter sind nur Ablehnungen und das Wartezeitprofil.
 - **Lesehinweis C24:** `ride_over_cap_share_scheduled` enthält in 1c die Paket-Haltezeit. Das
   Scheduled-Event setzt `pickupTime` auf den Stoppbeginn; steigt ein Fahrgast an einem Halt mit
@@ -6135,7 +6152,7 @@ schwach, der ÖV-Boden (v1-Anteil 0,5 %) nicht repräsentativ.
 
 | Kennzahl | Basis | L1r Baseline f120 | L2r 1c f140 | L3r 1d f130 |
 |---|---|---|---|---|
-| Flotten-km DRT (+ LMD) | Plateau (LMD fester Plan) | 34.453,8 | 34.397,0 | 33.196,5 |
+| Flotten-km DRT (+ LMD) | Plateau (DRT) + fester Plan (LMD) | 34.453,8 | 34.397,0 | 33.196,5 |
 | DRT-Fz-km | Plateau | 31.851,4 | 34.397,0 | 33.196,5 |
 | LMD-Van-km | it.250 (fester Plan) | 2.602,4 | 0 | 0 |
 | Fahrgast-DRT-Fahrten | Plateau | 5.077,3 | 4.821,7 | 5.069,8 |
@@ -6183,7 +6200,7 @@ schwach, der ÖV-Boden (v1-Anteil 0,5 %) nicht repräsentativ.
   die Spreetal-Fahrzeuge in 1c schon vorher Pakete fuhren. km je Leistung (Fahrgastfahrten + Pakete)
   weiter +2,2 % (alt +6,2 %). **Weder als Einsparung noch als Mehrfahrleistung darstellen:** Die
   gleichen Flotten-km kommen aus weniger Fahrgästen, nicht aus billigerer Fracht. Ein Seed je Arm.
-- **1d gegen Baseline: Vorzeichen hält, Größe −30 %, am Rand des Bodens (C26).** Frachtseite
+- **1d gegen Baseline: Vorzeichen hält, Größe −30 %, am Rand des Bodens (L3r-Bericht C26).** Frachtseite
   unverändert: 0,37 × Van-km (alt 0,36 ×), −1.642,6 km (alt −1.665). Geändert hat sich die
   Fahrgastseite: L3 trug 3,0 % weniger Fahrgastfahrten als L1, L3r gleich viele wie L1r (−7,6;
   −0,15 %, z −0,1); Fz-km mit Fahrgast an Bord +372,0 (alt −760); Rebalancing + Heimfahrt −61,3 km
@@ -6219,7 +6236,7 @@ schwach, der ÖV-Boden (v1-Anteil 0,5 %) nicht repräsentativ.
   Zonen schlechter; Ursache nicht trennbar. L1r: Kern und Umland besser (−0,46 / −0,34 min); L2r:
   Umland flach (−0,05 min).
 - Alle Fahrzeuge enden am eigenen Depot-Link, Restweg 0 km; Plateau-CV der Fahrten 0,13 / 0,19 /
-  0,16 %. L2r it.0: einmalig 1 Segment (9 Pakete) verfallen (C25), ab it.1 sauber.
+  0,16 %. L2r it.0: einmalig 1 Segment (9 Pakete) verfallen (L2r-Bericht C25), ab it.1 sauber.
 
 **Confounder:** wie §2.99, dazu beide neuen Schalter gleichzeitig. Mechanistisch zurechenbar sind
 nur die Schranken-Größen (§2.106) und die Spreetal-Leerstunden (§2.105); Wartezeit, Nachfrage,

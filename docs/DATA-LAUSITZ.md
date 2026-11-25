@@ -48,7 +48,7 @@ cp ~/Documents/GitHub/matsim-lausitz/input/v2024.2/lausitz-v2024.2-vehicle-types
 
 ## Notes
 
-- The `lausitzBaseConfig()` getter in `HagridPaths.java` resolves
+- The `lausitzBaseConfig()` getter in `LausitzPaths.java` (`hagrid.lausitz`) resolves
   `hagrid/simulation/input/lausitz/config/lausitz-v2024.2-100pct.config.xml` under the study-area-scoped
   `inputBase`.
 - The staged files must never be committed to the repository.
