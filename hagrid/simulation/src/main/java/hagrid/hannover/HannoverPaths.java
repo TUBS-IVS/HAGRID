@@ -18,6 +18,10 @@ import java.nio.file.StandardCopyOption;
  * <p>The input file names the core {@code HagridConfig} derives (network, vehicle types, hubs,
  * parcel lockers, demand shapefile, routed carriers) stay in {@link HagridPaths}, because core
  * may not reference this package.</p>
+ *
+ * <p>Not Hannover-only in use: {@code HAGRIDSimulationConfig} calls
+ * {@link #ensureSharedSimulationInputs()} for every run, Lausitz included, so removing that call
+ * "because Lausitz does not need it" is a behaviour change, not a cleanup.</p>
  */
 public final class HannoverPaths {
 

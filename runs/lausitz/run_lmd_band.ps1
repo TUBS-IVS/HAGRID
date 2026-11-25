@@ -31,7 +31,7 @@
 #
 # The run TAG carries the level so output directories preserve which input produced them.
 #
-# HagridPaths.lmdDemandShapefile() is hard-wired to one path, so the active level
+# LausitzPaths.lmdDemandShapefile() is hard-wired to one path, so the active level
 # is copied into place before each run. The level is carried in the run TAG, so
 # the output directory name preserves which input produced it.
 #

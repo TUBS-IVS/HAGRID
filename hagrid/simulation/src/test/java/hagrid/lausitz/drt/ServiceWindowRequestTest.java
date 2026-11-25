@@ -213,7 +213,7 @@ class ServiceWindowRequestTest {
         Facility a = FacilitiesUtils.wrapLinkAndCoord(link("dep"), new Coord(-50, 0));
         Facility b = FacilitiesUtils.wrapLinkAndCoord(link("go"), new Coord(6000, 0));
         assertThat(guard.calcRoute(DefaultRoutingRequest.withoutAttributes(a, b, T_0459, null)))
-                .as("a null here becomes a silent walk fallback counted as a drt trip").isNotNull();
+                .as("a null here becomes a silent walk fallback (routing mode drt, main_mode walk in output_trips)").isNotNull();
     }
 
     // ---- fixtures ---------------------------------------------------------------------------

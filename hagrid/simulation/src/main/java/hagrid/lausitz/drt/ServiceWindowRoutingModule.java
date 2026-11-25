@@ -20,8 +20,10 @@ import java.util.List;
  * {@link ServiceWindowRequestValidator}.
  *
  * <p>A main-mode drt trip (activity to activity) is routed as natively: a {@code null} there would make
- * {@code TripRouter} insert a walk leg that keeps routing mode drt - a silent walk fallback that the
- * trip statistics count as a drt trip. Mode choice keeps main-mode drt inside the window instead
+ * {@code TripRouter} insert a walk leg that keeps routing mode drt - a silent walk fallback: the plan
+ * still says drt, but {@code output_trips} labels the trip main_mode walk, so it hides among the walk
+ * trips (the KPI layer counts it apart as {@code pax_walk_fallback_trips}). Mode choice keeps main-mode
+ * drt inside the window instead
  * ({@link ServiceWindowPlanStrategy}).
  */
 public final class ServiceWindowRoutingModule implements RoutingModule {

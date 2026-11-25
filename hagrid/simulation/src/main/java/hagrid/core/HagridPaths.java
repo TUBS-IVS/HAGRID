@@ -29,13 +29,15 @@ import java.nio.file.Paths;
  * │       └── vehicles/                    Vehicle type definitions
  * │
  * ├── hagrid-output/                       Pipeline results
- * │   ├── shared/                          Shared simulation inputs (same for ALL runs)
+ * │   ├── shared/                          Shared simulation inputs (same for ALL runs);
+ * │   │                                    the file names below belong to HannoverPaths
  * │   │   ├── sim-config.xml               MATSim base configuration
  * │   │   ├── cargobike_network.xml.gz     Cargobike network
  * │   │   ├── network_change_events.xml.gz Time-dependent network change events
  * │   │   └── zones/                       Freight zone shapefile (all parts)
  * │   │
- * │   └── {RUN_ID}/                        Run-specific results
+ * │   └── {RUN_ID}/                        Run-specific results (folders: this class; the
+ * │       │                                Hannover file names in them: HannoverPaths)
  * │       ├── carriers/                    {RUN_ID}_delivery/supply_carriers_*.xml
  * │       ├── vehicles/                    {RUN_ID}_vehicle_types.xml
  * │       ├── network/                     {RUN_ID}_network_filtered.xml.gz

@@ -63,10 +63,13 @@ public class HagridConfig {
     /**
      * The simulation concepts. Naming convention (code-hygiene wave 2026-11-25):
      * <ul>
-     *   <li>The constant names are the start-string vocabulary ({@code concept=drt_modular}), the
-     *       run-id prefix ({@code LMD_BASELINE_13052025_TAG}) and the {@code scenario} field of
-     *       {@code run_metadata.json}. They are frozen: renaming one would invalidate start strings
-     *       and run folders.</li>
+     *   <li>The constant names are the start-string vocabulary ({@code concept=drt_modular}). On the
+     *       Lausitz path the run-id prefix ({@code LMD_BASELINE_13052025_TAG}), the {@code scenario}
+     *       field of {@code run_metadata.json} and the fingerprint {@code concept} are built from the
+     *       upper-cased start string, not from {@link Enum#name()}; only the Hannover run id uses
+     *       {@code scenario.name()}. The two coincide for every valid start string. The names are
+     *       frozen because renaming one would invalidate start strings (and, on Hannover, run
+     *       folders).</li>
      *   <li>A concept string becomes a constant only via {@link #parse} / {@link #tryParse}
      *       (case-insensitive), never via an inline {@code valueOf(concept.toUpperCase())}.</li>
      *   <li>A group of concepts is asked for with an {@code is<Group>()} predicate
