@@ -7,8 +7,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -89,6 +93,57 @@ class SimulationRunnerUtilsLoggingTest {
         SimulationRunnerUtils.pointLogDirAt(run);
 
         assertThat(System.getProperty(PROP)).isEqualTo(run.toAbsolutePath().toString());
+    }
+
+    // --------------------------------------------------- main log location (H1)
+
+    /** Child-JVM entry: the same order as HAGRIDSimulationRunner (initLogging first, then log). */
+    public static final class LogProbeMain {
+        public static void main(String[] args) {
+            SimulationRunnerUtils.initLogging();
+            SimulationRunnerUtils.printStartBanner();
+        }
+    }
+
+    @Test
+    @DisplayName("the main log lands under hagrid.output.root/logs, not in the working directory")
+    void mainLogHonoursOutputRoot(@TempDir Path tmp) throws Exception {
+        Path root = tmp.resolve("root");
+        Path cwd = Files.createDirectories(tmp.resolve("cwd"));
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        // classpath goes through an @argfile: the surefire classpath exceeds the Windows command-line limit
+        Path argFile = tmp.resolve("java.args");
+        Files.writeString(argFile, "-cp \"" + System.getProperty("java.class.path").replace("\\", "\\\\") + "\"\n");
+        Process p = new ProcessBuilder(java, "@" + argFile,
+                "-Dhagrid.output.root=" + root, LogProbeMain.class.getName())
+                .directory(cwd.toFile()).redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+        assertThat(p.waitFor(120, TimeUnit.SECONDS)).isTrue();
+
+        assertThat(root.resolve("logs").resolve("hagrid.log")).isRegularFile();
+        assertThat(cwd.resolve("hagrid-output")).doesNotExist();
+    }
+
+    @Test
+    @DisplayName("a log folder that cannot be created is reported on stderr with path and cause")
+    void uncreatableLogDirIsReported(@TempDir Path tmp) throws Exception {
+        Path blocker = Files.writeString(tmp.resolve("blocker"), "x");
+        String savedRoot = System.getProperty("hagrid.output.root");
+        PrintStream oldErr = System.err;
+        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+        System.clearProperty(PROP);
+        System.setProperty("hagrid.output.root", blocker.resolve("sub").toString());
+        System.setErr(new PrintStream(buf, true));
+        try {
+            SimulationRunnerUtils.initLogging();
+        } finally {
+            System.setErr(oldErr);
+            if (savedRoot == null) System.clearProperty("hagrid.output.root");
+            else System.setProperty("hagrid.output.root", savedRoot);
+        }
+        String err = buf.toString();
+        assertThat(err).contains(blocker.resolve("sub").resolve("logs").toString());
+        assertThat(System.getProperty(PROP)).isNull();
     }
 
     // --------------------------------------------------------------- concept typo
