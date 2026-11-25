@@ -363,3 +363,114 @@ def test_min_count_idle_vehicles_is_not_rendered():
             if "minCountIdleVehicles" in p.read_text(encoding="utf-8")]
     assert hits == []
     assert list(KPI_DIR.glob("render*.py"))      # positive control: the glob sees files
+
+
+# Vehicle-km by use class (dashboard package part 2, 2026-11-25) ------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+
+def _geo(lengths_m):
+    return {k: SimpleNamespace(length_m=float(v)) for k, v in lengths_m.items()}
+
+
+_KM_SEQ = {"drt_1": [(0.0, 100.0, "DRIVE"), (100.0, 160.0, "STOP"),       # to the parcel pickup
+                     (160.0, 400.0, "DRIVE"), (400.0, 460.0, "STOP"),     # parcel aboard, dropped
+                     (460.0, 500.0, "STAY"),
+                     (500.0, 700.0, "DRIVE"), (700.0, 760.0, "STOP"),     # to the passenger pickup
+                     (760.0, 900.0, "DRIVE"), (900.0, 960.0, "STOP"),     # passenger aboard
+                     (960.0, 1100.0, "REBALANCE"), (1100.0, 1200.0, "HOMING")]}
+_KM_BOARD = [("drt_1", "parcel_7", 160.0, 400.0), ("drt_1", "p1", 760.0, 900.0)]
+_KM_PATH = {"drt_1": [("l_a", 0, 0, 10.0), ("l_b", 0, 1, 200.0), ("l_c", 0, 0, 550.0),
+                      ("l_d", 1, 0, 800.0), ("l_e", 0, 0, 1000.0), ("l_f", 0, 0, 1150.0),
+                      ("l_unknown", 0, 0, 1160.0)]}
+_KM_GEO = {"l_a": 1000, "l_b": 2000, "l_c": 500, "l_d": 1500, "l_e": 700, "l_f": 300}
+
+
+def test_km_by_use_books_each_link_by_who_is_aboard_and_where_it_is_heading(tmp_path):
+    """Loaded km by occupancy, empty km by the pickup they lead to. A link without
+    geometry is skipped, like in veh_km."""
+    km = sp.km_by_use(_recon(_KM_SEQ, 1200.0), _cache(tmp_path, _KM_BOARD),
+                      _KM_PATH, _geo(_KM_GEO))
+    assert km["empty_to_parcel"] == pytest.approx(1.0)
+    assert km["parcel_only"] == pytest.approx(2.0)
+    assert km["empty_to_passenger"] == pytest.approx(0.5)
+    assert km["passenger"] == pytest.approx(1.5)
+    assert km["rebalancing"] == pytest.approx(0.7)
+    assert km["homing"] == pytest.approx(0.3)
+    assert km["mixed"] + km["freight_task"] + km["empty_other"] == pytest.approx(0.0)
+    assert sum(km.values()) == pytest.approx(6.0)        # classes are exclusive
+
+
+def test_km_with_passenger_and_parcel_aboard_is_its_own_class(tmp_path):
+    seq = {"drt_1": [(0.0, 100.0, "DRIVE"), (100.0, 160.0, "STOP"), (160.0, 600.0, "DRIVE"),
+                     (600.0, 660.0, "STOP")]}
+    board = [("drt_1", "parcel_1", 160.0, 600.0), ("drt_1", "p1", 160.0, 600.0)]
+    km = sp.km_by_use(_recon(seq, 700.0), _cache(tmp_path, board),
+                      {"drt_1": [("l_b", 1, 1, 300.0)]}, _geo({"l_b": 4000}))
+    assert km["mixed"] == pytest.approx(4.0)
+    assert km["passenger"] == km["parcel_only"] == 0.0
+
+
+def test_parcel_km_on_the_way_to_a_passenger_stay_parcel_km(tmp_path):
+    """The HOUR profile books this drive as `passenger` (approach to a passenger pickup
+    wins). The km classes go by occupancy, as METHODS-LOG 2.100 does: the first cut by hour
+    category read 4.9 % freight share on v1 1c s1337 where the log has 5.8 %."""
+    seq = {"drt_1": [(0.0, 100.0, "DRIVE"), (100.0, 160.0, "STOP"),      # parcel boards at 160
+                     (160.0, 500.0, "DRIVE"), (500.0, 560.0, "STOP")]}   # passenger boards at 560
+    board = [("drt_1", "parcel_1", 160.0, 900.0), ("drt_1", "p1", 560.0, 900.0)]
+    km = sp.km_by_use(_recon(seq, 1000.0), _cache(tmp_path, board),
+                      {"drt_1": [("l_b", 0, 1, 300.0)]}, _geo({"l_b": 3000}))
+    assert km["parcel_only"] == pytest.approx(3.0)
+    assert km["passenger"] == km["empty_to_passenger"] == 0.0
+
+
+def test_modular_freight_tasks_are_freight_km(tmp_path):
+    """1d carries no parcel persons; its freight km are the Modular freight tasks (approach to
+    the tour depot, loaded tour, return)."""
+    seq = {"drt_1": [(0.0, 300.0, "FREIGHT_DRIVE"), (300.0, 400.0, "FREIGHT_STOP"),
+                     (400.0, 700.0, "DRIVE"), (700.0, 760.0, "STOP")]}
+    km = sp.km_by_use(_recon(seq, 1000.0), _cache(tmp_path, [("drt_1", "p1", 760.0, 900.0)]),
+                      {"drt_1": [("l_a", 0, 0, 100.0), ("l_c", 0, 0, 500.0)]},
+                      _geo({"l_a": 2500, "l_c": 800}))
+    assert km["freight_task"] == pytest.approx(2.5)
+    assert km["empty_to_passenger"] == pytest.approx(0.8)
+
+
+def _by_name(rows):
+    return {r["kpi_name"]: r for r in rows}
+
+
+_KM = {"passenger": 20.0, "mixed": 2.0, "parcel_only": 3.0, "freight_task": 0.0,
+       "empty_to_parcel": 1.0, "empty_to_passenger": 4.0, "rebalancing": 0.7, "homing": 0.3,
+       "empty_other": 0.0}
+
+
+def test_km_rows_scale_the_event_km_to_the_authoritative_drt_total():
+    """The event reconstruction runs about 2 % below drt_vehicle_stats (v1 b120rgs: 49.190
+    against 50.312 km). The class rows stay raw event km; the freight km and the share are
+    scaled to the authoritative total, so a one-fleet share equals the event ratio."""
+    r = _by_name(sp.km_rows(_KM, drt_total_km=40.0))          # event sum 31 km
+    assert r["vehicle_km_parcel_only"]["value"] == pytest.approx(3.0)
+    assert r["vehicle_km_empty_to_parcel"]["value"] == pytest.approx(1.0)
+    assert r["fleet_km_freight"]["value"] == pytest.approx(4.0 * 40.0 / 31.0)
+    assert r["fleet_km_freight_share"]["value"] == pytest.approx(4.0 / 31.0)
+    assert r["fleet_km_freight_share_incl_mixed"]["value"] == pytest.approx(6.0 / 31.0)
+    assert "1.2903" in r["fleet_km_freight"]["source"]         # the factor is on record
+
+
+def test_km_rows_without_the_authoritative_total_fall_back_to_the_event_km():
+    r = _by_name(sp.km_rows(_KM))
+    assert r["fleet_km_freight"]["value"] == pytest.approx(4.0)
+    assert r["fleet_km_freight_share"]["value"] == pytest.approx(4.0 / 31.0)
+    assert "event km" in r["fleet_km_freight_share"]["source"]
+
+
+def test_km_rows_two_fleet_arm_counts_the_vans_as_freight():
+    """Baseline L1 (2026-11-23): 25.217,9 DRT km (drt_vehicle_stats) + 2.602,4 van km gives
+    9,35 % (METHODS-LOG 2.100)."""
+    km = dict(_KM, parcel_only=0.0, mixed=0.0, empty_to_parcel=0.0)
+    r = _by_name(sp.km_rows(km, lmd_km=2602.4, drt_total_km=25217.9))
+    assert r["fleet_km_freight"]["value"] == pytest.approx(2602.4)
+    assert r["fleet_km_freight_share"]["value"] == pytest.approx(0.0935, abs=5e-5)
+    assert "van" in r["fleet_km_freight_share"]["source"].lower()

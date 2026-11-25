@@ -93,6 +93,8 @@ COVERAGE = {
     # --- service_peak (events) ----------------------------------------------------------
     "service_peak_vehicles": _F, "service_peak_time_s": _F,
     "vehicle_hours_overtime": _F, "vehicle_hours_mixed_diag": _F,
+    "fleet_km_freight": _F,
+    "fleet_km_freight_share": _F, "fleet_km_freight_share_incl_mixed": _F,
     # --- revenue (personMoney events) ---------------------------------------------------
     "fare_revenue_drt_fare_a": _F, "fare_revenue_drt_surcharge_b": _F,
     "fare_revenue_drt_or_intermodal_native": _F, "fare_revenue_pt_and_feeder": _F,
@@ -181,6 +183,7 @@ PREFIX_COVERAGE = (
     ("peak_concurrent_swaps_", _F),
     ("chi_detour_", _F),             # shareduse_detour_min.csv, final iteration only
     ("vehicle_hours_", _F),          # service_peak categories (events)
+    ("vehicle_km_", _F),             # service_peak.km_by_use (events x link length)
     ("cost_total_diesel_", _F), ("cost_total_premium_", _F),
 )
 

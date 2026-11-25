@@ -334,6 +334,20 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
     elif drt_cache is not None:
         print("[build] network file absent -> drt_tour_distance/occ_km skipped")  # ASCII
 
+    # Vehicle-km by use class (service_peak.km_by_use) and the freight
+    # share of the fleet km (METHODS-LOG 2.100). Needs the task reconstruction and the
+    # link lengths. Only the Baseline has a separate van fleet (freight_vehicle_km); in
+    # 1c/1d the freight km are a class of the DRT fleet's own km.
+    if (recon is not None and recon["per_veh"] and veh_path_ts is not None
+            and link_geo is not None):
+        lmd_km = next((r["value"] for r in rows if r["kpi_name"] == "freight_vehicle_km"),
+                      None)
+        drt_total_km = next((r["value"] for r in rows
+                             if r["kpi_name"] == "drt_vehicle_km_final_iteration"), None)
+        rows += service_peak.km_rows(
+            service_peak.km_by_use(recon, drt_cache, veh_path_ts, link_geo),
+            lmd_km=lmd_km, drt_total_km=drt_total_km)
+
     # Emissions (EMEP/EEA Tier-3, group "environment") -- pure post-processing,
     # both powertrain arms. Reuses recon + the detailed veh_path from above;
     # the conventional freight arm reads its own TSV.

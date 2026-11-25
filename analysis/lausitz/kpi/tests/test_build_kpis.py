@@ -570,3 +570,20 @@ def test_build_has_no_fallback_rows_when_run_metadata_carries_both_times(tmp_pat
     assert "sim_end_source" not in m
     # the open STAY task is still closed at the sim end: counted, from run_metadata's end
     assert m["open_tasks_closed"][6] == "1"
+
+
+def test_build_writes_the_vehicle_km_by_category_rows(tmp_path):
+    """Dashboard package part 2 (2026-11-25): the km twin of the vehicle hours must reach
+    kpis_long.csv, i.e. be appended before kpi_writer.write_long. mini_events' DRT links
+    are not in the mini network, so the values are 0 -- this pins the wiring, the values
+    are pinned in test_service_peak."""
+    d = _make_mini_events_run(tmp_path)
+
+    out = build(d, no_events=False, out_dir=tmp_path / "out")
+
+    long_txt = (out / "kpis_long.csv").read_text(encoding="utf-8")
+    for name in ("vehicle_km_passenger", "vehicle_km_mixed", "vehicle_km_parcel_only",
+                 "vehicle_km_freight_task", "vehicle_km_empty_to_parcel",
+                 "vehicle_km_empty_to_passenger", "vehicle_km_rebalancing",
+                 "vehicle_km_homing", "vehicle_km_empty_other", "fleet_km_freight"):
+        assert ";system;" + name + ";" in long_txt, name
