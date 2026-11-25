@@ -587,3 +587,30 @@ def test_build_writes_the_vehicle_km_by_category_rows(tmp_path):
                  "vehicle_km_empty_to_passenger", "vehicle_km_rebalancing",
                  "vehicle_km_homing", "vehicle_km_empty_other", "fleet_km_freight"):
         assert ";system;" + name + ";" in long_txt, name
+
+
+def test_build_writes_the_vehicle_hours_by_use_rows(tmp_path):
+    """2026-11-25: the hour twin of vehicle_km_*; needs the reconstruction only, not the
+    network, so it must be there even when the links have no geometry."""
+    d = _make_mini_events_run(tmp_path)
+
+    out = build(d, no_events=False, out_dir=tmp_path / "out")
+
+    long_txt = (out / "kpis_long.csv").read_text(encoding="utf-8")
+    for name in ("vehicle_hours_use_passenger", "vehicle_hours_use_idle",
+                 "vehicle_hours_use_off_duty", "vehicle_hours_use_empty_to_parcel"):
+        assert ";system;" + name + ";" in long_txt, name
+
+
+def test_corrupt_detour_file_does_not_abort_the_build(tmp_path):
+    """Policy of the chi-detour block: a detour file that exists but cannot be read is
+    flagged (meta/chi_detour_skipped), never fatal. The parcel-deliveries series added on
+    2026-11-25 reads the same file for the segment sizes and must follow that policy."""
+    d = _make_mini_events_run(tmp_path)
+    (d / "MINI.shareduse_detour_min.csv").write_text("not;the;right;columns\n1;2;3;4\n",
+                                                     encoding="utf-8")
+
+    out = build(d, no_events=False, out_dir=tmp_path / "out")
+
+    assert ";meta;chi_detour_skipped;" in (out / "kpis_long.csv").read_text(encoding="utf-8")
+    assert (out / "kpi_timeseries.csv").exists()

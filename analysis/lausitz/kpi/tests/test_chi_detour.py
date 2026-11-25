@@ -197,3 +197,9 @@ def test_run_without_that_metadata_is_not_marked(tmp_path):
     assert "chi_detour_post_fix" not in _long(tmp_path, "RUN")
     (tmp_path / "run_metadata.json").write_text('{"scenario": "DRT_SHAREDUSE"}', encoding="utf-8")
     assert "chi_detour_post_fix" not in _long(tmp_path, "RUN")
+
+
+def test_parcels_by_segment_maps_the_parcel_person_to_its_size(tmp_path):
+    _write(tmp_path, "RUN", "parcel_a;4;5;120.0;delivered", "parcel_b;12;9;300.0;delivered")
+    assert chi_detour.parcels_by_segment(tmp_path, "RUN") == {"parcel_a": 4, "parcel_b": 12}
+    assert chi_detour.parcels_by_segment(tmp_path, "OTHER") == {}

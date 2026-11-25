@@ -207,7 +207,8 @@ def _vehicle(seq, events, window, horizon):
              "_raw": {"pax_on": pax_on, "parcel_on": parcel_on, "pax_task": in_pax_task,
                       "parcel_task": in_parcel_task,
                       "freight_bucket": np.isin(bucket, FREIGHT_BUCKETS),
-                      "rebalance": bucket == "REBALANCE", "homing": bucket == "HOMING"}}
+                      "rebalance": bucket == "REBALANCE", "homing": bucket == "HOMING",
+                      "in_window": in_window}}
     dur = np.diff(b)
     active = passenger | freight | rebalancing | homing
     extras = {"overtime_s": float(dur[active & ~in_window].sum()),
@@ -324,6 +325,67 @@ KM_CLASSES = ("mixed", "passenger", "parcel_only", "freight_task", "empty_to_par
 KM_FREIGHT = ("parcel_only", "freight_task", "empty_to_parcel")
 
 
+def _use_split(raw, sel=slice(None)):
+    """The exclusive use classes over `raw[...][sel]`, first match wins: {class: bool array}
+    for the eight named classes of KM_CLASSES plus `empty_other` for what is left."""
+    pax, parcel = raw["pax_on"][sel], raw["parcel_on"][sel]
+    rest = np.ones(len(pax), bool)
+    out = {}
+    for name, m in (("mixed", pax & parcel), ("passenger", pax), ("parcel_only", parcel),
+                    ("freight_task", raw["freight_bucket"][sel]),
+                    ("empty_to_parcel", raw["parcel_task"][sel]),
+                    ("empty_to_passenger", raw["pax_task"][sel]),
+                    ("rebalancing", raw["rebalance"][sel]),
+                    ("homing", raw["homing"][sel])):
+        out[name] = rest & m
+        rest = rest & ~out[name]
+    out["empty_other"] = rest
+    return out
+
+
+#: Use classes of the fleet's TIME: the km classes, with what is left split by the service
+#: window like in the hour profile.
+HOUR_CLASSES = KM_CLASSES[:-1] + ("idle", "off_duty")
+
+
+def hours_by_use(recon, drt_cache):
+    """Vehicle hours of the DRT fleet by the use classes of `km_by_use`, {class: h} over
+    `HOUR_CLASSES`. Unlike the km, time also passes at stops: `empty_to_parcel` and
+    `empty_to_passenger` hold the approach AND the stop it leads to with nobody aboard
+    (loading at the depot, the delivery dwell after the parcel left, boarding, alighting).
+    Everything else is `idle` inside the vehicle's service window and `off_duty` outside,
+    so the classes sum to vehicles x horizon.
+
+    These are NOT the categories of the hour profile (`vehicle_hours_passenger` etc.): there
+    a drive with passenger and parcel aboard is `passenger`, here it is `mixed`."""
+    horizon = float(recon.get("sim_horizon") or recon["fleet"].get("sim_end_s") or 0.0)
+    windows = recon["fleet"].get("windows") or {}
+    hours = {c: 0.0 for c in HOUR_CLASSES}
+    if horizon <= 0:
+        return hours
+    boardings = read_boardings(drt_cache)
+    for v in recon["per_veh"]:
+        b, masks, _ = _vehicle(recon["per_veh"][v].get("task_seq", []), boardings.get(v, []),
+                               windows.get(v, (0.0, horizon)), horizon)
+        dur = np.diff(b)
+        raw = masks["_raw"]
+        split = _use_split(raw)
+        rest = split.pop("empty_other")
+        for name, m in split.items():
+            hours[name] += float(dur[m].sum()) / 3600.0
+        hours["idle"] += float(dur[rest & raw["in_window"]].sum()) / 3600.0
+        hours["off_duty"] += float(dur[rest & ~raw["in_window"]].sum()) / 3600.0
+    return hours
+
+
+def hours_rows(hours):
+    """KPI rows for `hours_by_use` (group `system`), named `vehicle_hours_use_<class>` to
+    keep them apart from the hour-profile categories `vehicle_hours_<category>`."""
+    src = ("events: task_seq + passenger ids, use class by who is aboard and where the "
+           "vehicle is heading (same classes as vehicle_km_*)")
+    return [row("system", "vehicle_hours_use_" + c, hours[c], "h", src) for c in HOUR_CLASSES]
+
+
 def km_by_use(recon, drt_cache, veh_path_ts, link_geo):
     """Vehicle-km of the DRT fleet by use class, {class: km} over `KM_CLASSES`.
 
@@ -363,19 +425,8 @@ def km_by_use(recon, drt_cache, veh_path_ts, link_geo):
         t = np.array([p[3] for p in path], float)
         length = np.array([link_geo[p[0]].length_m if p[0] in link_geo else 0.0 for p in path])
         seg = np.clip(np.searchsorted(b, t, side="right") - 1, 0, len(b) - 2)
-        raw = masks["_raw"]
-        pax, parcel = raw["pax_on"][seg], raw["parcel_on"][seg]
-        rest = np.ones(len(seg), bool)
-        for name, m in (("mixed", pax & parcel), ("passenger", pax), ("parcel_only", parcel),
-                        ("freight_task", raw["freight_bucket"][seg]),
-                        ("empty_to_parcel", raw["parcel_task"][seg]),
-                        ("empty_to_passenger", raw["pax_task"][seg]),
-                        ("rebalancing", raw["rebalance"][seg]),
-                        ("homing", raw["homing"][seg])):
-            hit = rest & m
-            km[name] += float(length[hit].sum()) / 1000.0
-            rest &= ~hit
-        km["empty_other"] += float(length[rest].sum()) / 1000.0
+        for name, m in _use_split(masks["_raw"], seg).items():
+            km[name] += float(length[m].sum()) / 1000.0
     return km
 
 

@@ -340,6 +340,19 @@ _KM_USE = [("vehicle_km_passenger", "nur Fahrgäste"),
            ("vehicle_km_homing", "Heimfahrt"),
            ("vehicle_km_empty_other", "sonst leer")]
 
+#: Vehicle hours by the classes of the km chart, incl. standing time (service_peak.
+#: hours_by_use). Boards built before these rows exist fall back to _HOURS_USE.
+_HOURS_BY_USE = [("vehicle_hours_use_passenger", "nur Fahrgäste"),
+                 ("vehicle_hours_use_mixed", "Fahrgäste und Pakete"),
+                 ("vehicle_hours_use_parcel_only", "nur Pakete"),
+                 ("vehicle_hours_use_freight_task", "Fracht-Tour"),
+                 ("vehicle_hours_use_empty_to_parcel", "Anfahrt und Halt Paket"),
+                 ("vehicle_hours_use_empty_to_passenger", "Anfahrt und Halt Fahrgast"),
+                 ("vehicle_hours_use_rebalancing", "Rebalancing"),
+                 ("vehicle_hours_use_homing", "Heimfahrt"),
+                 ("vehicle_hours_use_idle", "Leerlauf"),
+                 ("vehicle_hours_use_off_duty", "außer Dienst")]
+
 _HOURS_USE = [("vehicle_hours_passenger", "Fahrgastdienst"),
               ("vehicle_hours_freight", "Frachtdienst"),
               ("vehicle_hours_rebalancing", "Rebalancing"),
@@ -356,26 +369,55 @@ def _nonzero(k, names):
     return out
 
 
-def _pickups_chart(ts, uid):
-    """Parcel segments picked up per hour: the hourly rides including parcel persons minus
-    the passenger rides (both in kpi_timeseries.csv, final iteration)."""
+def _parcel_flow_chart(ts, uid):
+    """Parcel segments per hour, picked up and dropped off (final iteration). Pickups = the
+    hourly rides including parcel persons minus the passenger rides; they mirror the
+    submission window 07:30-10:00 (SharedUse.SUBMIT_FROM_S/TO_S). Drop-offs are the series
+    `parcel_segments_delivered`; a board built before it exists shows the pickups alone."""
     if ts is None or ts.empty or "series" not in ts.columns:
         return None
     hours, total = _series(ts, "drt_rides_incl_parcels")
+    pax = dict(zip(*_series(ts, "drt_rides")))
+    pick = {h: round(max(0.0, t - pax.get(h, 0.0)), 1) for h, t in zip(hours, total)}
+    drop = {h: round(v, 1) for h, v in zip(*_series(ts, "parcel_segments_delivered"))}
+    if not any(pick.values()) and not any(drop.values()):
+        return None
+    opts = {"responsive": True, "maintainAspectRatio": False}
+    if not drop:
+        title = "Paket-Segmente je Stunde (Abholung)"
+        cfg = {"type": "bar",
+               "data": {"labels": [str(h) + ":00" for h in hours],
+                        "datasets": [{"label": title, "__seq": True, "borderRadius": 4,
+                                      "data": [pick[h] for h in hours]}]},
+               "options": dict(opts, plugins={"legend": {"display": False}})}
+        return (title, "c_s_pick_" + uid, cfg, 210)
+    span = sorted(h for h in set(pick) | set(drop) if pick.get(h) or drop.get(h))
+    title = "Paket-Segmente je Stunde: Abholung und Zustellung"
+    cfg = {"type": "bar",
+           "data": {"labels": [str(h) + ":00" for h in span],
+                    "datasets": [{"label": "Abholung", "__slot": 0, "borderRadius": 4,
+                                  "data": [pick.get(h, 0.0) for h in span]},
+                                 {"label": "Zustellung", "__slot": 1, "borderRadius": 4,
+                                  "data": [drop.get(h, 0.0) for h in span]}]},
+           "options": dict(opts, plugins={"legend": {"position": "bottom"}})}
+    return (title, "c_s_pick_" + uid, cfg, 230)
+
+
+def _parcels_delivered_chart(ts, uid):
+    """Parcels dropped off per hour -- the counterpart of the LMD tab's parcels per hour."""
+    if ts is None or ts.empty or "series" not in ts.columns:
+        return None
+    hours, vals = _series(ts, "parcels_delivered")
     if not hours:
         return None
-    pax = dict(zip(*_series(ts, "drt_rides")))
-    vals = [round(max(0.0, t - pax.get(h, 0.0)), 1) for h, t in zip(hours, total)]
-    if not any(vals):
-        return None
-    title = "Paket-Segmente je Stunde (Abholung)"
+    title = "Zugestellte Pakete je Stunde"
     cfg = {"type": "bar",
            "data": {"labels": [str(h) + ":00" for h in hours],
                     "datasets": [{"label": title, "__seq": True, "borderRadius": 4,
-                                  "data": vals}]},
+                                  "data": [round(v, 1) for v in vals]}]},
            "options": {"responsive": True, "maintainAspectRatio": False,
                        "plugins": {"legend": {"display": False}}}}
-    return (title, "c_s_pick_" + uid, cfg, 210)
+    return (title, "c_s_pdel_" + uid, cfg, 210)
 
 
 def _district_chart(k, uid):
@@ -394,13 +436,15 @@ def _district_chart(k, uid):
 
 
 def _fleet_charts(k, ts, uid):
-    km, hours = _nonzero(k, _KM_USE), _nonzero(k, _HOURS_USE)
+    km = _nonzero(k, _KM_USE)
+    hours = _nonzero(k, _HOURS_BY_USE) or _nonzero(k, _HOURS_USE)
     return [
         _bar("Fahrleistung nach Nutzung [km]", "c_s_km_" + uid, km, horizontal=True)
         if km else None,
         _bar("Fahrzeugstunden nach Nutzung [h]", "c_s_vh_" + uid, hours, horizontal=True)
         if hours else None,
-        _pickups_chart(ts, uid),
+        _parcel_flow_chart(ts, uid),
+        _parcels_delivered_chart(ts, uid),
         _district_chart(k, uid),
     ]
 
@@ -415,8 +459,12 @@ def _gate_charts(k, dist, uid):
     return [
         quant,
         _cumulative("Segmente mit Umweg-Minimum ≤ x", "c_s_cum_" + uid, dist),
-        _hist("Verteilung zugestellt", "c_s_hd_" + uid, dist, "chi_detour_min_delivered"),
-        _hist("Verteilung verfallen", "c_s_he_" + uid, dist, "chi_detour_min_expired"),
+        # A bin holds SEGMENTS by the smallest detour any evaluated insertion offered them,
+        # not insertions and not the detour of the insertion that was taken.
+        _hist("Kleinster angebotener Umweg je Segment: zugestellt", "c_s_hd_" + uid, dist,
+              "chi_detour_min_delivered"),
+        _hist("Kleinster angebotener Umweg je Segment: verfallen", "c_s_he_" + uid, dist,
+              "chi_detour_min_expired"),
     ]
 
 

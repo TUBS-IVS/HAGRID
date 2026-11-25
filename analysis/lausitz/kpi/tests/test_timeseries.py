@@ -180,3 +180,41 @@ def test_rejection_series_excludes_parcel_retries(tmp_path):
     ts = {(r["series"], r["hour"]): r["value"] for r in extract(tmp_path, "REJ")}
 
     assert ts[("drt_rejections", 8)] == 1
+
+
+import timeseries  # noqa: E402
+
+
+# Parcel deliveries per hour (2026-11-25) ------------------------------------------------------
+
+def _drt_cache_lines(tmp_path, events):
+    lines = ['\t<event time="%.1f" type="%s" person="%s" vehicle="%s"  />' % e for e in events]
+    p = tmp_path / "X.drt_events_filtered.txt"
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return p
+
+
+_DROPS = [(27000.0, "PersonEntersVehicle", "parcel_a", "drt_1"),
+          (27930.0, "PersonLeavesVehicle", "parcel_a", "drt_1"),
+          (28000.0, "PersonLeavesVehicle", "p1", "drt_1"),          # a passenger
+          (28100.0, "PersonLeavesVehicle", "drt_1", "drt_1"),       # the driver
+          (36500.0, "PersonLeavesVehicle", "parcel_b", "drt_2")]
+
+
+def test_parcel_deliveries_count_the_dropoffs_of_parcel_persons_per_hour(tmp_path):
+    rows = timeseries.parcel_deliveries(_drt_cache_lines(tmp_path, _DROPS),
+                                        {"parcel_a": 4, "parcel_b": 12})
+    ts = {(r["series"], r["hour"]): r["value"] for r in rows}
+    assert ts == {("parcel_segments_delivered", 7): 1, ("parcel_segments_delivered", 10): 1,
+                  ("parcels_delivered", 7): 4, ("parcels_delivered", 10): 12}
+
+
+def test_parcels_series_is_left_out_when_a_segment_has_no_known_size(tmp_path):
+    """Better no parcel curve than one that silently misses segments."""
+    rows = timeseries.parcel_deliveries(_drt_cache_lines(tmp_path, _DROPS), {"parcel_a": 4})
+    assert {r["series"] for r in rows} == {"parcel_segments_delivered"}
+
+
+def test_no_parcel_persons_no_rows(tmp_path):
+    cache = _drt_cache_lines(tmp_path, [(28000.0, "PersonLeavesVehicle", "p1", "drt_1")])
+    assert timeseries.parcel_deliveries(cache, {}) == []

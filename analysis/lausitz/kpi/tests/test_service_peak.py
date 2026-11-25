@@ -474,3 +474,38 @@ def test_km_rows_two_fleet_arm_counts_the_vans_as_freight():
     assert r["fleet_km_freight"]["value"] == pytest.approx(2602.4)
     assert r["fleet_km_freight_share"]["value"] == pytest.approx(0.0935, abs=5e-5)
     assert "van" in r["fleet_km_freight_share"]["source"].lower()
+
+
+# Vehicle hours by use class (2026-11-25) ----------------------------------------------------
+
+def test_hours_by_use_split_like_the_km_and_close_to_fleet_times_horizon(tmp_path):
+    """Same classes as km_by_use, plus the time a vehicle stands: the approach classes
+    include the stop they lead to (loading at the depot, the delivery dwell, boarding and
+    alighting), and idle / off_duty close the sum to vehicles x horizon."""
+    h = sp.hours_by_use(_recon(_KM_SEQ, 1200.0), _cache(tmp_path, _KM_BOARD))
+    s = {k: v * 3600.0 for k, v in h.items()}
+    assert s["empty_to_parcel"] == pytest.approx(220.0)      # 0-160 approach + load, 400-460 dwell
+    assert s["parcel_only"] == pytest.approx(240.0)          # 160-400
+    assert s["empty_to_passenger"] == pytest.approx(320.0)   # 500-760 and 900-960
+    assert s["passenger"] == pytest.approx(140.0)            # 760-900
+    assert s["rebalancing"] == pytest.approx(140.0)
+    assert s["homing"] == pytest.approx(100.0)
+    assert s["idle"] == pytest.approx(40.0)                  # the STAY 460-500
+    assert s["mixed"] == s["freight_task"] == s["off_duty"] == 0.0
+    assert sum(s.values()) == pytest.approx(1200.0)
+
+
+def test_hours_with_passenger_and_parcel_aboard_are_their_own_class(tmp_path):
+    seq = {"drt_1": [(0.0, 100.0, "DRIVE"), (100.0, 160.0, "STOP"), (160.0, 600.0, "DRIVE"),
+                     (600.0, 660.0, "STOP")]}
+    board = [("drt_1", "parcel_1", 160.0, 600.0), ("drt_1", "p1", 160.0, 600.0)]
+    h = sp.hours_by_use(_recon(seq, 700.0), _cache(tmp_path, board))
+    assert h["mixed"] * 3600.0 == pytest.approx(440.0)
+    assert h["passenger"] == 0.0
+
+
+def test_hours_rows_are_named_apart_from_the_hour_profile_categories():
+    h = {c: 1.0 for c in sp.HOUR_CLASSES}
+    names = [r["kpi_name"] for r in sp.hours_rows(h)]
+    assert "vehicle_hours_use_mixed" in names and "vehicle_hours_use_idle" in names
+    assert "vehicle_hours_passenger" not in names      # that is the profile category

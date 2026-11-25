@@ -267,6 +267,7 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
         sp_df, sp_tot = service_peak.profile_and_totals(recon, drt_cache)
         service_peak.write_profile(sp_df, out)
         rows += service_peak.kpi_rows(sp_df, sp_tot)
+        rows += service_peak.hours_rows(service_peak.hours_by_use(recon, drt_cache))
     elif is_drt:
         rows.append(common_row(
             "meta", "service_peak_missing", 1, "flag",
@@ -427,6 +428,13 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
         extract_emissions.write_detail(emis_detail, meta,
                                        out / "kpi_emissions_vehicles.csv")
     ts = timeseries.extract(run_dir, meta.prefix, freight_cache=frt_cache)
+    if drt_cache is not None:
+        # 1c: parcel drop-offs per hour; no parcel persons -> no rows
+        try:
+            sizes = chi_detour.parcels_by_segment(run_dir, meta.prefix)
+        except Exception:  # noqa: BLE001 - corrupt file, already flagged chi_detour_skipped
+            sizes = {}
+        ts += timeseries.parcel_deliveries(drt_cache, sizes)
     if fev is not None and pf is not None:
         ts += freight_events.hourly_series(fev, pf.carriers, pf.excluded)
     timeseries.write(ts, meta, out / "kpi_timeseries.csv")

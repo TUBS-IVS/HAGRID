@@ -83,6 +83,18 @@ def has_detour_csv(run_dir, meta):
     return (Path(run_dir) / (meta.prefix + FILE_SUFFIX)).exists()
 
 
+def parcels_by_segment(run_dir, prefix):
+    """{parcel person id: parcels in the segment} from the detour file ({} without it). The
+    `segment` column is the id of the segment's parcel person, so it joins on the events."""
+    path = Path(run_dir) / (prefix + FILE_SUFFIX)
+    if not path.exists():
+        return {}
+    df = pd.read_csv(path, sep=";")
+    if df.empty:
+        return {}
+    return {str(s): int(n) for s, n in zip(df["segment"], df["parcels"])}
+
+
 def extract(run_dir, prefix):
     """Returns (long_rows, distribution_rows)."""
     path = Path(run_dir) / (prefix + FILE_SUFFIX)

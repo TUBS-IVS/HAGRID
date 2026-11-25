@@ -191,3 +191,51 @@ def test_tab_notes_are_marks_not_banner_boxes():
     warn = render_shareduse._balance_warning(_data(broken).kpis)
     assert 'class="warnbanner"' not in warn
     assert '<span class="notel">Paketbilanz geht nicht auf</span>' in warn
+
+
+# The three small changes of 2026-11-25 ---------------------------------------------------------
+
+_USE_HOURS = [("vehicle_hours_use_passenger", 600.0), ("vehicle_hours_use_mixed", 14.0),
+              ("vehicle_hours_use_parcel_only", 120.0), ("vehicle_hours_use_freight_task", 0.0),
+              ("vehicle_hours_use_empty_to_parcel", 150.0),
+              ("vehicle_hours_use_empty_to_passenger", 90.0),
+              ("vehicle_hours_use_rebalancing", 71.8), ("vehicle_hours_use_homing", 37.2),
+              ("vehicle_hours_use_idle", 1912.3), ("vehicle_hours_use_off_duty", 2112.8)]
+
+
+def test_hours_chart_uses_the_km_classes_and_shows_idle_when_the_rows_exist():
+    html, js = _tab(_L2 + _USE_HOURS)
+    assert '"Leerlauf"' in js and '"nur Pakete"' in js and '"Anfahrt und Halt Paket"' in js
+    assert '"Frachtdienst"' not in js          # the four profile categories are replaced
+
+
+def test_hours_chart_falls_back_to_the_profile_categories_on_older_boards():
+    html, js = _tab(_L2)
+    assert '"Frachtdienst"' in js and '"Leerlauf"' not in js
+
+
+def _dist(series):
+    return pd.DataFrame([{"series": series, "bin_lo": 0.0, "bin_hi": 100.0, "value": 5.0,
+                          "unit": "segments"}])
+
+
+def test_detour_histogram_title_says_what_the_bins_hold():
+    """"Verteilung zugestellt" read like a distribution over insertions. A bin holds
+    segments by the SMALLEST detour any evaluated insertion offered them."""
+    data = _data(_L2 + [("chi_detour_segments_evaluated", 956)])
+    data.distributions = _dist("chi_detour_min_delivered")
+    html, _ = render_shareduse.build_tab(data, uid="s")
+    assert "Kleinster angebotener Umweg je Segment: zugestellt" in html
+    assert "Verteilung zugestellt" not in html
+
+
+def test_parcel_flow_chart_shows_pickups_and_deliveries_per_hour():
+    ts = [("drt_rides_incl_parcels", 8, 400.0), ("drt_rides", 8, 250.0),
+          ("parcel_segments_delivered", 8, 20.0), ("parcel_segments_delivered", 11, 130.0),
+          ("parcels_delivered", 8, 100.0), ("parcels_delivered", 11, 800.0)]
+    html, js = _tab(_L2, ts)
+    assert "Paket-Segmente je Stunde: Abholung und Zustellung" in html
+    assert '"Abholung"' in js and '"Zustellung"' in js
+    assert '"labels": ["8:00", "11:00"]' in js
+    assert '"data": [150.0, 0.0]' in js and '"data": [20.0, 130.0]' in js
+    assert "Zugestellte Pakete je Stunde" in html
