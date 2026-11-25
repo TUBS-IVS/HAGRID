@@ -18,8 +18,11 @@ revenue (spec KPI-04):
   with the meta row `revenue_tariff_not_in_run` -- the run charged DRT fares,
   just not under these purposes, so 0 would be wrong.
 - `fare_revenue_drt_or_intermodal_native`: the native PtAndDrtFareModule
-  purpose "drt or drt-pt intermodal fare", which books every trip with a DRT
-  leg, pure DRT and DRT-PT feeder alike. Not separable; kept apart from PT.
+  purpose "drt or drt-pt intermodal fare". Without tariff A (v1, tariff B) it
+  books every trip with a DRT leg, pure DRT and DRT-PT feeder alike (not
+  separable); under tariff A the pure DRT trips go to `fare_revenue_drt_fare_a`
+  and this purpose carries only the DRT-PT trips -- the source text follows the
+  run (final review R7/C10). Kept apart from PT either way.
 - `fare_revenue_pt_and_feeder`: "pt fare" net of "pt fare refund". The
   daily-cap refund spans the PT and the native DRT purpose and cannot be
   split between them; the row's source text says so. On v1 runs the refund
@@ -86,6 +89,11 @@ _KPI_SRC = {
     TOTAL: SRC + "; headline: net sum of " + ", ".join(COMPONENT_KPIS)
                  + " (a nan tariff row adds 0); unknown purposes excluded",
 }
+#: NATIVE_DRT source text on a tariff-A run (final review R7/C10): DrtFareAHandler books a pure
+#: DRT trip under 'drt fare A', so the native purpose carries only the DRT+pt (feeder) trips.
+_NATIVE_SRC_TARIFF_A = (SRC + "; native PtAndDrtFareModule purpose; tariff A in this run: only "
+                        "DRT+pt (feeder) trips, the pure DRT trips are in " + TARIFF_A
+                        + _COMPONENT_NOTE)
 
 
 def _net(money_cache):
@@ -147,7 +155,10 @@ def revenue_rows(money_cache, missing=None, note=""):
         return rows
     by_purpose, parcel, seen = _net(money_cache)
     rev = _to_kpis(by_purpose, parcel, seen)
-    rows = [row("economic", k, rev[k], "EUR", _KPI_SRC.get(k, SRC))
+    src = dict(_KPI_SRC)
+    if "drt fare A" in seen:
+        src[NATIVE_DRT] = _NATIVE_SRC_TARIFF_A
+    rows = [row("economic", k, rev[k], "EUR", src.get(k, SRC))
             for k in REVENUE_KPIS if k != PARCEL_KPI]
     rows.append(row("economic", PARCEL_KPI, rev[PARCEL_KPI], "EUR",
                     "personMoney of '" + PARCEL_PREFIX + "' persons, all purposes "

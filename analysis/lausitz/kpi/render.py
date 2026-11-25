@@ -240,6 +240,10 @@ VEHICLE_KM_PLAIN_TITLE = "DRT-Fahrzeug-km"
 
 #: Suffix of the final-iteration twins of plateau statistics (extract_drt, C10a fix round 1).
 FINAL_TWIN_SUFFIX = "_final_iteration"
+#: Note under a comparison headline chart on the final-iteration basis for the runs whose
+#: kpis_long.csv has the KPI but no twin (built before C10a fix round 1): no bar for them.
+NO_TWIN_NOTE = ("Ohne Balken (kpis_long.csv vor C10a ohne Wert der letzten Iteration, "
+                "Basis hier die letzte Iteration &ndash; KPI-Build neu laufen lassen): ")
 
 
 def vehicle_km_headline_row(kpis):
@@ -851,6 +855,7 @@ def render_comparison_page(runs, title, config_checks=None):
         covs = {_coverage_of_row(r["data"].kpis, name) for r in runs
                 if _kpi(r["data"].kpis, name) is not None}
         final_basis = len(covs - {""}) > 1
+        no_twin = []   # runs with the row but without a final-iteration twin (old kpis_long)
         for i, r in enumerate(runs):
             run_label = r["label"]
             if name == "drt_vehicle_km":
@@ -861,6 +866,8 @@ def render_comparison_page(runs, title, config_checks=None):
                     run_label += " (" + RESIDUAL_NOT_AVAILABLE + ")"
             else:
                 v, cov = headline_value(r["data"].kpis, name, final_basis)
+                if v is None and final_basis and _kpi(r["data"].kpis, name) is not None:
+                    no_twin.append(r["label"])
             if v is None:
                 continue
             if cov:
@@ -868,14 +875,23 @@ def render_comparison_page(runs, title, config_checks=None):
             labels.append(run_label)
             values.append(round(v * scale, 3))
             slots.append(_slot(r, i))
-        if not values:
-            continue
+        # C10a re-review R1: a run whose kpis_long predates the twins has no value on the
+        # final-iteration basis; say so under the chart instead of dropping its bar silently.
+        note = ('<p class="s">' + NO_TWIN_NOTE + html.escape(", ".join(no_twin)) + "</p>"
+                if no_twin else "")
         if name == "drt_vehicle_km" and not any_residual:
             label = VEHICLE_KM_PLAIN_TITLE   # no run has the residual row: no "inkl. Restweg" in the title
+        title = label + ((" [" + unit + "]") if unit and unit != "%" else
+                         (" [%]" if unit == "%" else ""))
+        if not values:
+            if note:
+                charts.append('<div class="panel"><h3>' + title + "</h3>" + note + "</div>")
+            continue
         cid = "cmp_" + str(idx)
-        charts.append(_panel(label + ((" [" + unit + "]") if unit and unit != "%" else
-                                      (" [%]" if unit == "%" else "")), cid,
-                             height=60 + 34 * len(values)))
+        panel = _panel(title, cid, height=60 + 34 * len(values))
+        if note:
+            panel = panel[:-len("</div>")] + note + "</div>"
+        charts.append(panel)
         js.append("mk(" + json.dumps(cid) + ", resolveColors(" + json.dumps({
             "type": "bar",
             "data": {"labels": labels, "datasets": [{

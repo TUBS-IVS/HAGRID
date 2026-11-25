@@ -331,6 +331,7 @@ _VARIABLE_SITES = {
     ("extract_modular.py", "_name"),   # peak_concurrent_swaps_<site>
     ("extract_shareduse.py", "key"),   # B7 provenance key loop (literal tuple, mapped)
     ("extract_drt.py", "name"),        # walk-fallback diagnostic loop (literal tuple, mapped)
+    ("build_kpis.py", "key"),          # N1 switch rows: build_kpis._SWITCH_KEYS (mapped)
 }
 
 _KPI_FUNCS = ("row", "common_row", "add", "stat")
@@ -409,6 +410,8 @@ def test_the_names_behind_the_variable_call_sites_are_mapped():
     names += list(parcel_counts.COUNT_KPIS) + ["peak_concurrent_swaps_hoy_nord",
               "pax_walk_fallback_routings_beyond_radius", "pax_walk_fallback_routings_same_stop",
               extract_drt.MODULAR_CONTAMINATION_KPI, pax_only.CONTAMINATION_KPI]
+    import build_kpis
+    names += [k for k, _what in build_kpis._SWITCH_KEYS]
     for n in names:
         assert coverage.coverage_of(n) in coverage.VALUES, n
 
@@ -462,6 +465,28 @@ def test_comparison_headline_bars_carry_the_basis_and_compare_like_for_like(tmp_
     i = html.index('"label": "DRT-Fahrzeug-km')
     chart = html[html.rindex("mk(", 0, i):html.index("));", i)]
     assert "\\u00b7 Iteration 250" in chart and "48250" in chart
+
+
+def test_comparison_headline_names_a_run_whose_old_csv_has_no_twin(tmp_path):
+    """C10a re-review R1: on the final-iteration basis a run whose kpis_long predates the
+    twins gets no bar -- and a note under the chart names it instead of dropping it silently."""
+    base = build(_drt_run(tmp_path / "a", range(220, 251)), no_events=True,
+                 out_dir=tmp_path / "out_a")
+    long_csv = base / "kpis_long.csv"
+    df = pd.read_csv(long_csv, sep=";")
+    df = df[~df["kpi_name"].astype(str).str.endswith(render.FINAL_TWIN_SUFFIX)]
+    df.to_csv(long_csv, sep=";", index=False)
+    d = _drt_run(tmp_path / "b", range(220, 251))
+    shutil.copy(FIX / "shareduse" / "SHAREDUSE_TEST.shareduse_channel_stats.csv",
+                d / "DRT_TEST.shareduse_channel_stats.csv")
+    su = build(d, no_events=True, out_dir=tmp_path / "out_b")
+    runs = [{"label": "oldbase", "scenario": "DRT_BASELINE", "data": render.load_run_data(base)},
+            {"label": "su", "scenario": "DRT_SHAREDUSE", "data": render.load_run_data(su)}]
+    html = render.render_comparison_page(runs, title="t")
+    i = html.index('"label": "DRT-Fahrten"')
+    chart = html[html.rindex("mk(", 0, i):html.index("));", i)]
+    assert "oldbase" not in chart and "su \\u00b7 Iteration 250" in chart
+    assert (render.NO_TWIN_NOTE + "oldbase</p>") in html
 
 
 def test_board_tolerates_a_kpis_long_without_coverage_columns():
@@ -757,6 +782,29 @@ def test_background_traffic_provenance_row(tmp_path):
     assert k["background_traffic"]["value"] == "0"
     assert "Hintergrundverkehr: aus" in (tmp_path / "off" / "kpi_dashboard.html").read_text(
         encoding="utf-8")
+
+
+_SWITCHES = ("fix_freeze_links", "rebalancing_depot_zones", "drt_enforce_ride_cap")
+
+
+def test_v2_switches_get_on_off_provenance_rows(tmp_path):
+    """Final review N1: the three boolean v2 switches label the run 1/0 (final_iteration),
+    and a null (non-DRT) or absent (older metadata) key gives no row instead of a 0."""
+    d = tmp_path / "run"
+    shutil.copytree(DRT_FIX, d)
+    _set_meta(d, fix_freeze_links=True, rebalancing_depot_zones=False, drt_enforce_ride_cap=True)
+    k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "on")))
+    for name, want in zip(_SWITCHES, ("1", "0", "1")):
+        assert k[name]["kpi_group"] == "meta" and k[name]["value"] == want, name
+        assert ("=" + ("true" if want == "1" else "false")) in k[name]["source"], name
+        assert coverage.COVERAGE[name] == coverage.FINAL_ITERATION, name
+    _set_meta(d, fix_freeze_links=None, rebalancing_depot_zones=None, drt_enforce_ride_cap=None)
+    k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "null")))
+    for name in _SWITCHES:
+        assert name not in k, name
+    k = _by_name(_long_rows(build(DRT_FIX, no_events=True, out_dir=tmp_path / "absent")))
+    for name in _SWITCHES:
+        assert name not in k, name
 
 
 def test_v1_metadata_without_the_key_gets_no_background_row(tmp_path):

@@ -122,6 +122,15 @@ def _recon_meta_rows(recon):
 _BG_KEYS = ("background_traffic", "background_traffic_nce_sha256",
             "background_traffic_bg_version")
 
+#: Boolean v2 switches that run_metadata carries on a DRT run (final review N1): each
+#: becomes a 1/0 meta row so that an on/off board pair shows which switch differs.
+_SWITCH_KEYS = (
+    ("fix_freeze_links", "QSim freeze-link fix (fixFreezeLinks, C10b)"),
+    ("rebalancing_depot_zones", "rebalancing zones for depots outside the area "
+                                "(rebalancingDepotZones, B8b)"),
+    ("drt_enforce_ride_cap", "ride-time cap for scheduled passengers (drtEnforceRideCap, DC)"),
+)
+
 
 def _run_provenance_rows(meta):
     """Meta rows from run_metadata.json that label the whole run (C10a):
@@ -130,7 +139,9 @@ def _run_provenance_rows(meta):
       fleet 0. Its DRT KPIs do not exist (n/a), they are not 0.
     * `background_traffic` -- 1 on / 0 off, with the data dir and its manifest identity
       (NCE SHA-256, bg_version) in the source. Only when the metadata carries the key: a
-      run written before C3 cannot say either way, so it gets no row rather than a 0."""
+      run written before C3 cannot say either way, so it gets no row rather than a 0.
+    * `fix_freeze_links`, `rebalancing_depot_zones`, `drt_enforce_ride_cap` -- 1 on / 0 off
+      (final review N1); no row when the key is null (non-DRT run) or absent (older run)."""
     out = []
     if meta.drt_off:
         out.append(common_row(
@@ -146,6 +157,15 @@ def _run_provenance_rows(meta):
                + " | bg_version=" + str(raw.get(_BG_KEYS[2]))) if on else \
             "background traffic OFF (run_metadata background_traffic=null)"
         out.append(common_row("meta", "background_traffic", 1 if on else 0, "flag", src))
+    for key, what in _SWITCH_KEYS:
+        # true/false on a DRT run; null (non-DRT run) or absent (metadata older than the
+        # switch) gives no row: such a run cannot say either way, so it gets no 0
+        if raw.get(key) is not None:
+            on = bool(raw.get(key))
+            out.append(common_row(
+                "meta", key, 1 if on else 0, "flag",
+                what + (" ON" if on else " OFF") + " (run_metadata " + key + "="
+                + ("true" if on else "false") + ")"))
     if is_v1_model(meta):
         out.append(common_row(
             "meta", "model_v1", 1, "flag",

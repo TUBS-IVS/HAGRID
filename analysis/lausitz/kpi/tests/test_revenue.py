@@ -83,7 +83,11 @@ def test_revenue_rows_flag_an_unknown_purpose(tmp_path):
     assert "mystery levy" in unk["source"]
     assert "revenue_missing_old_cache" not in k
     assert "revenue_tariff_not_in_run" not in k          # tariff A occurs here
-    assert "not separable" in k["fare_revenue_drt_or_intermodal_native"]["source"]
+    # final review R7/C10: under tariff A the native purpose holds only the DRT+pt trips
+    native_src = k["fare_revenue_drt_or_intermodal_native"]["source"]
+    assert "not separable" not in native_src
+    assert "tariff A in this run: only DRT+pt (feeder) trips" in native_src
+    assert "fare_revenue_drt_fare_a" in native_src
     assert "cannot be split" in k["fare_revenue_pt_and_feeder"]["source"]
 
 
@@ -94,6 +98,8 @@ def test_known_purposes_only_emit_no_unknown_row(tmp_path):
     assert "revenue_unknown_purpose" not in k
     # stream present, native DRT purpose absent: a measured 0
     assert k["fare_revenue_drt_or_intermodal_native"]["value"] == 0.0
+    # no tariff A (v1 / tariff B): the native purpose mixes pure DRT and feeder trips
+    assert "not separable" in k["fare_revenue_drt_or_intermodal_native"]["source"]
 
 
 def test_missing_stream_gives_nan_and_a_meta_row():
