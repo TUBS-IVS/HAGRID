@@ -246,3 +246,11 @@ def test_parcel_flow_chart_shows_submission_pickup_and_delivery_per_hour():
     assert '"data": [30.0, 120.0]' in js         # loaded
     assert '"data": [20.0, 130.0]' in js         # dropped off
     assert "Zugestellte Pakete je Stunde" in html
+
+
+def test_depot_wait_tile_shows_median_and_p90():
+    rows = _L2 + [("parcel_depot_wait_median_s", 1140.0), ("parcel_depot_wait_p90_s", 13920.0),
+                  ("parcel_depot_wait_over_60min_share", 0.27)]
+    html, _ = _tab(rows)
+    assert '<div class="v">19 min</div><div class="l">Wartezeit am Depot (Median)</div>' in html
+    assert "P90: 232 min" in html and "27,0 % über 60 min" in html

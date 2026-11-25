@@ -184,6 +184,7 @@ PREFIX_COVERAGE = (
     ("chi_detour_", _F),             # shareduse_detour_min.csv, final iteration only
     ("vehicle_hours_", _F),          # service_peak categories (events)
     ("vehicle_km_", _F),             # service_peak.km_by_use (events x link length)
+    ("parcel_depot_wait_", _F),      # output_drt_legs parcel legs, final iteration
     ("cost_total_diesel_", _F), ("cost_total_premium_", _F),
 )
 

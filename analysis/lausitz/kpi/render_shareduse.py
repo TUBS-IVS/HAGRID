@@ -232,6 +232,22 @@ def _tiles(data):
         t.append(_tile(_fmt_de(v / 60.0, 1) + " min", "Ø Zeit bis Zustellung",
                        tip="mean_time_to_delivery_s, ab Injektion."))
 
+    v = _kpi(k, "parcel_depot_wait_median_s")
+    if v is not None:
+        p90, over = _kpi(k, "parcel_depot_wait_p90_s"), _kpi(k, "parcel_depot_wait_over_60min_share")
+        subs = []
+        if p90 is not None:
+            subs.append("P90: " + _fmt_de(p90 / 60.0) + " min")
+        if over is not None:
+            subs.append(_fmt_pct(over) + " über 60 min")
+        t.append(_tile(_fmt_de(v / 60.0) + " min", "Wartezeit am Depot (Median)",
+                       " · ".join(subs),
+                       tip="parcel_depot_wait_*: Zeit von der Einreichung eines Segments am "
+                           "Depot (07:30-10:00) bis ein Fahrzeug es einlädt. Hier entsteht "
+                           "eine späte Zustellung; die Fahrt selbst dauert Minuten. Nur "
+                           "eingeladene Segmente.",
+                       cov=coverage_label(k, "parcel_depot_wait_median_s")))
+
     # The freight side of the fleet, readable next to the Baseline's LMD tab (part 2 of the
     # dashboard package, 2026-11-25).
     parcels, segs = _kpi(k, "parcels_delivered"), _kpi(k, "segments_delivered")

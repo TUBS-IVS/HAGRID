@@ -161,6 +161,7 @@ def extract(run_dir, prefix, streams=None):
         legs = pd.read_csv(legs_f, sep=";")
         pax, _parcel = pax_only.split_parcels(legs, "personId")
         pax_rides = int(len(pax))
+        rows += depot_wait_rows(_parcel)
 
         rows.append(row("passenger", "drt_rides_pax_only", pax_rides,
                          "trips", "output_drt_legs pax-filter"))
@@ -206,6 +207,24 @@ def extract(run_dir, prefix, streams=None):
     rows += _rejection_rows(run_dir, prefix, pax_rides)
     rows += _district_rows(run_dir, prefix)
     return rows
+
+
+def depot_wait_rows(parcel_legs):
+    """How long a parcel segment waits at the depot for a vehicle: `waitTime` of the parcel
+    persons' DRT legs = loading minus submission. Segments are submitted 07:30-10:00
+    (SharedUse.SUBMIT_FROM_S/TO_S) and loaded whenever the gate finds a vehicle, so this is
+    where a late delivery comes from -- the ride itself takes minutes. Final iteration;
+    only segments that were loaded have a leg, so an expired segment is not in here."""
+    if not len(parcel_legs) or "waitTime" not in parcel_legs.columns:
+        return []
+    w = parcel_legs["waitTime"].astype(float)
+    src = ("output_drt_legs parcel legs: waitTime = loading - submission at the depot; "
+           "loaded segments only")
+    return [row("freight", "parcel_depot_wait_median_s", float(w.median()), "s", src),
+            row("freight", "parcel_depot_wait_mean_s", float(w.mean()), "s", src),
+            row("freight", "parcel_depot_wait_p90_s", float(w.quantile(0.9)), "s", src),
+            row("freight", "parcel_depot_wait_over_60min_share", float((w > 3600.0).mean()),
+                "share", src)]
 
 
 def _district_rows(run_dir, prefix):
