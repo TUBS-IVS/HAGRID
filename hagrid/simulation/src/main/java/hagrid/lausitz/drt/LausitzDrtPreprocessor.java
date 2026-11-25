@@ -308,7 +308,7 @@ public final class LausitzDrtPreprocessor {
         // volume; every other concept keeps the full base-vehicle seat count (rev. 2026-07-20 —
         // Baseline base vehicle is now 10 seats, see SharedUse.BASE_SEATS javadoc). The rule
         // lives in DrtInputsFingerprint so the staleness guard derives it from the same place.
-        HagridConfig.Scenario scenario = HagridConfig.Scenario.valueOf(cfg.getConcept().toUpperCase());
+        HagridConfig.Scenario scenario = HagridConfig.Scenario.parse(cfg.getConcept());
         boolean sharedUse = scenario == HagridConfig.Scenario.DRT_SHAREDUSE;
         int capacity = DrtInputsFingerprint.expectedCapacity(cfg);
 

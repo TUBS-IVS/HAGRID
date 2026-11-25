@@ -1,5 +1,6 @@
 package hagrid.core.simulation;
 
+import hagrid.core.HagridConfig;
 import hagrid.core.HagridPaths;
 import hagrid.core.util.StudyArea;
 import hagrid.hannover.analysis.CarrierXmlParser;
@@ -318,6 +319,8 @@ public final class SimulationRunnerUtils {
         }
 
         String concept = require(map, "concept");
+        // Empty for a concept that names no Scenario constant (warned about below, kept accepted).
+        Optional<HagridConfig.Scenario> parsedConcept = HagridConfig.Scenario.tryParse(concept);
         LocalDate date;
         try {
             date = LocalDate.parse(require(map, "date"), DATE_FMT);
@@ -329,13 +332,7 @@ public final class SimulationRunnerUtils {
         // key, so a DRT-only key fails with the drtOff message, not with its own value check.
         boolean drtOff = bool(map.getOrDefault("drtOff", "false"), "drtOff");
         if (drtOff) {
-            boolean baseline;
-            try {
-                baseline = hagrid.core.HagridConfig.Scenario.valueOf(concept.toUpperCase())
-                        == hagrid.core.HagridConfig.Scenario.DRT_BASELINE;
-            } catch (IllegalArgumentException ex) {
-                baseline = false;
-            }
+            boolean baseline = parsedConcept.map(s -> s == HagridConfig.Scenario.DRT_BASELINE).orElse(false);
             if (!baseline) {
                 throw new IllegalArgumentException("drtOff=true is only valid with concept=drt_baseline (the control"
                         + " arm 'same scenario, no DRT'), not with concept '" + concept + "'.");
@@ -545,20 +542,8 @@ public final class SimulationRunnerUtils {
         // points differing only in one of these with the same/no tag would silently destroy
         // each other's outputs. Require the tag to encode the sweep point instead of
         // auto-mangling the runId (run-dir naming conventions must stay stable).
-        boolean isSharedUse;
-        try {
-            isSharedUse = hagrid.core.HagridConfig.Scenario.valueOf(concept.toUpperCase())
-                    == hagrid.core.HagridConfig.Scenario.DRT_SHAREDUSE;
-        } catch (IllegalArgumentException ex) {
-            isSharedUse = false;
-        }
-        boolean isModular;
-        try {
-            isModular = hagrid.core.HagridConfig.Scenario.valueOf(concept.toUpperCase())
-                    == hagrid.core.HagridConfig.Scenario.DRT_MODULAR;
-        } catch (IllegalArgumentException ex) {
-            isModular = false;
-        }
+        boolean isSharedUse = parsedConcept.map(s -> s == HagridConfig.Scenario.DRT_SHAREDUSE).orElse(false);
+        boolean isModular = parsedConcept.map(s -> s == HagridConfig.Scenario.DRT_MODULAR).orElse(false);
         // DRT_SHAREDUSE always requires a tag (chiThreshold/noParcels are never the runId-default
         // case); DRT_MODULAR only needs one once openDepots deviates from "all" (idleThreshold/
         // maxTourDuration are out of scope for this guard - task 7 covers openDepots only).
@@ -596,17 +581,14 @@ public final class SimulationRunnerUtils {
         }
 
         // Lausitz-bound concepts (all DRT scenarios + LMD_BASELINE) require LAUSITZ_HOYERSWERDA.
-        boolean requiresLausitz;
-        try {
-            requiresLausitz = hagrid.core.HagridConfig.Scenario.valueOf(concept.toUpperCase()).requiresLausitz();
-        } catch (IllegalArgumentException ex) {
+        if (parsedConcept.isEmpty()) {
             // Every legitimate concept, Hannover's included, is a Scenario constant, so this
             // branch means a typo. Behaviour kept (treated as non-Lausitz), but not silently.
             log().warn("Unknown concept '{}' (not a HagridConfig.Scenario) - treated as a non-Lausitz"
                     + " concept; check the spelling", concept);
-            requiresLausitz = false;
         }
-        if (requiresLausitz) {
+        boolean lausitz = parsedConcept.map(HagridConfig.Scenario::isLausitz).orElse(false);
+        if (lausitz) {
             if (!map.containsKey("studyArea")) {
                 studyArea = StudyArea.LAUSITZ_HOYERSWERDA;   // default it for the user
             } else if (studyArea != StudyArea.LAUSITZ_HOYERSWERDA) {
@@ -627,12 +609,7 @@ public final class SimulationRunnerUtils {
         // has no passengers; the Hannover concepts route car and cargobike only (no ride, no
         // income scoring). A switch set true there would have no effect yet be recorded as true,
         // so it is rejected (false stays accepted: it is the state such a concept runs in anyway).
-        boolean drtConcept;
-        try {
-            drtConcept = hagrid.core.HagridConfig.Scenario.valueOf(concept.toUpperCase()).isDrt();
-        } catch (IllegalArgumentException ex) {
-            drtConcept = false;
-        }
+        boolean drtConcept = parsedConcept.map(HagridConfig.Scenario::isDrt).orElse(false);
         if (!drtConcept) {
             for (Map.Entry<String, Boolean> sw : List.of(
                     Map.entry("incomeDependentMoney", incomeDependentMoney),
@@ -709,14 +686,8 @@ public final class SimulationRunnerUtils {
         // maxIter=0 is a routing-only shortcut exclusively for LMD_BASELINE.
         // All other concepts (including DRT and BASECASE) require at least one MATSim iteration.
         if (maxIter == 0) {
-            boolean isLmd;
-            try {
-                isLmd = hagrid.core.HagridConfig.Scenario.valueOf(concept.toUpperCase())
-                        == hagrid.core.HagridConfig.Scenario.LMD_BASELINE;
-            } catch (IllegalArgumentException ex) {
-                isLmd = false;
-            }
-            if (!isLmd) {
+            boolean lmdBaseline = parsedConcept.map(s -> s == HagridConfig.Scenario.LMD_BASELINE).orElse(false);
+            if (!lmdBaseline) {
                 throw new IllegalArgumentException(
                         "maxIter=0 is only allowed for LMD_BASELINE; concept '"
                                 + concept + "' requires maxIter > 0");
@@ -822,10 +793,10 @@ public final class SimulationRunnerUtils {
      * corrupting every freight KPI (design §3.4). This is the SINGLE source of that rule; every
      * call site in {@link #runSimulation} routes through this method instead of re-deriving it.
      */
-    static boolean runsCarrierModules(hagrid.core.HagridConfig.Scenario scenario, boolean drtWithFreight) {
+    static boolean runsCarrierModules(HagridConfig.Scenario scenario, boolean drtWithFreight) {
         return drtWithFreight
-                && scenario != hagrid.core.HagridConfig.Scenario.DRT_SHAREDUSE
-                && scenario != hagrid.core.HagridConfig.Scenario.DRT_MODULAR;
+                && scenario != HagridConfig.Scenario.DRT_SHAREDUSE
+                && scenario != HagridConfig.Scenario.DRT_MODULAR;
     }
 
     /**
@@ -866,15 +837,14 @@ public final class SimulationRunnerUtils {
 
         // DRT path: passenger DRT; married baseline additionally carries the LMD carriers.
         if (cfg.isDrtScenario()) {
-            hagrid.core.HagridConfig.Scenario concept =
-                    hagrid.core.HagridConfig.Scenario.valueOf(cfg.getConcept().toUpperCase());
+            HagridConfig.Scenario concept = HagridConfig.Scenario.parse(cfg.getConcept());
             // DRT_SHAREDUSE (cargo hitching) rides the SAME DRT fleet as the parcel carrier —
             // it never runs the offline jsprit routing / carrier modules (D7), even if the
             // scenario spec left freight=true (its default) unset.
-            boolean sharedUse = concept == hagrid.core.HagridConfig.Scenario.DRT_SHAREDUSE;
+            boolean sharedUse = concept == HagridConfig.Scenario.DRT_SHAREDUSE;
             // DRT_MODULAR (1d, capsule swap): jsprit routing YES, CarrierModule NO — the DRT
             // fleet executes the tours itself via schedule splicing (design §3.4).
-            boolean modular = concept == hagrid.core.HagridConfig.Scenario.DRT_MODULAR;
+            boolean modular = concept == HagridConfig.Scenario.DRT_MODULAR;
             boolean carrierModules = runsCarrierModules(concept, cfg.isDrtWithFreight());
 
             hagrid.lausitz.freight.JspritCacheResult jspritCache = null;
@@ -1174,8 +1144,7 @@ public final class SimulationRunnerUtils {
      * completed. Their analysis channel is the Python v2 dashboard ({@link KpiDashboardTrigger}).</p>
      */
     public static void generateDashboard(HAGRIDSimulationConfig cfg) throws Exception {
-        hagrid.core.HagridConfig.Scenario concept =
-                hagrid.core.HagridConfig.Scenario.valueOf(cfg.getConcept().toUpperCase());
+        HagridConfig.Scenario concept = HagridConfig.Scenario.parse(cfg.getConcept());
         // The `isDrtScenario()` prefix is load-bearing, not defensive: isDrtWithFreight() is
         // `isDrtScenario() && drtWithFreight`, so it is false for LMD_BASELINE and for the
         // Hannover BASECASE — gating on runsCarrierModules alone would silently skip the

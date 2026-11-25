@@ -1207,12 +1207,7 @@ public class HAGRIDSimulationConfig {
                           boolean rebalancingDepotZones, boolean drtEnforceRideCap) {
         if (drtEnforceRideCap) {
             // The parser rejects the key elsewhere; this guards a programmatic config.
-            boolean drt;
-            try {
-                drt = HagridConfig.Scenario.valueOf(concept.toUpperCase()).isDrt();
-            } catch (IllegalArgumentException | NullPointerException ex) {
-                drt = false;
-            }
+            boolean drt = HagridConfig.Scenario.tryParse(concept).map(HagridConfig.Scenario::isDrt).orElse(false);
             if (!drt || drtOff) {
                 throw new IllegalArgumentException("drtEnforceRideCap=true acts on the insertion of the Lausitz"
                         + " DRT fleet only, not on concept '" + concept + "'" + (drtOff ? " with drtOff=true" : ""));
@@ -1221,12 +1216,7 @@ public class HAGRIDSimulationConfig {
         this.drtEnforceRideCap = drtEnforceRideCap;
         if (rebalancingDepotZones) {
             // The parser rejects the key elsewhere; this guards a programmatic config.
-            boolean drt;
-            try {
-                drt = HagridConfig.Scenario.valueOf(concept.toUpperCase()).isDrt();
-            } catch (IllegalArgumentException | NullPointerException ex) {
-                drt = false;
-            }
+            boolean drt = HagridConfig.Scenario.tryParse(concept).map(HagridConfig.Scenario::isDrt).orElse(false);
             if (!drt || drtOff) {
                 throw new IllegalArgumentException("rebalancingDepotZones=true acts on the rebalancing of the Lausitz"
                         + " DRT fleet only, not on concept '" + concept + "'" + (drtOff ? " with drtOff=true" : ""));
@@ -1235,12 +1225,7 @@ public class HAGRIDSimulationConfig {
         this.rebalancingDepotZones = rebalancingDepotZones;
         if (fixFreezeLinks) {
             // The parser rejects the key elsewhere; this guards a programmatic config.
-            boolean drt;
-            try {
-                drt = HagridConfig.Scenario.valueOf(concept.toUpperCase()).isDrt();
-            } catch (IllegalArgumentException | NullPointerException ex) {
-                drt = false;
-            }
+            boolean drt = HagridConfig.Scenario.tryParse(concept).map(HagridConfig.Scenario::isDrt).orElse(false);
             if (!drt) {
                 throw new IllegalArgumentException("fixFreezeLinks=true acts on the network of the Lausitz DRT"
                         + " concepts only, not on concept '" + concept + "'");
@@ -1251,12 +1236,8 @@ public class HAGRIDSimulationConfig {
             // The parser rejects the keys themselves (SimulationRunnerUtils.parseScenario); this guards a
             // programmatic config: every DRT-only value must be its default, or it would be recorded without
             // effect (or hit a DRT group that does not exist).
-            boolean baseline;
-            try {
-                baseline = HagridConfig.Scenario.valueOf(concept.toUpperCase()) == HagridConfig.Scenario.DRT_BASELINE;
-            } catch (IllegalArgumentException | NullPointerException ex) {
-                baseline = false;
-            }
+            boolean baseline = HagridConfig.Scenario.tryParse(concept)
+                    .map(s -> s == HagridConfig.Scenario.DRT_BASELINE).orElse(false);
             List<String> bad = new ArrayList<>();
             if (!baseline) bad.add("concept=" + concept + " (drt_baseline only)");
             if (fleetSize != 0) bad.add("fleetSize=" + fleetSize + " (must be 0)");
@@ -1321,14 +1302,9 @@ public class HAGRIDSimulationConfig {
             throw new IllegalArgumentException("maxIterations must be >= 0");
         }
         if (maxIterations == 0) {
-            boolean isLmd;
-            try {
-                isLmd = HagridConfig.Scenario.valueOf(concept.toUpperCase())
-                        == HagridConfig.Scenario.LMD_BASELINE;
-            } catch (IllegalArgumentException ex) {
-                isLmd = false;
-            }
-            if (!isLmd) {
+            boolean lmdBaseline = HagridConfig.Scenario.tryParse(concept)
+                    .map(s -> s == HagridConfig.Scenario.LMD_BASELINE).orElse(false);
+            if (!lmdBaseline) {
                 throw new IllegalArgumentException(
                         "maxIterations=0 is only valid for LMD_BASELINE; concept '"
                                 + concept + "' requires maxIterations > 0");
@@ -1856,21 +1832,13 @@ public class HAGRIDSimulationConfig {
      * @return true if this is a DRT scenario
      */
     public boolean isDrtScenario() {
-        try {
-            return HagridConfig.Scenario.valueOf(concept.toUpperCase()).isDrt();
-        } catch (IllegalArgumentException ex) {
-            return false;
-        }
+        return HagridConfig.Scenario.tryParse(concept).map(HagridConfig.Scenario::isDrt).orElse(false);
     }
 
     /** True iff the concept maps to the dedicated Lausitz LMD baseline. */
     public boolean isLmdBaseline() {
-        try {
-            return HagridConfig.Scenario.valueOf(concept.toUpperCase())
-                    == HagridConfig.Scenario.LMD_BASELINE;
-        } catch (IllegalArgumentException ex) {
-            return false;
-        }
+        return HagridConfig.Scenario.tryParse(concept)
+                .map(s -> s == HagridConfig.Scenario.LMD_BASELINE).orElse(false);
     }
 
     /** True iff this is a DRT scenario that also carries the LMD carriers (married Baseline). */
@@ -2259,10 +2227,9 @@ public class HAGRIDSimulationConfig {
             // DRT_MODULAR always needs the LMD preprocessing inputs regardless of the freight flag
             // (it always runs the offline jsprit preprocessing - runsCarrierModules() is what
             // gates whether the CarrierModule ALSO runs, not whether jsprit does); the married
-            // baseline needs them only when drtWithFreight is set. concept.toUpperCase() cannot
-            // throw here: isDrtScenario() being true already proved it parses.
-            boolean modular = HagridConfig.Scenario.valueOf(concept.toUpperCase())
-                    == HagridConfig.Scenario.DRT_MODULAR;
+            // baseline needs them only when drtWithFreight is set. Scenario.parse cannot throw
+            // here: isDrtScenario() being true already proved it parses.
+            boolean modular = HagridConfig.Scenario.parse(concept) == HagridConfig.Scenario.DRT_MODULAR;
             if (isDrtWithFreight() || modular) {
                 checkFile(Path.of(getLmdDemandShapefile()), "LMD demand shapefile", missing);
                 checkFile(Path.of(getLmdDepotCsv()), "LMD depot CSV", missing);

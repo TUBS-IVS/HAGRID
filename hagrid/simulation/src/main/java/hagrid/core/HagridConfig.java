@@ -60,6 +60,19 @@ public class HagridConfig {
     // SCENARIO ENUM
     // =========================================================================
     
+    /**
+     * The simulation concepts. Naming convention (code-hygiene wave 2026-11-25):
+     * <ul>
+     *   <li>The constant names are the start-string vocabulary ({@code concept=drt_modular}), the
+     *       run-id prefix ({@code LMD_BASELINE_13052025_TAG}) and the {@code scenario} field of
+     *       {@code run_metadata.json}. They are frozen: renaming one would invalidate start strings
+     *       and run folders.</li>
+     *   <li>A concept string becomes a constant only via {@link #parse} / {@link #tryParse}
+     *       (case-insensitive), never via an inline {@code valueOf(concept.toUpperCase())}.</li>
+     *   <li>A group of concepts is asked for with an {@code is<Group>()} predicate
+     *       ({@link #isDrt()}, {@link #isLausitz()}); a single concept is compared with {@code ==}.</li>
+     * </ul>
+     */
     public enum Scenario {
         BASECASE,
         WHITE_LABEL,
@@ -79,9 +92,34 @@ public class HagridConfig {
             return this == DRT_BASELINE || this == DRT_SHAREDUSE || this == DRT_MODULAR;
         }
 
-        /** True for every Lausitz-bound scenario (all DRT scenarios + the dedicated LMD baseline). */
-        public boolean requiresLausitz() {
+        /**
+         * True for every Lausitz concept (all DRT scenarios + the dedicated LMD baseline); these
+         * require StudyArea.LAUSITZ_HOYERSWERDA.
+         */
+        public boolean isLausitz() {
             return isDrt() || this == LMD_BASELINE;
+        }
+
+        /**
+         * Parses a start-string concept, case-insensitively ({@code valueOf(concept.toUpperCase())}).
+         *
+         * @throws IllegalArgumentException if the concept names no constant
+         * @throws NullPointerException     if concept is null
+         */
+        public static Scenario parse(String concept) {
+            return valueOf(concept.toUpperCase());
+        }
+
+        /** Like {@link #parse}, but empty for a null concept or one that names no constant. */
+        public static Optional<Scenario> tryParse(String concept) {
+            if (concept == null) {
+                return Optional.empty();
+            }
+            try {
+                return Optional.of(parse(concept));
+            } catch (IllegalArgumentException ex) {
+                return Optional.empty();
+            }
         }
     }
 
@@ -870,7 +908,7 @@ public class HagridConfig {
 
     // --- Scenario setters for ScenarioRunner ---
     public void setConcept(String concept) {
-        this.scenario = Scenario.valueOf(concept.toUpperCase());
+        this.scenario = Scenario.parse(concept);
         providers.initializeDefaultRates(scenario);
     }
 
