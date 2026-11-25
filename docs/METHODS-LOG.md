@@ -5502,6 +5502,9 @@ weiter, hier nur die Messwerte, die nirgends sonst standen.
   0,5–2,5 (Audit MOD-01).
 - **LMD-Jitter:** `s` = 15 min ist in v2 explizit zugeordnet (B11), ohne Verhaltensänderung
   (Carrier-Datei bytegleich).
+- **1d-Testcode:** behoben (Code-Hygiene H4): Die Erhaltungsprüfung nimmt jetzt einen `record`
+  (`ModularKpiHandler.ConservationCounters`, Aufbau nur über benannte Setter) und nennt im Fehlerlog
+  jeden Zähler mit Wert; gemeinsame 1d-Fixtures in `ModularTestFixtures`, `fixtureLink()` einheitlich.
 
 ### 2.81 Lausitz-Modell v2: Lesart, Kennzeichnung, Quellen
 

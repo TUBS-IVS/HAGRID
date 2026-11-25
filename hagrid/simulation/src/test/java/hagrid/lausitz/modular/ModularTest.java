@@ -2,26 +2,20 @@ package hagrid.lausitz.modular;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.matsim.api.core.v01.Coord;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.network.Link;
-import org.matsim.api.core.v01.network.Network;
-import org.matsim.api.core.v01.network.NetworkFactory;
-import org.matsim.api.core.v01.network.Node;
 import org.matsim.contrib.drt.schedule.DrtDriveTask;
 import org.matsim.contrib.drt.schedule.DrtStayTask;
 import org.matsim.contrib.drt.schedule.DrtTaskBaseType;
 import org.matsim.contrib.dvrp.fleet.DvrpVehicle;
-import org.matsim.contrib.dvrp.fleet.DvrpVehicleImpl;
-import org.matsim.contrib.dvrp.fleet.ImmutableDvrpVehicleSpecification;
 import org.matsim.contrib.dvrp.load.DvrpLoad;
 import org.matsim.contrib.dvrp.load.IntegerLoadType;
-import org.matsim.contrib.dvrp.path.VrpPathWithTravelData;
-import org.matsim.contrib.dvrp.path.VrpPaths;
 import org.matsim.contrib.dvrp.schedule.Schedule;
 import org.matsim.contrib.dvrp.schedule.StayTask;
-import org.matsim.core.network.NetworkUtils;
 
+import static hagrid.lausitz.modular.ModularTestFixtures.fixtureLink;
+import static hagrid.lausitz.modular.ModularTestFixtures.fixturePath;
+import static hagrid.lausitz.modular.ModularTestFixtures.fixtureVehicle;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @DisplayName("Modular")
@@ -175,44 +169,5 @@ class ModularTest {
                 .containsEntry("routedDurationS", "1800.0");
     }
 
-    // --- fixture helpers ---
-
-    private Link fixtureLink() {
-        Network net = NetworkUtils.createNetwork();
-        NetworkFactory f = net.getFactory();
-        Node a = f.createNode(Id.createNodeId("a"), new Coord(0, 0));
-        Node b = f.createNode(Id.createNodeId("b"), new Coord(1000, 0));
-        net.addNode(a);
-        net.addNode(b);
-        Link link = f.createLink(Id.createLinkId("l0"), a, b);
-        link.setLength(1000);
-        link.setFreespeed(13.9);
-        link.setCapacity(1800);
-        link.setNumberOfLanes(1);
-        net.addLink(link);
-        return link;
-    }
-
-    /** Vehicle with an initial 0..86400 STAY on {@code link}; capacity 10 (passenger seats). */
-    private DvrpVehicle fixtureVehicle(Link link) {
-        ImmutableDvrpVehicleSpecification spec = ImmutableDvrpVehicleSpecification.newBuilder()
-                .id(Id.create("drt_1", DvrpVehicle.class))
-                .startLinkId(link.getId())
-                .capacity(10)
-                .serviceBeginTime(0.0)
-                .serviceEndTime(86400.0)
-                .build();
-        DvrpVehicle vehicle = new DvrpVehicleImpl(spec, link);
-        vehicle.getSchedule().addTask(new DrtStayTask(0.0, 86400.0, link));
-        return vehicle;
-    }
-
-    /**
-     * VERIFY-SOURCE: a same-link "path" is cheapest via {@link VrpPaths#createZeroLengthPath}
-     * (departure == arrival, travelTime 0 when not diverting) — no router/TravelTime needed at
-     * all, since {@code calcAndCreatePath}'s router call is only reached when fromLink != toLink.
-     */
-    private VrpPathWithTravelData fixturePath(Link link, double departureTime) {
-        return VrpPaths.createZeroLengthPath(link, departureTime, false);
-    }
+    // fixtures: ModularTestFixtures (fixtureLink / fixtureVehicle / fixturePath)
 }

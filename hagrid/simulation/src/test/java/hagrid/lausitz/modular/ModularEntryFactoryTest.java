@@ -2,12 +2,8 @@ package hagrid.lausitz.modular;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.matsim.api.core.v01.Coord;
-import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.network.Link;
 import org.matsim.api.core.v01.network.Network;
-import org.matsim.api.core.v01.network.NetworkFactory;
-import org.matsim.api.core.v01.network.Node;
 import org.matsim.contrib.drt.optimizer.VehicleEntry;
 import org.matsim.contrib.drt.optimizer.Waypoint;
 import org.matsim.contrib.drt.schedule.DrtDriveTask;
@@ -15,16 +11,11 @@ import org.matsim.contrib.drt.schedule.DrtStayTask;
 import org.matsim.contrib.drt.schedule.DrtTaskFactory;
 import org.matsim.contrib.drt.schedule.DrtTaskFactoryImpl;
 import org.matsim.contrib.dvrp.fleet.DvrpVehicle;
-import org.matsim.contrib.dvrp.fleet.DvrpVehicleImpl;
-import org.matsim.contrib.dvrp.fleet.ImmutableDvrpVehicleSpecification;
 import org.matsim.contrib.dvrp.load.DvrpLoadType;
 import org.matsim.contrib.dvrp.load.IntegerLoadType;
-import org.matsim.contrib.dvrp.path.VrpPathWithTravelData;
-import org.matsim.contrib.dvrp.path.VrpPaths;
 import org.matsim.contrib.dvrp.router.TimeAsTravelDisutility;
 import org.matsim.contrib.dvrp.schedule.Schedule;
 import org.matsim.contrib.dvrp.schedule.StayTask;
-import org.matsim.core.network.NetworkUtils;
 import org.matsim.core.router.util.TravelDisutility;
 import org.matsim.core.router.util.TravelTime;
 import org.matsim.core.trafficmonitoring.FreeSpeedTravelTime;
@@ -35,6 +26,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import static hagrid.lausitz.modular.ModularTestFixtures.linkId;
+import static hagrid.lausitz.modular.ModularTestFixtures.fixtureLink;
+import static hagrid.lausitz.modular.ModularTestFixtures.fixturePath;
+import static hagrid.lausitz.modular.ModularTestFixtures.fixtureVehicle;
+import static hagrid.lausitz.modular.ModularTestFixtures.singleLinkNetwork;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -51,8 +47,8 @@ class ModularEntryFactoryTest {
     @Test
     @DisplayName("returns null for a freight-committed vehicle (D2 strict lockout), delegates otherwise")
     void lockoutViaCommitmentPredicate() {
-        Network network = buildNetwork();
-        Link link = network.getLinks().get(Id.createLinkId("l0"));
+        Network network = singleLinkNetwork();
+        Link link = network.getLinks().get(linkId());
         VehicleEntry sentinel = fixtureSentinel(link);
         // review Minor: capture currentTime to prove the factory forwards it to the delegate
         // verbatim (not just that it forwards SOME entry) - and, since this list only grows on
@@ -125,17 +121,9 @@ class ModularEntryFactoryTest {
         return new VehicleEntry(null, start, ImmutableList.of(), new double[] {0.0}, List.of(), 0.0);
     }
 
-    /** Vehicle with an initial 0..86400 STAY on {@code link}, STARTED; capacity 10. */
+    /** {@link ModularTestFixtures#fixtureVehicle} with its schedule STARTED (current = the STAY). */
     private DvrpVehicle fixtureVehicleIdle(Link link) {
-        ImmutableDvrpVehicleSpecification spec = ImmutableDvrpVehicleSpecification.newBuilder()
-                .id(Id.create("drt_1", DvrpVehicle.class))
-                .startLinkId(link.getId())
-                .capacity(10)
-                .serviceBeginTime(0.0)
-                .serviceEndTime(86400.0)
-                .build();
-        DvrpVehicle vehicle = new DvrpVehicleImpl(spec, link);
-        vehicle.getSchedule().addTask(new DrtStayTask(0.0, 86400.0, link));
+        DvrpVehicle vehicle = fixtureVehicle(link);
         vehicle.getSchedule().nextTask();
         return vehicle;
     }
@@ -172,27 +160,4 @@ class ModularEntryFactoryTest {
         }
     }
 
-    private VrpPathWithTravelData fixturePath(Link link, double departureTime) {
-        return VrpPaths.createZeroLengthPath(link, departureTime, false);
-    }
-
-    private Link fixtureLink() {
-        return buildNetwork().getLinks().get(Id.createLinkId("l0"));
-    }
-
-    private Network buildNetwork() {
-        Network net = NetworkUtils.createNetwork();
-        NetworkFactory f = net.getFactory();
-        Node a = f.createNode(Id.createNodeId("a"), new Coord(0, 0));
-        Node b = f.createNode(Id.createNodeId("b"), new Coord(1000, 0));
-        net.addNode(a);
-        net.addNode(b);
-        Link link = f.createLink(Id.createLinkId("l0"), a, b);
-        link.setLength(1000);
-        link.setFreespeed(13.9);
-        link.setCapacity(1800);
-        link.setNumberOfLanes(1);
-        net.addLink(link);
-        return net;
-    }
 }

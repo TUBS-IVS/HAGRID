@@ -448,9 +448,21 @@ public final class ModularKpiHandler implements ModularTourEventHandler, TaskSta
         long parcelsServedLate = sum(s -> true, s -> s.parcelsServedLate);
         long toursRejectedAtSplice = count(s -> s.rejectedAtSplice);
 
-        logConservationViolationIfAny(toursPlanned, toursExpired, toursDispatched, toursCompleted,
-                toursIncomplete, toursPendingEod, parcelsPlanned, parcelsExpired, parcelsDispatched,
-                parcelsServed, parcelsUnserved, parcelsPendingEod, deltaParcels);
+        logConservationViolationIfAny(ConservationCounters.builder()
+                .toursPlanned(toursPlanned)
+                .toursExpired(toursExpired)
+                .toursDispatched(toursDispatched)
+                .toursCompleted(toursCompleted)
+                .toursIncomplete(toursIncomplete)
+                .toursPendingEod(toursPendingEod)
+                .parcelsPlanned(parcelsPlanned)
+                .parcelsExpired(parcelsExpired)
+                .parcelsDispatched(parcelsDispatched)
+                .parcelsServed(parcelsServed)
+                .parcelsUnserved(parcelsUnserved)
+                .parcelsPendingEod(parcelsPendingEod)
+                .deltaParcels(deltaParcels)
+                .build());
 
         List<String> lines = new ArrayList<>(List.of("metric;value",
                 "tours_planned;" + toursPlanned,
@@ -578,38 +590,93 @@ public final class ModularKpiHandler implements ModularTourEventHandler, TaskSta
     }
 
     /**
+     * The 13 counters the shutdown-time conservation check reads (code-hygiene wave 2026-11-25,
+     * METHODS-LOG 2.80). Built only through {@link #builder()} with one named setter per field, so
+     * the call site cannot swap two counters the way 13 positional {@code long} parameters could:
+     * such a swap would corrupt the only safeguard of the freight bookkeeping, and for the
+     * symmetric identities (e.g. served vs. unserved) it would not even flip a flag.
+     * {@link #toString()} names every field with its value; the violation log uses it.
+     */
+    record ConservationCounters(long toursPlanned, long toursExpired, long toursDispatched,
+            long toursCompleted, long toursIncomplete, long toursPendingEod,
+            long parcelsPlanned, long parcelsExpired, long parcelsDispatched, long parcelsServed,
+            long parcelsUnserved, long parcelsPendingEod, long deltaParcels) {
+
+        static Builder builder() {
+            return new Builder();
+        }
+
+        /** Named setters; {@link #build()} fails if any counter was left unset. */
+        static final class Builder {
+            private Long toursPlanned, toursExpired, toursDispatched, toursCompleted, toursIncomplete,
+                    toursPendingEod, parcelsPlanned, parcelsExpired, parcelsDispatched, parcelsServed,
+                    parcelsUnserved, parcelsPendingEod, deltaParcels;
+
+            Builder toursPlanned(long v) { toursPlanned = v; return this; }
+            Builder toursExpired(long v) { toursExpired = v; return this; }
+            Builder toursDispatched(long v) { toursDispatched = v; return this; }
+            Builder toursCompleted(long v) { toursCompleted = v; return this; }
+            Builder toursIncomplete(long v) { toursIncomplete = v; return this; }
+            Builder toursPendingEod(long v) { toursPendingEod = v; return this; }
+            Builder parcelsPlanned(long v) { parcelsPlanned = v; return this; }
+            Builder parcelsExpired(long v) { parcelsExpired = v; return this; }
+            Builder parcelsDispatched(long v) { parcelsDispatched = v; return this; }
+            Builder parcelsServed(long v) { parcelsServed = v; return this; }
+            Builder parcelsUnserved(long v) { parcelsUnserved = v; return this; }
+            Builder parcelsPendingEod(long v) { parcelsPendingEod = v; return this; }
+            Builder deltaParcels(long v) { deltaParcels = v; return this; }
+
+            ConservationCounters build() {
+                return new ConservationCounters(
+                        req(toursPlanned, "toursPlanned"), req(toursExpired, "toursExpired"),
+                        req(toursDispatched, "toursDispatched"), req(toursCompleted, "toursCompleted"),
+                        req(toursIncomplete, "toursIncomplete"), req(toursPendingEod, "toursPendingEod"),
+                        req(parcelsPlanned, "parcelsPlanned"), req(parcelsExpired, "parcelsExpired"),
+                        req(parcelsDispatched, "parcelsDispatched"), req(parcelsServed, "parcelsServed"),
+                        req(parcelsUnserved, "parcelsUnserved"), req(parcelsPendingEod, "parcelsPendingEod"),
+                        req(deltaParcels, "deltaParcels"));
+            }
+
+            private static long req(Long v, String name) {
+                if (v == null) {
+                    throw new IllegalStateException("ConservationCounters: " + name + " not set");
+                }
+                return v;
+            }
+        }
+    }
+
+    /**
      * Loud but NON-FATAL (design mandate): logs an error and returns, never throws. A run that
      * already spent hours computing must still write its CSV even if the accounting looks
      * suspect - see class javadoc for which of the five identities can actually fail vs. which
      * are tautological by construction.
      */
-    private void logConservationViolationIfAny(long toursPlanned, long toursExpired,
-            long toursDispatched, long toursCompleted, long toursIncomplete, long toursPendingEod,
-            long parcelsPlanned, long parcelsExpired, long parcelsDispatched, long parcelsServed,
-            long parcelsUnserved, long parcelsPendingEod, long deltaParcels) {
-        boolean toursConserve = toursPlanned == toursExpired + toursDispatched + toursPendingEod;
-        boolean toursDispatchConserves = toursDispatched == toursCompleted + toursIncomplete;
-        boolean parcelsConserve = parcelsPlanned == parcelsExpired + parcelsDispatched + parcelsPendingEod;
-        boolean parcelsDispatchConserves = parcelsDispatched == parcelsServed + parcelsUnserved;
-        boolean deltaConserves = deltaParcels == parcelsPlanned - parcelsServed;
+    private void logConservationViolationIfAny(ConservationCounters c) {
+        boolean toursConserve = c.toursPlanned() == c.toursExpired() + c.toursDispatched() + c.toursPendingEod();
+        boolean toursDispatchConserves = c.toursDispatched() == c.toursCompleted() + c.toursIncomplete();
+        boolean parcelsConserve = c.parcelsPlanned()
+                == c.parcelsExpired() + c.parcelsDispatched() + c.parcelsPendingEod();
+        boolean parcelsDispatchConserves = c.parcelsDispatched() == c.parcelsServed() + c.parcelsUnserved();
+        boolean deltaConserves = c.deltaParcels() == c.parcelsPlanned() - c.parcelsServed();
         if (!toursConserve || !toursDispatchConserves || !parcelsConserve
                 || !parcelsDispatchConserves || !deltaConserves) {
             LOG.error("Modular KPI conservation identity VIOLATED - CSV is suspect. "
                     + "toursConserve={} toursDispatchConserves={} parcelsConserve={} "
-                    + "parcelsDispatchConserves={} deltaConserves={}",
+                    + "parcelsDispatchConserves={} deltaConserves={} counters={}",
                     toursConserve, toursDispatchConserves, parcelsConserve,
-                    parcelsDispatchConserves, deltaConserves);
+                    parcelsDispatchConserves, deltaConserves, c);
         }
         // Minor 2 (Task 9 review): identities 1/3 above are tautological by construction (see
         // class javadoc) - a tour double-counted into more than one bucket (e.g. both EXPIRED and
         // DISPATCHED) would silently drive a *_pending_eod residual NEGATIVE without tripping any
         // of the five identities. This is the one hole the identity set structurally cannot see,
         // so it gets its own explicit, independent check.
-        if (toursPendingEod < 0 || parcelsPendingEod < 0) {
+        if (c.toursPendingEod() < 0 || c.parcelsPendingEod() < 0) {
             LOG.error("Modular KPI pending_eod residual is NEGATIVE - some tour (or its parcels)"
                     + " was counted in more than one mutually-exclusive bucket (e.g. both expired"
                     + " and dispatched). toursPendingEod={} parcelsPendingEod={}",
-                    toursPendingEod, parcelsPendingEod);
+                    c.toursPendingEod(), c.parcelsPendingEod());
         }
     }
 
