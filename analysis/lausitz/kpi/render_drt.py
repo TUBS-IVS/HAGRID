@@ -372,7 +372,14 @@ def _tiles(data):
             sub = _fmt_pct(share) + " Personalanteil"
         else:
             sub = ""
-        t.append(_ctile("cost_total", _fmt_de(v) + " EUR", "Direkte Betriebskosten", sub,
+        label = "Direkte Betriebskosten"
+        # Two-fleet run: cost_total is DRT + vans, cost_per_ride is the DRT cost alone over
+        # the rides (economics.py). Name both, or one tile shows two different sums.
+        cost_drt, cost_lmd = _kpi(kpis, "cost_drt_total"), _kpi(kpis, "cost_lmd_total")
+        if cost_drt is not None and cost_lmd:
+            label += " (DRT + Vans)"
+            sub = "DRT " + _fmt_de(cost_drt) + " EUR" + ((" · " + sub) if sub else "")
+        t.append(_ctile("cost_total", _fmt_de(v) + " EUR", label, sub,
                         tip=_COST_TIP_UNIFIED))
     else:
         v = _kpi(kpis, "drt_cost_bottom_up_placeholder")

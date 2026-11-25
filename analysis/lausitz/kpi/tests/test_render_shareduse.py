@@ -68,3 +68,15 @@ def test_run_without_walk_channel_keeps_the_old_tile():
     html, _ = render_shareduse.build_tab(_data(old), uid="s")
     assert "5.946" in html
     assert "zu Fuß" not in html.split("Paket-Bilanz")[0]
+
+
+def test_vintage_caveat_is_dropped_when_the_run_proves_it_is_post_fix():
+    """The caveat about pre-2026-08-13 detour files appeared on every 1c board, also on a run
+    of 2026-11-23. chi_detour now marks runs whose metadata proves a later code state."""
+    rows = _REAL + [("chi_detour_segments_evaluated", 956), ("chi_detour_post_fix", 1)]
+    assert "Versionsstempel" not in render_shareduse._caveats(_data(rows).kpis, None)
+
+
+def test_vintage_caveat_stays_without_that_proof():
+    rows = _REAL + [("chi_detour_segments_evaluated", 956)]
+    assert "Versionsstempel" in render_shareduse._caveats(_data(rows).kpis, None)

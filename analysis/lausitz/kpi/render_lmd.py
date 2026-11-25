@@ -160,14 +160,18 @@ def _tiles(data):
         t.append(_tile(_fmt_de(v), "Pakete", sub,
                         tip="Gesamtzahl der Pakete ueber alle Carrier (parcels_total)."))
 
-    # 7. Verpasste Pakete [sub: rate = missed/total]
+    # 7. Not-at-home-Overlay [sub: rate = missed/total]. parcels_missed is a label on parcels
+    # that were planned, driven and handed over (METHODS-LOG 2.66), not a transport outcome:
+    # the tile must not read like a shortfall next to a delivery rate of 100 %.
     v = _kpi(kpis, "parcels_missed")
     if v is not None:
         total = _kpi(kpis, "parcels_total")
-        sub = (_fmt_pct(v / total) if total else "")
-        t.append(_tile(_fmt_de(v), "Verpasste Pakete", sub,
-                        tip="Nicht zugestellte, aber zugewiesene Pakete (parcels_missed, "
-                            "nach Low-Util-Umverteilung)."))
+        sub = ((_fmt_pct(v / total) + " · ") if total else "") + "nicht in der Zustellquote"
+        t.append(_tile(_fmt_de(v), "Not-at-home-Overlay", sub,
+                        tip="Pakete mit dem Etikett 'Empfaenger nicht angetroffen' "
+                            "(parcels_missed, nach Low-Util-Umverteilung). Das Overlay ist "
+                            "kosmetisch: die Pakete wurden gefahren und zaehlen als zugestellt "
+                            "(METHODS-LOG 2.66)."))
 
     # 8. Unassigned
     v = _kpi(kpis, "parcels_unassigned")

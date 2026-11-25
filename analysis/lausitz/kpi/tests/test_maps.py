@@ -531,3 +531,14 @@ def test_simplify_latlon_m_rejects_metric_coordinates():
     pts = [(5700000.0, 460000.0), (5700050.0, 460050.0), (5700100.0, 460000.0)]
     with pytest.raises(ValueError):
         geometry.simplify_latlon_m(pts)
+
+
+def test_lmd_stops_carry_their_carrier(tmp_path):
+    """The map's carrier filter skipped any object without a `carrier` field, and stops had
+    none: in "Stopps" mode the carrier select changed nothing (found 2026-11-25)."""
+    data = maps.build_map_data("does-not-matter", "MINI", fev=_mini_fev(tmp_path),
+                               carriers=_mini_carriers(), excluded=set(),
+                               link_geo=_mini_link_geo())
+    stops = data["lmd"]["stops"]
+    assert stops, "fixture must yield at least one stop"
+    assert all(s.get("carrier") == "dhl" for s in stops)

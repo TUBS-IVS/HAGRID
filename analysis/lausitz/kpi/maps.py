@@ -420,8 +420,10 @@ def _lmd_stops(fev, carriers, excluded, link_geo):
                 if mid is None:
                     continue
                 lat, lon = mid
-                stops.append({"lat": lat, "lon": lon, "provider": prov, "veh": vid,
-                              "t": int(st), "demand": d})
+                # `carrier` feeds the map's carrier filter; without it that filter skipped
+                # every stop (render_maps pass(): objects without a carrier always pass).
+                stops.append({"lat": lat, "lon": lon, "provider": prov, "carrier": c.carrier_id,
+                              "veh": vid, "t": int(st), "demand": d})
     return stops
 
 

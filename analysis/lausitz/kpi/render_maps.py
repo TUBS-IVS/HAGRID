@@ -128,10 +128,21 @@ def _lmd_html(lmd, uid):
         '<div id="map_lmd_' + uid + '" style="' + _MAP_STYLE + '"></div></div>')
 
 
-_TILE_JS = ("var TILE = DARK ? 'dark_all' : 'light_all';\n"
-            "L.tileLayer('https://{s}.basemaps.cartocdn.com/' + TILE + "
-            "'/{z}/{x}/{y}{r}.png', {attribution: 'OpenStreetMap, CARTO', "
-            "maxZoom: 19, subdomains: 'abcd'}).addTo(map);\n")
+# Basemap: basemap.de web raster (BKG, CC BY 4.0), grey style. It needs neither an API key nor
+# a Referer, and the boards are opened from file://, where the browser sends none. CARTO (used
+# until 2026-11-25) answers every tile with an "API KEY REQUIRED" image, and
+# tile.openstreetmap.org blocks requests without a Referer. WMTS path order is {z}/{y}/{x}.
+# There is no dark style, so dark mode inverts the grey tiles with a CSS filter.
+_TILE_JS = ("if (DARK && !document.getElementById('bm-dark-css')) {\n"
+            "  var bmCss = document.createElement('style'); bmCss.id = 'bm-dark-css';\n"
+            "  bmCss.textContent = '.bm-dark{filter:invert(1) hue-rotate(180deg) "
+            "brightness(.85) contrast(.9);}';\n"
+            "  document.head.appendChild(bmCss);\n"
+            "}\n"
+            "L.tileLayer('https://sgx.geodatenzentrum.de/wmts_basemapde/tile/1.0.0/"
+            "de_basemapde_web_raster_grau/default/GLOBAL_WEBMERCATOR/{z}/{y}/{x}.png', "
+            "{attribution: '&copy; basemap.de / BKG, CC BY 4.0', maxZoom: 19, "
+            "maxNativeZoom: 18, className: DARK ? 'bm-dark' : 'bm-light'}).addTo(map);\n")
 
 
 _DRT_JS = """
@@ -308,10 +319,39 @@ _LMD_JS = """
     var r = document.querySelector('input[name="lmd_mode___UID__"]:checked');
     return r ? r.value : 'tours';
   }
+  var SEL_IDS = ['lmd_prov___UID__', 'lmd_carr___UID__', 'lmd_veh___UID__'];
+  // Leaves only the options that still have a tour under the selects to their left;
+  // a selection that drops out falls back to "Alle".
+  function narrow(el, keep){
+    Array.prototype.forEach.call(el.options, function(opt){
+      var ok = opt.value === 'all' || keep(opt.value);
+      opt.hidden = !ok; opt.disabled = !ok;
+    });
+    var cur = el.options[el.selectedIndex];
+    if (cur && cur.hidden) el.value = 'all';
+  }
+  function syncOptions(){
+    var tours = MD.tours || [];
+    var p = document.getElementById(SEL_IDS[0]).value;
+    narrow(document.getElementById(SEL_IDS[1]), function(val){
+      return tours.some(function(t){ return t.carrier === val && (p === 'all' || t.provider === p); });
+    });
+    var c = document.getElementById(SEL_IDS[1]).value;
+    narrow(document.getElementById(SEL_IDS[2]), function(val){
+      return tours.some(function(t){
+        return t.veh === val && (p === 'all' || t.provider === p) && (c === 'all' || t.carrier === c);
+      });
+    });
+  }
   function apply(){
     map.removeLayer(tourG); map.removeLayer(stopG);
     if (heatLayer) map.removeLayer(heatLayer);
     var mode = currentMode();
+    // The link heat covers the whole freight fleet and cannot be filtered: lock the selects.
+    SEL_IDS.forEach(function(id){
+      var el = document.getElementById(id);
+      if (el){ el.disabled = (mode === 'heat'); el.title = (mode === 'heat') ? 'Heatmap zeigt alle Fahrzeuge' : ''; }
+    });
     if (mode === 'tours'){ renderTours(); tourG.addTo(map); }
     else if (mode === 'stops'){ renderStops(); stopG.addTo(map); }
     else { var h = ensureHeat(); if (h) h.addTo(map); }
@@ -319,8 +359,9 @@ _LMD_JS = """
   Array.prototype.forEach.call(document.getElementsByName('lmd_mode___UID__'), function(el){
     el.addEventListener('change', apply);
   });
-  ['lmd_prov___UID__', 'lmd_carr___UID__', 'lmd_veh___UID__'].forEach(function(id){
-    var el = document.getElementById(id); if (el) el.addEventListener('change', apply);
+  SEL_IDS.forEach(function(id){
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('change', function(){ syncOptions(); apply(); });
   });
   apply();
   window.addEventListener('resize', function(){ map.invalidateSize(); });

@@ -57,6 +57,7 @@ from pathlib import Path
 
 import pandas as pd
 
+import run_meta
 from common import row
 from distributions import bin_fixed, dist_row
 
@@ -103,6 +104,14 @@ def extract(run_dir, prefix):
         row("channel", "chi_detour_evaluations_total", int(df["evaluations"].sum()),
             "attempts", "shareduse_detour_min"),
     ]
+    # The file has no version stamp, but the run's metadata can prove the vintage:
+    # RunMetadataWriter writes `chi_gate_form` only since 1e0114f (2026-11-19), long after the
+    # 2026-08-13 gate fix. Its presence marks the file post-fix; its absence proves nothing.
+    meta = run_meta.read_metadata_json(run_dir) or {}
+    if "chi_gate_form" in meta:
+        rows.append(row("channel", "chi_detour_post_fix", 1, "flag",
+                        "run_metadata.json chi_gate_form=" + str(meta["chi_gate_form"])
+                        + " (key exists only in code after the 2026-08-13 gate fix)"))
     dist_rows = []
 
     delivered = df[df["outcome"].isin(DELIVERED_OUTCOMES)]["min_detour_s"]

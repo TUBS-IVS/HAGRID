@@ -131,9 +131,12 @@ def _caveats(k, dist):
     count is a fact of the export, not a defect of this run."""
     notes = []
     if _kpi(k, "chi_detour_segments_evaluated") is not None:
-        notes.append("Die Umweg-Datei trägt keinen Versionsstempel. Läufe von <b>vor dem "
-                     "2026-08-13</b> (χ-Gate-Fix) unterschätzen den Umweg systematisch; aus den "
-                     "Zahlen selbst ist das nicht erkennbar (METHODS-LOG §2.35).")
+        # chi_detour marks a run whose metadata proves a code state after the gate fix
+        # (chi_detour_post_fix); only without that proof does the vintage stay open.
+        if _kpi(k, "chi_detour_post_fix") != 1:
+            notes.append("Die Umweg-Datei trägt keinen Versionsstempel. Läufe von <b>vor dem "
+                         "2026-08-13</b> (χ-Gate-Fix) unterschätzen den Umweg systematisch; aus "
+                         "den Zahlen selbst ist das nicht erkennbar (METHODS-LOG §2.35).")
         if dist is not None and "series" in dist.columns:
             n = len(dist[dist["series"] == "chi_detour_min_delivered"])
             if 0 < n <= 4:

@@ -123,3 +123,34 @@ def test_missing_optional_layers_do_not_break_build():
     assert 'id="map_drt_m0"' in blocks["drt"]["html"]
     assert 'id="map_lmd_m0"' in blocks["lmd"]["html"]
     assert "MAP_DATA_m0" in blocks["head"]
+
+
+# ---------------------------------------------------------------------------
+# Dashboard fix wave 2026-11-25
+# ---------------------------------------------------------------------------
+
+def test_basemap_needs_no_api_key():
+    """CARTO answers every basemap tile with an "API KEY REQUIRED" image (checked 2026-11-25,
+    with and without Referer). basemap.de (BKG, CC BY 4.0) serves tiles without key or Referer,
+    which matters because the boards are opened from file://. WMTS order is {z}/{y}/{x}."""
+    blocks = render_maps.build_blocks(_map_data(), uid="m0")
+    for tab in ("drt", "lmd"):
+        js = blocks[tab]["js"]
+        assert "cartocdn" not in js
+        assert "sgx.geodatenzentrum.de/wmts_basemapde" in js
+        assert "GLOBAL_WEBMERCATOR/{z}/{y}/{x}.png" in js
+        assert "BKG" in js
+
+
+def test_lmd_heatmap_mode_disables_the_filters():
+    """The link heat is aggregated over the whole freight fleet (maps._lmd_heat), so the three
+    selects cannot filter it. They are disabled in that mode instead of silently doing nothing."""
+    js = render_maps.build_blocks(_map_data(), uid="m0")["lmd"]["js"]
+    assert "el.disabled = (mode === 'heat')" in js
+
+
+def test_lmd_selects_narrow_each_other():
+    """Choosing a provider leaves only its carriers and vehicles selectable."""
+    js = render_maps.build_blocks(_map_data(), uid="m0")["lmd"]["js"]
+    assert "function syncOptions()" in js
+    assert "opt.hidden = !ok" in js
