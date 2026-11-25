@@ -114,11 +114,14 @@ class SimulationRunnerUtilsLoggingTest {
         // classpath goes through an @argfile: the surefire classpath exceeds the Windows command-line limit
         Path argFile = tmp.resolve("java.args");
         Files.writeString(argFile, "-cp \"" + System.getProperty("java.class.path").replace("\\", "\\\\") + "\"\n");
+        Path childOut = tmp.resolve("child.out");
         Process p = new ProcessBuilder(java, "@" + argFile,
                 "-Dhagrid.output.root=" + root, LogProbeMain.class.getName())
                 .directory(cwd.toFile()).redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+                .redirectOutput(childOut.toFile()).start();
         assertThat(p.waitFor(120, TimeUnit.SECONDS)).isTrue();
+        // final review H1-m1: a crashed child says so, instead of surfacing only as a missing hagrid.log
+        assertThat(p.exitValue()).as("child JVM exit code; its output:%n%s", Files.readString(childOut)).isZero();
 
         assertThat(root.resolve("logs").resolve("hagrid.log")).isRegularFile();
         assertThat(cwd.resolve("hagrid-output")).doesNotExist();
