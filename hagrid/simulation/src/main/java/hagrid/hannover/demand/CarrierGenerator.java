@@ -2,6 +2,7 @@ package hagrid.hannover.demand;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
 import hagrid.hannover.pipeline.CarrierMergeLog;
 import hagrid.core.util.GeoUtils;
@@ -129,11 +130,11 @@ public class CarrierGenerator implements Runnable {
                         LOGGER.info("Carrier generation completed.");
                         
 
-                        new CarrierPlanWriter(carriers).write(hagridConfig.io().deliveryCarriersUnrouted());
-                        LOGGER.info("Written: {}", hagridConfig.io().deliveryCarriersUnrouted());
+                        new CarrierPlanWriter(carriers).write(new HannoverPaths(hagridConfig.io()).deliveryCarriersUnrouted());
+                        LOGGER.info("Written: {}", new HannoverPaths(hagridConfig.io()).deliveryCarriersUnrouted());
 
-                        new CarrierVehicleTypeWriter(vehicleTypes).write(hagridConfig.io().vehicleTypesOutput());
-                        LOGGER.info("Written: {}", hagridConfig.io().vehicleTypesOutput());
+                        new CarrierVehicleTypeWriter(vehicleTypes).write(new HannoverPaths(hagridConfig.io()).vehicleTypesOutput());
+                        LOGGER.info("Written: {}", new HannoverPaths(hagridConfig.io()).vehicleTypesOutput());
                         // HAGRIDUtils.convertDemandFromParcelsToShapeFile(carriers,
                         // "phd/output/delivery_carriers.shp");
 

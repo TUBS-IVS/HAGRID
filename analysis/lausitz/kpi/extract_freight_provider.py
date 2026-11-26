@@ -28,8 +28,15 @@ import pandas as pd
 
 from carriers_parse import attr_float, attr_int, parse_carriers, parse_vehicle_types
 from freight_classify import carrier_type_of, classify_vehicle, provider_of
+from parse_checks import require_columns
 
 LOW_UTIL_THRESHOLD = 0.05
+
+# The TimeDistance columns this module reads. A file that exists but lacks one used to die with
+# a bare KeyError naming neither the column's file nor the reader.
+PER_CARRIER_COLUMNS = ("carrierId", "travelDistances[km]", "nuOfTours", "tourDurations[h]",
+                       "travelTimes[h]")
+PER_VEHICLE_COLUMNS = ("vehicleId", "travelDistance[km]")
 
 
 def prow(provider, kpi_name, value, unit, source):
@@ -148,7 +155,10 @@ def parse_run(run_dir, prefix):
                           vehrecords=vehrecords)
 
 
-def extract(run_dir, prefix, pf=None):
+def extract(run_dir, prefix, pf=None, quiet=False):
+    """Per-provider rows. `quiet`: skip the two build-log lines (provider count, provider
+    sums) -- for a second call within the same build (extract_freight's cost basis), so the
+    sums appear once in the console (final review H2-m3 / HS-c1); the rows are the same."""
     run_dir = Path(run_dir)
     if pf is None:
         pf = parse_run(run_dir, prefix)
@@ -167,6 +177,10 @@ def extract(run_dir, prefix, pf=None):
     tv_file = fr / "TimeDistance_perVehicle.tsv"
     tc = pd.read_csv(tc_file, sep="\t") if tc_file.exists() else pd.DataFrame()
     tv = pd.read_csv(tv_file, sep="\t") if tv_file.exists() else pd.DataFrame()
+    if tc_file.exists():
+        require_columns(tc.columns, PER_CARRIER_COLUMNS, tc_file)
+    if tv_file.exists():
+        require_columns(tv.columns, PER_VEHICLE_COLUMNS, tv_file)
 
     # km/tours/tour_hours are NOT re-allocated -- straight sums from the TSV,
     # grouped carrierId -> provider.
@@ -260,8 +274,11 @@ def extract(run_dir, prefix, pf=None):
         # das Overlay entfernt keinen jsprit-Job, die Fahrzeuge fahren jedes Paket
         # (Begründung am Code in extract_freight.py). delivered_net bleibt nur noch
         # Zwischenwert für delivery_rate_net_overlay.
-        delivery_rate = ((parcels_total - parcels_unassigned) / parcels_total
-                          if parcels_total else 1.0)
+        # Task A13 (EMI-05): this is jsprit's PLAN, not a delivery rate -- `delivery_rate`
+        # is reserved for the parcel_counts definition (on time at stop start / offered),
+        # so the per-provider share of planned parcels carries its own name.
+        assignment_rate_plan = ((parcels_total - parcels_unassigned) / parcels_total
+                                if parcels_total else 1.0)
         delivery_rate_net = ((parcels_total - parcels_missed - parcels_unassigned) / parcels_total
                               if parcels_total else 1.0)
         stops_per_h = (stops_n / tour_hours) if tour_hours else 0.0
@@ -275,8 +292,9 @@ def extract(run_dir, prefix, pf=None):
             prow(prov, "parcels_missed", parcels_missed, "parcels",
                  "carrier attributes (re-allocated)"),
             prow(prov, "parcels_unassigned", parcels_unassigned, "parcels", "carrier attributes"),
-            prow(prov, "delivery_rate", delivery_rate, "share",
-                 "computed (operational: overlay NOT deducted)"),
+            prow(prov, "assignment_rate_plan", assignment_rate_plan, "share",
+                 "jsprit plan, not a delivery rate ((total - unassigned) / total, "
+                 "overlay NOT deducted)"),
             prow(prov, "delivery_rate_net_overlay", delivery_rate_net, "share",
                  "computed (overlay deducted -- NOT comparable across arms)"),
             prow(prov, "vehicles", vehicles_n, "vehicles", "computed"),
@@ -296,7 +314,11 @@ def extract(run_dir, prefix, pf=None):
             prow(prov, "stops_per_km", stops_per_km, "stops/km", "computed"),
             prow(prov, "parcels_per_km", parcels_per_km, "parcels/km",
                  "computed (gross: overlay NOT deducted)"),
-            prow(prov, "cost_per_parcel", cost_per_parcel, "EUR/parcel", "computed"),
+            # Task A13 fix round 2: per PLANNED parcel, so not under the economics name
+            # cost_per_parcel (per DELIVERED parcel, parcel_counts).
+            prow(prov, "cost_per_parcel_planned", cost_per_parcel, "EUR/parcel",
+                 "computed: cost_total / (total - unassigned) -- jsprit plan basis, not per "
+                 "delivered parcel"),
             prow(prov, "excluded_vehicles", excluded_n, "vehicles", "computed"),
         ]
 
@@ -305,8 +327,15 @@ def extract(run_dir, prefix, pf=None):
     rows += _vehicle_type_rows(pf, tv)
     rows += _vehicle_typeid_rows(pf, tv)
 
+    if quiet:
+        return rows
     print("[provider] {} providers, {} excluded delivery vehicles".format(
         len(providers), len(excluded)))
+    # provider sums (handover point 3): what the carrier attributes say each provider carries,
+    # so a provider that parsed to 0 shows up in the build log
+    totals = [(r["provider"], r["value"]) for r in rows if r["kpi_name"] == "parcels_total"]
+    print("[provider] parcels_total per provider: {}; sum={}".format(
+        ", ".join("{}={}".format(p, v) for p, v in totals), sum(v for _p, v in totals)))
     return rows
 
 

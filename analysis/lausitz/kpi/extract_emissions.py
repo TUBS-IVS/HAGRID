@@ -17,6 +17,7 @@ than being silently priced as N1-III.
 import csv
 import gzip
 import re
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -24,6 +25,12 @@ import pandas as pd
 
 import emissions_emep as em
 from common import row
+from parse_checks import MissingColumnError
+
+# drt_service_time lives in analysis/lausitz/drt-headline (not a package): put that folder on
+# sys.path at import time, as before, then import it.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "drt-headline"))
+import drt_service_time  # noqa: E402
 
 # Explicit reference-mass assumption per named van type -> N1 segment.
 # The named types are what the LMD carriers use; CarrierVehicleFactory
@@ -43,7 +50,10 @@ EMIS_KEYS = ("CO", "NOx", "VOC", "PM_EXHAUST", "CH4", "SPN23", "N2O", "CO2",
 #: Fahr-Tasknamen aus drt_service_time._classify -> KPI-Flottenname. Ein
 #: Kaltstart wird dem Regime des FOLGENDEN Fahrblocks zugerechnet (Spec E6):
 #: nur so bleibt drt_* + freight_modular_* == total_* exakt.
-_DRIVE_REGIME = {"DRIVE": "drt", "FREIGHT_DRIVE": "freight_modular"}
+#: RELOCATE (Buckets REBALANCE/HOMING) ist Fahren (Spec KPI-01/EMI-01): es zaehlt
+#: zur Fahrzeit, loest nie einen eigenen Kaltstart aus und trennt keinen Fahrblock.
+_DRIVE_REGIME = {"DRIVE": "drt", "REBALANCE": "drt", "HOMING": "drt",
+                 "FREIGHT_DRIVE": "freight_modular"}
 _SOAK_TASK = "STAY"
 
 
@@ -144,6 +154,8 @@ def _capacities(run_dir):
             try:
                 vt = carriers_parse.parse_vehicle_types(p)
                 return {k: v.capacity for k, v in vt.items()}
+            except MissingColumnError:  # a broken input aborts, it is not an absent source
+                raise
             except Exception as e:
                 print("[emissions] vehicle types unreadable: " + str(e))
     return {}
@@ -303,9 +315,17 @@ def drt_arm(veh_path, recon, link_len, fac, exclude_windows=None):
     them again -- total_* would be too high by the freight distance.
 
     The time side already separates cleanly: reconstruct() books taskType
-    DRIVE into `drive_s` and MODULAR_FREIGHT_DRIVE into `freight_drive_s`
-    (drt_service_time.py:411/414), so `drive_s` is pax driving time only.
-    Only the distance side needed this.
+    DRIVE, REBALANCE and HOMING into `drive_s` (RELOCATE counts as driving)
+    and MODULAR_FREIGHT_DRIVE into `freight_drive_s`, so `drive_s` is the
+    passenger-fleet driving time and freight is separate. Only the distance
+    side needed this.
+
+    Homing residual (lausitz-v2 B6b): each vehicle's `homing_residual_km`
+    from the reconstruction (drt_homing_residual.csv: the way home still owed
+    at the simulation end) is added to its km; its seconds are already in
+    `drive_s`. Booked on the drt (passenger) side in every arm, also on 1d.
+    A v1 run has no file: the residual is 0 here and the KPI row
+    `homing_residual_km` says "nicht verfuegbar" (extract_drt).
 
     Segment is DRT_SEGMENT ("N1-III"): the vehicle has capacity 10, i.e.
     M2 by the guidebook's own definition, and is substituted by N1-III --
@@ -313,10 +333,18 @@ def drt_arm(veh_path, recon, link_len, fac, exclude_windows=None):
     """
     per_veh = recon.get("per_veh", {}) if recon else {}
     totals, detail = _zero_totals(), []
-    for veh, path in (veh_path or {}).items():
+    paths = dict(veh_path or {})
+    # Homing residual (B6b): a vehicle with a way home left but no driven link in the stream
+    # still owes that drive.
+    for veh, d in per_veh.items():
+        if d.get("homing_residual_km", 0.0) > 0 and veh not in paths:
+            paths[veh] = []
+    for veh, path in paths.items():
+        # drive_s already carries the residual seconds (drt_service_time.reconstruct), so the mean
+        # speed stays distance over driving time with both parts on each side.
         drive_s = per_veh.get(veh, {}).get("drive_s", 0.0)
         wins = (exclude_windows or {}).get(veh)
-        km = 0.0
+        km = per_veh.get(veh, {}).get("homing_residual_km", 0.0)
         for entry in path:
             if wins and len(entry) > 3 and _in_windows(entry[3], wins):
                 continue
@@ -462,7 +490,7 @@ _RULE_SRC = {
 }
 
 
-def intensity_rows(alloc, n_pax, n_parcels, sup=None, by_rule=None):
+def intensity_rows(alloc, n_pax, n_parcels, sup=None, by_rule=None, n_parcels_aboard=None):
     """Specific intensities plus the allocation shares they came from.
 
     `alloc` values are kg CO2e (the caller converts from the gram-based
@@ -476,6 +504,11 @@ def intensity_rows(alloc, n_pax, n_parcels, sup=None, by_rule=None):
     (co2e_wtw_per_{pax,parcel}_<rule>, alloc_share_parcels_<rule>_km), with
     the rule in the NAME. `mass` is repeated there as an explicit alias so a
     reader never has to know that the unsuffixed row is the mass one.
+
+    `n_parcels` (per-parcel division) is the DELIVERED count (parcel_counts,
+    EMI-05); the slot share counts the parcels that occupied a slot, i.e.
+    `n_parcels_aboard` (1c: parcels_drt_borne, walked parcels excluded). It
+    falls back to n_parcels when the caller has no separate count.
     """
     rows = []
     tot = alloc["pax"] + alloc["parcels"]
@@ -490,8 +523,9 @@ def intensity_rows(alloc, n_pax, n_parcels, sup=None, by_rule=None):
         rows.append(row("environment", "alloc_share_parcels_mass",
                         alloc["parcels"] / tot, "share", ALLOC_SRC))
     if sup is not None:
+        aboard = n_parcels if n_parcels_aboard is None else n_parcels_aboard
         rows.append(row("environment", "alloc_share_parcels_slots",
-                        slot_split(n_pax, n_parcels, sup)[1], "share",
+                        slot_split(n_pax, aboard, sup)[1], "share",
                         ALLOC_SRC + " [count-based capacity share, not km-weighted]"))
     for rule, a in (by_rule or {}).items():
         src = _RULE_SRC[rule]
@@ -770,7 +804,7 @@ def coldstart_share_rows(detail):
 
 
 def _intensity_rows_for_drt(veh_path, link_len, drt_detail, n_pax, n_parcels,
-                            sup):
+                            sup, n_parcels_aboard=None):
     """Mass/slot allocation rows for the shared-use (1c) arm.
 
     Only emitted when the caller supplies the served quantities: the
@@ -811,11 +845,12 @@ def _intensity_rows_for_drt(veh_path, link_len, drt_detail, n_pax, n_parcels,
     alloc = by_rule["mass"]
     if alloc["pax"] + alloc["parcels"] <= 0:
         return []
-    return intensity_rows(alloc, n_pax, n_parcels, sup, by_rule=by_rule)
+    return intensity_rows(alloc, n_pax, n_parcels, sup, by_rule=by_rule,
+                          n_parcels_aboard=n_parcels_aboard)
 
 
 def extract(run_dir, prefix, recon=None, veh_path=None, network_gz=None,
-            drt_task_events=None, n_pax=None, n_parcels=None):
+            drt_task_events=None, n_pax=None, n_parcels=None, n_parcels_aboard=None):
     """Emission KPI rows + per-entity detail for one run.
 
     Three arms, each optional depending on what the run produced:
@@ -924,8 +959,34 @@ def extract(run_dir, prefix, recon=None, veh_path=None, network_gz=None,
     rows += coldstart_share_rows(detail)
     if "drt" in arms and link_len is not None:
         rows += _intensity_rows_for_drt(veh_path, link_len, arms["drt"][1],
-                                        n_pax, n_parcels, fac["sup"])
+                                        n_pax, n_parcels, fac["sup"],
+                                        n_parcels_aboard=n_parcels_aboard)
+    if "drt" in arms:
+        _residual_caveat(rows, recon)
     return rows, detail
+
+
+def _drt_dependent(name):
+    """Rows whose value contains the DRT fleet's km: the drt arm, the totals, the DRT range and
+    block rows and the 1c intensity/allocation rows. freight_* (vans, capsule regime), the van
+    segment mix and the factor-set id do not."""
+    return (name.startswith(("drt_", "total_", "drive_block_", "co2e_wtw_per_", "alloc_share_"))
+            or (name.startswith("ev_range_") and "_drt" in name))
+
+
+def _residual_caveat(rows, recon):
+    """B6b review M2: on a run without drt_homing_residual.csv (v1) the DRT-dependent emission rows
+    lack the drive home owed at the simulation end -- the same CAVEAT the cost rows carry, values
+    unchanged. Only when the reconstruction SAYS the file is missing (fleet flag False); a recon
+    without the flag (hand-built) is no v1 verdict."""
+    fleet = (recon or {}).get("fleet") or {}
+    if fleet.get("homing_residual_available") is not False:
+        return
+    note = (" | CAVEAT: " + drt_service_time.RESIDUAL_CAVEAT
+            + " -- excludes the drive home owed at the simulation end")
+    for r in rows:
+        if _drt_dependent(r["kpi_name"]):
+            r["source"] = r["source"] + note
 
 
 CHARGE_WINDOWS = ("low", "mid", "high")    # -> sup["charge_window_min_<key>"]
@@ -984,11 +1045,16 @@ def drive_block_rows(veh_path, per_veh, link_len, sup):
         split_s = w_min * 60.0
         src = _BLOCK_SRC.replace("<W>", str(int(w_min)))
         maxima = []
-        for veh, path in (veh_path or {}).items():
+        paths = dict(veh_path or {})
+        for veh, d in per_veh.items():
+            if d.get("homing_residual_km", 0.0) > 0 and veh not in paths:
+                paths[veh] = []
+        for veh, path in paths.items():
             seq = per_veh.get(veh, {}).get("task_seq", [])
-            if not seq:
+            residual = per_veh.get(veh, {}).get("homing_residual_km", 0.0)
+            if not seq and not residual > 0:
                 continue
-            best = 0.0
+            block_km = []
             for (b0, b1) in _blocks_from_seq(seq, split_s):
                 km = 0.0
                 for e in path:
@@ -999,7 +1065,18 @@ def drive_block_rows(veh_path, per_veh, link_len, sup):
                         missing_geometry += 1
                         continue
                     km += length / 1000.0
-                best = max(best, km)
+                block_km.append(km)
+            if residual > 0:
+                # B6b review M3: the drive home owed at the sim end continues the LAST block --
+                # unless the vehicle stood idle at least one charging window before the end (a
+                # trailing STAY >= split_s ends that block), then it is a block of its own.
+                tail = seq[-1] if seq else None
+                idle_tail = tail is not None and tail[2] == _SOAK_TASK and (tail[1] - tail[0]) >= split_s
+                if block_km and not idle_tail:
+                    block_km[-1] += residual
+                else:
+                    block_km.append(residual)
+            best = max(block_km) if block_km else 0.0
             if best > 0:
                 maxima.append(best)
         if not maxima:

@@ -185,6 +185,8 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
      *  provider binding, below - {@link ModularKpiHandler} is no longer {@code @Inject}-
      *  constructed because Guice has no binding for this plain, caller-supplied record). */
     private final ModularPlanStats planStats;
+    /** Candidate and expiry rule of the dispatcher ({@code modularDispatch}). */
+    private final ModularDispatchMode dispatchMode;
 
     public ModularDispatchModule(DrtConfigGroup drtCfg, List<ModularFreightTour> tours,
                                  double idleThreshold, ModularPlanStats planStats) {
@@ -232,7 +234,26 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
                                  Modular.BudgetMode budgetMode, int budgetSmoothing,
                                  double budgetHeadroom, double budgetUrgencyLeadS,
                                  ModularPlanStats planStats) {
+        this(drtCfg, tours, idleThreshold, maxConcurrentFreight, freightWindows, budgetMode,
+                budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS, ModularDispatchMode.LEGACY,
+                planStats);
+    }
+
+    /**
+     * Fullest form: adds the candidate/expiry rule of the dispatcher (key {@code modularDispatch},
+     * Teilplan B task B10, see {@link ModularDispatchMode}).
+     *
+     * @param dispatchMode {@link ModularDispatchMode#LEGACY} (the state before the key) or
+     *                     {@link ModularDispatchMode#V2}
+     */
+    public ModularDispatchModule(DrtConfigGroup drtCfg, java.util.List<ModularFreightTour> tours,
+                                 double idleThreshold, int maxConcurrentFreight,
+                                 java.util.List<Modular.DispatchWindow> freightWindows,
+                                 Modular.BudgetMode budgetMode, int budgetSmoothing,
+                                 double budgetHeadroom, double budgetUrgencyLeadS,
+                                 ModularDispatchMode dispatchMode, ModularPlanStats planStats) {
         super(drtCfg.getMode());
+        this.dispatchMode = java.util.Objects.requireNonNull(dispatchMode, "dispatchMode");
         this.budgetUrgencyLeadS = budgetUrgencyLeadS;
         this.drtCfg = drtCfg;
         this.tours = List.copyOf(tours);
@@ -243,6 +264,11 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
         this.budgetSmoothing = budgetSmoothing;
         this.budgetHeadroom = budgetHeadroom;
         this.planStats = planStats;
+    }
+
+    /** The dispatcher's candidate/expiry rule this module installs (runner glue test seam). */
+    public ModularDispatchMode dispatchMode() {
+        return dispatchMode;
     }
 
     @Override
@@ -279,9 +305,14 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
         final boolean budgetOn = budgetMode == Modular.BudgetMode.SELFREF;
         final com.google.inject.Provider<ModularBudgetStats> budgetStatsProvider =
                 budgetOn ? binder().getProvider(ModularBudgetStats.class) : null;
+        // Audit MOD-07: the chain-ratio statistic is bound in EVERY arm (see its binding below),
+        // so the handler always gets it and always publishes chain_ratio_*.
+        final com.google.inject.Provider<ModularChainRatioStats> chainRatioStatsProvider =
+                binder().getProvider(ModularChainRatioStats.class);
         bind(ModularKpiHandler.class)
                 .toProvider(() -> new ModularKpiHandler(controlerIOProvider.get(), planStats,
-                        budgetStatsProvider == null ? null : budgetStatsProvider.get()))
+                        budgetStatsProvider == null ? null : budgetStatsProvider.get(),
+                        chainRatioStatsProvider.get()))
                 .asEagerSingleton();
         addEventHandlerBinding().to(ModularKpiHandler.class);
         addControlerListenerBinding().to(ModularKpiHandler.class);
@@ -342,6 +373,18 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
                 .asEagerSingleton();
         addControlerListenerBinding().to(FreightChainProfile.class);
 
+        // Audit MOD-07: the measured chain ratio (routed / free-flow bound) is bound
+        // UNCONDITIONALLY too, for the reason the chain profile above is - it is not a budget
+        // feature. Until 2026-11-18 it lived in ModularBudgetStats and was therefore only
+        // published by budget arms. Same shape again: one eager singleton, linked by the listener
+        // binding (per-iteration reset), recorded into by the QSim-scoped dispatcher and published
+        // by ModularKpiHandler. No injectable constructor, so a lost binding fails loudly instead
+        // of JIT-creating a second, never-recorded copy.
+        bind(ModularChainRatioStats.class)
+                .toProvider(ModularChainRatioStats::new)
+                .asEagerSingleton();
+        addControlerListenerBinding().to(ModularChainRatioStats.class);
+
         // ---- QSim half ---------------------------------------------------------------------
         // ScheduleTimingUpdater, VehicleEntry.EntryFactory and DrtOptimizer are QSim-scope keys
         // bound by DrtModeOptimizerQSimModule. Binding them at CONTROLLER scope would be a second,
@@ -394,9 +437,11 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
                                 budgetOn ? getter.get(PassengerLoadProfile.class) : null,
                                 budgetOn ? budgetHeadroom : 0.0,
                                 budgetOn ? getter.get(ModularBudgetStats.class) : null,
-                                // Unconditional, unlike the three above - see the binding.
+                                // Unconditional, unlike the three above - see the bindings.
+                                getter.get(ModularChainRatioStats.class),
                                 getter.get(FreightChainProfile.class),
                                 budgetUrgencyLeadS,
+                                dispatchMode,
                                 getter.getModal(Fleet.class),
                                 getter.getModal(DrtScheduleInquiry.class),
                                 getter.getModal(ModularTourScheduler.class),
@@ -429,6 +474,13 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
                 bindModal(OptimizerRebindGuard.class).toProvider(modalProvider(getter ->
                         new OptimizerRebindGuard(getter.getModal(DrtOptimizer.class), getMode())))
                         .asEagerSingleton();
+
+                // Final review (B8b Minor 2): WARN once when rebalancingDepotZones is on and a yard lies in no
+                // rebalancing zone. QSim scope on purpose: every controller-scope singleton (the zone systems
+                // included) exists by then, so the check builds nothing and creates no id; it binds no
+                // optimizer component and never throws.
+                bindModal(YardZoneCheck.class).toProvider(modalProvider(getter ->
+                        new YardZoneCheck(getter, tours, yardZoneChecked))).asEagerSingleton();
             }
         });
     }
@@ -454,6 +506,45 @@ public final class ModularDispatchModule extends AbstractDvrpModeModule {
      * pass — see the upgrader note in the class javadoc; {@code ModularEndToEndTest} is what covers
      * that. Nor does it check install ORDER, which for these QSim keys does not decide the winner.</p>
      */
+    /** Set once the yard-zone check has run (QSim injectors are rebuilt every iteration; one check per run). */
+    private final java.util.concurrent.atomic.AtomicBoolean yardZoneChecked =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * Final review (B8b Minor 2): with {@code rebalancingDepotZones} on (the map entry
+     * {@link hagrid.lausitz.drt.RebalancingDepotZones#ZONE_SYSTEM} is bound), logs a WARN for the tour yards
+     * ({@link ModularFreightTour#depotLink()}) that lie in no zone of the extended zone system
+     * ({@link hagrid.lausitz.drt.RebalancingDepotZones#yardsOutsideZones}). Key off: nothing is looked up. Runs at
+     * the first QSim only; a failure of the check is logged, never thrown - it is a diagnostic.
+     */
+    static final class YardZoneCheck {
+        <M extends java.lang.annotation.Annotation> YardZoneCheck(
+                org.matsim.core.modal.ModalProviders.InstanceGetter<M> getter, List<ModularFreightTour> tours,
+                java.util.concurrent.atomic.AtomicBoolean done) {
+            if (!done.compareAndSet(false, true)) {
+                return;
+            }
+            try {
+                java.util.Map<String, com.google.inject.Provider<org.matsim.contrib.common.zones.ZoneSystem>> zones =
+                        getter.getModal(new com.google.inject.TypeLiteral<java.util.Map<String,
+                                com.google.inject.Provider<org.matsim.contrib.common.zones.ZoneSystem>>>() {});
+                com.google.inject.Provider<org.matsim.contrib.common.zones.ZoneSystem> depotZones =
+                        zones.get(hagrid.lausitz.drt.RebalancingDepotZones.ZONE_SYSTEM);
+                if (depotZones == null) {
+                    return;   // key off
+                }
+                java.util.List<org.matsim.api.core.v01.Id<Link>> yards = new java.util.ArrayList<>();
+                tours.forEach(t -> yards.add(t.depotLink()));
+                hagrid.lausitz.drt.RebalancingDepotZones.yardsOutsideZones(depotZones.get(),
+                        getter.getModal(Network.class), yards);
+            } catch (RuntimeException e) {
+                org.apache.logging.log4j.LogManager.getLogger(ModularDispatchModule.class).warn(
+                        "rebalancingDepotZones: could not check the 1d yards against the rebalancing zones ({})",
+                        e.toString());
+            }
+        }
+    }
+
     static final class OptimizerRebindGuard {
         OptimizerRebindGuard(DrtOptimizer inEffect, String mode) {
             if (!(inEffect instanceof ModularOptimizer)) {

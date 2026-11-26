@@ -1,7 +1,6 @@
 package hagrid.lausitz.shareduse;
 
-import com.google.inject.Provider;
-import com.google.inject.TypeLiteral;
+import hagrid.lausitz.drt.PaxStopTimes;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.population.Person;
 import org.matsim.api.core.v01.population.Population;
@@ -10,8 +9,10 @@ import org.matsim.contrib.drt.optimizer.DrtRequestInsertionRetryParams;
 import org.matsim.contrib.drt.optimizer.DrtRequestInsertionRetryQueue;
 import org.matsim.contrib.drt.optimizer.insertion.CostCalculationStrategy;
 import org.matsim.contrib.drt.optimizer.insertion.DefaultInsertionCostCalculator;
+import org.matsim.contrib.drt.optimizer.insertion.DrtInsertionSearch;
 import org.matsim.contrib.drt.optimizer.insertion.InsertionCostCalculator;
-import org.matsim.contrib.drt.optimizer.rebalancing.RebalancingModule;
+import org.matsim.contrib.drt.optimizer.insertion.extensive.ExtensiveInsertionSearchParams;
+import org.matsim.contrib.drt.optimizer.insertion.extensive.SplitStageExtensiveInsertionSearch;
 import org.matsim.contrib.drt.optimizer.rebalancing.demandestimator.ZonalDemandEstimator;
 import org.matsim.contrib.drt.optimizer.rebalancing.mincostflow.MinCostFlowRebalancingStrategyParams;
 import org.matsim.contrib.drt.run.DrtConfigGroup;
@@ -23,6 +24,8 @@ import org.matsim.contrib.dvrp.load.DvrpLoadFromFleet;
 import org.matsim.contrib.dvrp.load.DvrpLoadType;
 import org.matsim.contrib.dvrp.run.AbstractDvrpModeModule;
 import org.matsim.contrib.dvrp.run.AbstractDvrpModeQSimModule;
+import org.matsim.contrib.dvrp.run.DvrpMode;
+import org.matsim.core.modal.ModalProviders;
 
 import java.util.Map;
 
@@ -38,9 +41,12 @@ import java.util.Map;
  *   <li>{@link PassengerStopDurationProvider} — replaced by a
  *       {@link SharedUseStopDurationProvider} snapshotting parcel load + dwell;</li>
  *   <li>{@link StopTimeCalculator} — a {@link ParallelStopTimeCalculator} (prices a
- *       shared pax+parcel stop as {@code max(durations)}) wrapped by a
- *       {@link MinimumStopDurationAdapter} floor, mirroring the native prebooking
- *       branch of {@code DrtModeModule};</li>
+ *       shared pax+parcel stop as {@code max(durations)}) under the parcel floor
+ *       {@link SharedUse#PARCEL_STOP_FLOOR_S}: on every stop ({@link MinimumStopDurationAdapter},
+ *       mirroring the native prebooking branch of {@code DrtModeModule}) under
+ *       {@code paxStopTimes=legacy}, on parcel stops only ({@link ParcelFloorStopTimeCalculator})
+ *       under {@code harmann}; with {@code depotLoading=additive} the parallel calculator is replaced by
+ *       {@link SharedUseStopTimeCalculator} (segments at one depot stop load one after the other);</li>
  *   <li>{@link DvrpLoadFromFleet} — gives every vehicle {@link SharedUse#PARCEL_SLOTS}
  *       parcel slots in addition to the fleet-XML seat scalar (the default fleet
  *       loader would leave {@code "parcels"} at 0);</li>
@@ -50,8 +56,9 @@ import java.util.Map;
  * </ul>
  *
  * <p>The QSim overrides — the χ-gate on parcel insertion
- * ({@link ChiGateInsertionCostCalculator}) and the parcel-only pending/retry queue
- * ({@link ParcelOnlyRetryQueue}) — are installed via {@code installOverridingQSimModule}
+ * ({@link ChiGateInsertionCostCalculator}), the extensive insertion search rebuilt so that only
+ * its exact stage records into {@link ChiGateStats} (Audit SU-02), and the parcel-only
+ * pending/retry queue ({@link ParcelOnlyRetryQueue}) — are installed via {@code installOverridingQSimModule}
  * at the end of {@link #install()} (QSim-scope keys must not be bound at controller scope).
  */
 public final class SharedUseModule extends AbstractDvrpModeModule {
@@ -62,11 +69,46 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
      *  &lt; 0 = gate hard-closed, rejects all parcels); consumed by the QSim-half
      *  {@link ChiGateInsertionCostCalculator}. */
     private final double chiThreshold;
+    /** Runner key {@code paxStopTimes} (spec 2026-11-17 section 4.4): the passenger side of the stop times. */
+    private final PaxStopTimes paxStopTimes;
+    /** Runner key {@code chiGateForm} (spec 2026-11-17 section 4.13 SU-01): per leg or marginal. */
+    private final ChiGateForm chiGateForm;
+    /** Runner key {@code depotLoading} (spec 2026-11-17 section 4.13 SU-03): parallel or additive. */
+    private final DepotLoading depotLoading;
 
+    /** {@code paxStopTimes=legacy}: the state before the key. */
     public SharedUseModule(DrtConfigGroup drtCfg, double chiThreshold) {
+        this(drtCfg, chiThreshold, PaxStopTimes.LEGACY);
+    }
+
+    /** {@code chiGateForm=legs}, {@code depotLoading=parallel}: the state before those keys. */
+    public SharedUseModule(DrtConfigGroup drtCfg, double chiThreshold, PaxStopTimes paxStopTimes) {
+        this(drtCfg, chiThreshold, paxStopTimes, ChiGateForm.LEGS, DepotLoading.PARALLEL);
+    }
+
+    public SharedUseModule(DrtConfigGroup drtCfg, double chiThreshold, PaxStopTimes paxStopTimes,
+                           ChiGateForm chiGateForm, DepotLoading depotLoading) {
         super(drtCfg.getMode());
         this.drtCfg = drtCfg;
         this.chiThreshold = chiThreshold;
+        this.paxStopTimes = java.util.Objects.requireNonNull(paxStopTimes, "paxStopTimes");
+        this.chiGateForm = java.util.Objects.requireNonNull(chiGateForm, "chiGateForm");
+        this.depotLoading = java.util.Objects.requireNonNull(depotLoading, "depotLoading");
+    }
+
+    /** Runner key {@code paxStopTimes} this module was built with. */
+    public PaxStopTimes paxStopTimes() {
+        return paxStopTimes;
+    }
+
+    /** Runner key {@code chiGateForm} this module was built with. */
+    public ChiGateForm chiGateForm() {
+        return chiGateForm;
+    }
+
+    /** Runner key {@code depotLoading} this module was built with. */
+    public DepotLoading depotLoading() {
+        return depotLoading;
     }
 
     @Override
@@ -79,14 +121,11 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
             // (eager singleton -> at startup). The previous lenient snapshot let such a person
             // through and the provider then dwelled it as a single parcel, quietly understating
             // both depot pickup and door service. See ParcelAttributes.
-            return new SharedUseStopDurationProvider(drtCfg.getStopDuration(),
-                    ParcelAttributes.loads(population), ParcelAttributes.dwells(population));
+            return stopDurationProvider(ParcelAttributes.loads(population), ParcelAttributes.dwells(population));
         })).asEagerSingleton();
 
         bindModal(StopTimeCalculator.class).toProvider(modalProvider(getter ->
-                new MinimumStopDurationAdapter(
-                        new ParallelStopTimeCalculator(getter.getModal(PassengerStopDurationProvider.class)),
-                        drtCfg.getStopDuration()))).asEagerSingleton();
+                stopTimeCalculator(getter.getModal(PassengerStopDurationProvider.class)))).asEagerSingleton();
 
         // 2D fleet capacity: fleet XML scalar -> seats ("passengers"), plus fixed parcel slots.
         bindModal(DvrpLoadFromFleet.class).toProvider(modalProvider(getter -> {
@@ -104,7 +143,13 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
         // the QSim child injector every iteration: counters living on the gate would be thrown
         // away before the KPI handler could read them. The gate writes, the handler reads and
         // resets — so both MUST receive this same instance.
-        bind(ChiGateStats.class).asEagerSingleton();
+        // chiGateForm=marginal additionally counts chi_form_divergence_over_60s; under legs the binding is
+        // the one from before the key, so a legs run writes exactly the files it wrote before.
+        if (chiGateForm == ChiGateForm.MARGINAL) {
+            bind(ChiGateStats.class).toInstance(ChiGateStats.withFormDivergence());
+        } else {
+            bind(ChiGateStats.class).asEagerSingleton();
+        }
 
         bind(SharedUseKpiHandler.class).asEagerSingleton();
         addEventHandlerBinding().to(SharedUseKpiHandler.class);
@@ -131,8 +176,8 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
                         == MinCostFlowRebalancingStrategyParams.ZonalDemandEstimatorType.PreviousIterationDemand) {
                 int period = mcf.getDemandEstimationPeriod();
                 bindModal(PaxOnlyPreviousIterationDrtDemandEstimator.class).toProvider(modalProvider(getter -> {
-                    ZoneSystem zones = getter.getModal(new TypeLiteral<Map<String, Provider<ZoneSystem>>>() {})
-                            .get(RebalancingModule.REBALANCING_ZONE_SYSTEM).get();
+                    // MATSim's rebalancing zones, or with rebalancingDepotZones (task B8b) the extended ones
+                    ZoneSystem zones = hagrid.lausitz.drt.RebalancingDepotZones.rebalancingZones(getter);
                     return new PaxOnlyPreviousIterationDrtDemandEstimator(zones, getMode(), period);
                 })).asEagerSingleton();
                 bindModal(ZonalDemandEstimator.class).to(modalKey(PaxOnlyPreviousIterationDrtDemandEstimator.class));
@@ -140,6 +185,16 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
                 addControlerListenerBinding().to(modalKey(PaxOnlyPreviousIterationDrtDemandEstimator.class));
             }
         });
+
+        // Fail at startup, not at the first QSim: the χ-instrument fix below rebuilds the
+        // EXTENSIVE insertion search; on any other search type it would silently swap the
+        // algorithm. DrtConfigComposer.composeConfig always installs the extensive params.
+        if (!(drtCfg.getDrtInsertionSearchParams() instanceof ExtensiveInsertionSearchParams)) {
+            throw new IllegalStateException("SharedUseModule requires ExtensiveInsertionSearchParams on"
+                    + " mode '" + getMode() + "' (got " + drtCfg.getDrtInsertionSearchParams() + ")."
+                    + " It replaces the extensive search's provider to keep the chi pre-filter out of"
+                    + " ChiGateStats.");
+        }
 
         // ---- QSim half (Task 5) --------------------------------------------------------
         // The χ-acceptance gate and the parcel-only pending/retry queue are QSim-scope keys.
@@ -156,21 +211,25 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
                 // χ<0 = hard-closed (rejects all parcels). The modal DvrpLoadType (controller-scope,
                 // visible from the QSim child injector) lets the gate read the request's parcel
                 // count off its DvrpLoad. Pax and kept parcels keep the delegate's cost.
-                bindModal(InsertionCostCalculator.class).toProvider(modalProvider(getter ->
-                        new ChiGateInsertionCostCalculator(
-                                new DefaultInsertionCostCalculator(
-                                        getter.getModal(CostCalculationStrategy.class),
-                                        drtCfg.addOrGetDrtOptimizationConstraintsParams()
-                                                .addOrGetDefaultDrtOptimizationConstraintsSet()),
-                                chiThreshold,
-                                getter.getModal(DvrpLoadType.class),
-                                // The SAME floor the MinimumStopDurationAdapter above got. Read
-                                // from drtCfg both times on purpose: two literals would let the
-                                // gate subtract a dwell the schedule never contained.
-                                drtCfg.getStopDuration(),
-                                // Controller-scope singleton, visible from the QSim child
-                                // injector (same resolution path as DvrpLoadType above).
-                                getter.get(ChiGateStats.class))));
+                bindModal(ChiGateInsertionCostCalculator.class).toProvider(modalProvider(getter ->
+                        // Controller-scope singleton, visible from the QSim child injector (same
+                        // resolution path as DvrpLoadType).
+                        chiGate(getter, getter.get(ChiGateStats.class))));
+                bindModal(InsertionCostCalculator.class).to(modalKey(ChiGateInsertionCostCalculator.class));
+
+                // Audit SU-02: the extensive search calls the cost calculator twice per candidate —
+                // in the admissible pre-filter (free-flow, optimistic detour estimates) and in the
+                // exact stage (routed detours). The native provider (ExtensiveInsertionSearchQSimModule)
+                // hands both the one modal calculator above, so ChiGateStats mixed lower-bound
+                // estimates into the per-segment minimum and counted surviving candidates twice.
+                // This replacement is the native provider with ONE change: the pre-filter gets its
+                // own gate on ChiGateStats#prefilterRecorder(), which keeps only the "segment was
+                // χ-blocked" fact (a pre-filter χ drop is a real χ block) and records no evaluations,
+                // attempts or detour values. Same delegate, same χ, same floor -> same verdict and
+                // same cost in both stages, so the simulation is unchanged; only the record is.
+                bindModal(DrtInsertionSearch.class).toProvider(modalProvider(getter ->
+                        SplitStageExtensiveInsertionSearch.create(drtCfg, getter,
+                                () -> chiGate(getter, getter.get(ChiGateStats.class).prefilterRecorder())))).asEagerSingleton();
 
                 // Parcel-only pending queue: pax rejections stay native-immediate; parcels retry
                 // until the global maxRequestAge OR their own per-request delivery window (M5).
@@ -197,5 +256,82 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
                 })).asEagerSingleton();
             }
         });
+    }
+
+    /**
+     * The passenger/parcel stop durations (spec 2026-11-17 section 4.4). Parcels: depot load and
+     * door dwell from the snapshots under both settings. Passengers: {@code legacy} = the configured
+     * stop duration (60 s) to board and 0 s to alight, as before the key; {@code harmann} = 28 s /
+     * 18 s.
+     */
+    SharedUseStopDurationProvider stopDurationProvider(Map<Id<Person>, Integer> parcelLoadById,
+                                                       Map<Id<Person>, Double> parcelDwellById) {
+        return switch (paxStopTimes) {
+            case LEGACY -> new SharedUseStopDurationProvider(drtCfg.getStopDuration(),
+                    parcelLoadById, parcelDwellById);
+            case HARMANN -> new SharedUseStopDurationProvider(PaxStopTimes.BOARDING_S, PaxStopTimes.ALIGHTING_S,
+                    parcelLoadById, parcelDwellById);
+        };
+    }
+
+    /**
+     * Pickups and dropoffs at one stop in parallel ({@code max(durations)}), under the parcel floor
+     * {@link SharedUse#PARCEL_STOP_FLOOR_S}: {@code legacy} floors EVERY stop (the native adapter,
+     * as before the key), {@code harmann} only stops that serve a parcel, so a passenger-only stop
+     * keeps its 28 s / 18 s. The χ-gate ({@link #chiGate}) nets out the same floor.
+     */
+    StopTimeCalculator stopTimeCalculator(PassengerStopDurationProvider provider) {
+        if (depotLoading == DepotLoading.ADDITIVE) {
+            // SU-03: segments at one stop load one after the other (SharedUseStopTimeCalculator); the
+            // floor rules per paxStopTimes are the same as below.
+            SharedUseStopTimeCalculator additive = new SharedUseStopTimeCalculator(provider,
+                    SharedUse.PARCEL_STOP_FLOOR_S, true);
+            return switch (paxStopTimes) {
+                case LEGACY -> new MinimumStopDurationAdapter(additive, SharedUse.PARCEL_STOP_FLOOR_S);
+                case HARMANN -> additive;
+            };
+        }
+        // depotLoading=parallel: the B4 chain, object for object (byte-identical off state).
+        ParallelStopTimeCalculator parallel = new ParallelStopTimeCalculator(provider);
+        return switch (paxStopTimes) {
+            case LEGACY -> new MinimumStopDurationAdapter(parallel, SharedUse.PARCEL_STOP_FLOOR_S);
+            case HARMANN -> new ParcelFloorStopTimeCalculator(parallel, SharedUse.PARCEL_STOP_FLOOR_S);
+        };
+    }
+
+    /**
+     * The χ-gate around the native {@link DefaultInsertionCostCalculator} (constructed exactly as
+     * {@code DrtModeOptimizerQSimModule} does), recording into {@code stats}.
+     */
+    private ChiGateInsertionCostCalculator chiGate(ModalProviders.InstanceGetter<DvrpMode> getter,
+                                                   ChiGateStats stats) {
+        return chiGate(new DefaultInsertionCostCalculator(
+                        getter.getModal(CostCalculationStrategy.class),
+                        drtCfg.addOrGetDrtOptimizationConstraintsParams()
+                                .addOrGetDefaultDrtOptimizationConstraintsSet()),
+                getter.getModal(DvrpLoadType.class), stats,
+                // marginal: the modal StopTimeCalculator bound above - the one MATSim's insertion search
+                // prices the candidates with - so the netted dwell change is the schedule's own
+                chiGateForm == ChiGateForm.MARGINAL ? getter.getModal(StopTimeCalculator.class) : null);
+    }
+
+    /** The χ-gate around {@code delegate} under {@code chiGateForm=legs} (no stop-time calculator needed). */
+    ChiGateInsertionCostCalculator chiGate(InsertionCostCalculator delegate, DvrpLoadType loadType,
+                                           ChiGateStats stats) {
+        return chiGate(delegate, loadType, stats, null);
+    }
+
+    /**
+     * The χ-gate around {@code delegate}; package-private so a test can check its floor per setting.
+     * {@code stopTimes} is required under {@code chiGateForm=marginal}, ignored under {@code legs}.
+     */
+    ChiGateInsertionCostCalculator chiGate(InsertionCostCalculator delegate, DvrpLoadType loadType,
+                                           ChiGateStats stats, StopTimeCalculator stopTimes) {
+        // The SAME floor the stop-time calculator above applies to parcel stops, from the one
+        // constant. NOT drtCfg.getStopDuration(): under paxStopTimes=harmann that is the 28 s
+        // passenger boarding time, and the gate would silently net a dwell the schedule never
+        // contained (spec 2026-11-17 section 4.4).
+        return new ChiGateInsertionCostCalculator(delegate, chiThreshold, loadType,
+                SharedUse.PARCEL_STOP_FLOOR_S, stats, chiGateForm, stopTimes);
     }
 }

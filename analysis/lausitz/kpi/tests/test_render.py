@@ -5,6 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pandas as pd
+import pytest
 
 from build_kpis import build
 import render
@@ -220,11 +221,69 @@ def test_channel_share_config_echo_footnote(tmp_path):
     assert render.CHANNEL_CONFIG_NOTE not in render.render_kpi_table(data.kpis)
 
 
-def test_headline_kpis_include_shareduse_outcomes():
-    # E6: a chi-sweep comparison page must chart delta instead of burying it.
+def test_headline_kpis_include_the_shared_parcel_outcomes():
+    # E6: a chi-sweep comparison page must chart delta instead of burying it. Since A13
+    # (RND-04) the delta is the parcel_counts pair every arm carries, not the 1c-only
+    # handler row undelivered_rate.
     names = [n for n, *_ in render.HEADLINE_KPIS]
-    assert "undelivered_rate" in names
+    assert "non_delivery_rate" in names
     assert "parcels_delivered" in names
+    assert "undelivered_rate" not in names
+
+
+def _arm_kpis(pc, arm):
+    import parcel_counts
+    rows = parcel_counts.kpi_rows(pc, arm)
+    return pd.DataFrame([{"run_id": arm, "kpi_group": r["kpi_group"], "kpi_name": r["kpi_name"],
+                          "value": r["value"], "unit": r["unit"], "source": r["source"]}
+                         for r in rows])
+
+
+def test_comparison_page_shows_delivered_and_non_delivery_rate_for_all_arms():
+    """RND-04: "Pakete zugestellt" and "Nichtzustellquote" for EVERY arm, from parcel_counts
+    (before A13 the Nichtzustellquote bar existed for 1c only and "Pakete zugestellt" was
+    missing for the Baseline and 1d)."""
+    import json
+    from parcel_counts import ParcelCounts
+    empty = pd.DataFrame()
+    arms = {"Baseline": ("DRT_BASELINE", ParcelCounts(100, 100, 98, 97, True)),
+            "1c": ("DRT_SHAREDUSE", ParcelCounts(100, 99, 95, 95, True)),
+            "1d": ("DRT_MODULAR", ParcelCounts(100, 100, 100, 90, True))}
+    runs = [{"label": label, "scenario": scen,
+             "data": render.RunData(kpis=_arm_kpis(pc, label), ts=pd.DataFrame(
+                 columns=["series", "hour", "value"]), provider=empty, iterations=empty,
+                 distributions=empty, vehicles=empty)}
+            for label, (scen, pc) in arms.items()]
+
+    html = render.render_comparison_page(runs, title="Vergleich")
+
+    names = [n for n, *_ in render.HEADLINE_KPIS]
+    for name, label, expected in (
+            ("parcels_delivered", "Pakete zugestellt", [98, 95, 100]),
+            ("non_delivery_rate", "Nichtzustellquote", [3.0, 5.0, 10.0])):
+        cid = "cmp_" + str(names.index(name))
+        assert label in html
+        start = html.index("mk(" + json.dumps(cid) + ", resolveColors(")
+        cfg = json.loads(html[html.index("{", start):html.index("));", start)])
+        assert cfg["data"]["labels"] == list(arms), name
+        assert cfg["data"]["datasets"][0]["data"] == pytest.approx(expected), name
+
+
+def test_modular_delivered_tile_reads_parcel_counts():
+    """A13 fix round 1: the 1d "Pakete zugestellt" tile shows parcels_delivered
+    (parcel_counts), not the handler's parcels_served."""
+    import render_modular
+    kpis = pd.DataFrame([{"kpi_group": "freight", "kpi_name": n, "value": v, "unit": "",
+                          "source": ""} for n, v in (("parcels_delivered", 4321),
+                                                    ("parcels_served", 9999),
+                                                    ("parcels_late", 21))])
+    empty = pd.DataFrame()
+    data = render.RunData(kpis=kpis, ts=pd.DataFrame(columns=["series", "hour", "value"]),
+                          provider=empty, iterations=empty, distributions=empty,
+                          vehicles=empty)
+    html = render_modular._tiles(data)
+    assert "4.321" in html and "9.999" not in html
+    assert "parcels_late" in html
 
 
 def test_table_groups_cover_every_canonical_kpi_group():

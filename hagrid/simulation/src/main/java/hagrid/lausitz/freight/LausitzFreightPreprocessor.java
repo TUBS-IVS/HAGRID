@@ -10,6 +10,7 @@ import hagrid.lausitz.DepotNetwork;
 import hagrid.lausitz.drt.DrtDepotReader;
 import hagrid.lausitz.modular.Modular;
 import hagrid.lausitz.modular.ModularVehicleTypes;
+import hagrid.lausitz.simulation.FreezeLinks;
 import hagrid.core.util.GeoUtils;
 import hagrid.core.util.Delivery;
 import hagrid.core.routing.HAGRIDRouterUtils;
@@ -29,7 +30,7 @@ import org.matsim.core.config.ConfigUtils;
 import org.matsim.core.network.NetworkUtils;
 import org.matsim.core.network.algorithms.NetworkCleaner;
 import org.matsim.core.network.algorithms.TransportModeNetworkFilter;
-import org.matsim.core.scenario.MutableScenario;
+import org.matsim.core.router.util.TravelTime;
 import org.matsim.core.scenario.ScenarioUtils;
 import org.matsim.core.utils.gis.GeoFileReader;
 import org.matsim.freight.carriers.*;
@@ -103,6 +104,27 @@ public final class LausitzFreightPreprocessor {
         return car;
     }
 
+    /**
+     * Step 1 of the preprocessing: the network file of {@code in}, with the QSim freeze links lengthened when
+     * {@code freezeRule} is set (switch {@code fixFreezeLinks}, Task C10b - on the full network, whose
+     * {@code effectiveCellSize} the QSim uses), reduced to the routable car sub-network ({@link #carNetwork}).
+     * The rule must be the one whose key {@code in} carries, so the cache key describes what was routed on.
+     */
+    static Network routingNetwork(LmdPreprocessInputs in, FreezeLinks.Rule freezeRule) {
+        String key = freezeRule == null ? null : freezeRule.key();
+        if (!java.util.Objects.equals(key, in.networkPatch())) {
+            throw new IllegalArgumentException("networkPatch " + in.networkPatch() + " of the cache key does not match"
+                    + " the freeze-link rule " + key);
+        }
+        Config config = ConfigUtils.createConfig();
+        config.network().setInputFile(in.network().toString());
+        Scenario scenario = ScenarioUtils.loadScenario(config);
+        if (freezeRule != null) {
+            FreezeLinks.patch(scenario.getNetwork(), freezeRule);
+        }
+        return carNetwork(scenario.getNetwork());
+    }
+
     /** Backwards-compatible entry point: no service-area clip (delivers every PANDA segment). */
     public static void run(String demandShp, String depotCsv, String networkFile,
                            String vehicleTypesFile, String carriersOut, int jspritIterations) {
@@ -137,20 +159,45 @@ public final class LausitzFreightPreprocessor {
     public static JspritCacheResult run(String demandShp, String depotCsv, String networkFile,
                                         String vehicleTypesFile, String carriersOut, int jspritIterations,
                                         String serviceAreaShp, Path cacheDir) {
+        return run(demandShp, depotCsv, networkFile, vehicleTypesFile, carriersOut, jspritIterations,
+                serviceAreaShp, cacheDir, null);
+    }
+
+    /**
+     * Same as {@link #run(String, String, String, String, String, int, String, Path)} with the switch
+     * {@code backgroundTraffic} (Task C5): when set (a C2 output directory), jsprit plans on the congested static
+     * link travel times of its {@code jsprit_link_tt.csv} ({@link CongestedStaticTravelTime}, masked by the
+     * service area); absent or blank, the freight default free flow - byte-identical to the state before.
+     */
+    public static JspritCacheResult run(String demandShp, String depotCsv, String networkFile,
+                                        String vehicleTypesFile, String carriersOut, int jspritIterations,
+                                        String serviceAreaShp, Path cacheDir, String backgroundTraffic) {
+        return run(demandShp, depotCsv, networkFile, vehicleTypesFile, carriersOut, jspritIterations, serviceAreaShp,
+                cacheDir, backgroundTraffic, null);
+    }
+
+    /**
+     * Same as {@link #run(String, String, String, String, String, int, String, Path, String)} with the switch
+     * {@code fixFreezeLinks} (Task C10b): {@code freezeRule} non-null lengthens the QSim freeze links of the network
+     * before routing ({@link FreezeLinks#patch}, the same rule PrepareLausitzDrtInputs applies to the DRT network the
+     * QSim reads) and enters the cache key; {@code null} = the network as read, byte-identical to the state before.
+     */
+    public static JspritCacheResult run(String demandShp, String depotCsv, String networkFile,
+                                        String vehicleTypesFile, String carriersOut, int jspritIterations,
+                                        String serviceAreaShp, Path cacheDir, String backgroundTraffic,
+                                        FreezeLinks.Rule freezeRule) {
         JspritPlanCache cache = JspritPlanCache.fromSystem(cacheDir);   // a typo in -Dhagrid.jsprit.cache fails here
         LmdPreprocessInputs in = LmdPreprocessInputs.baseline(demandShp, depotCsv, networkFile,
-                vehicleTypesFile, jspritIterations, serviceAreaShp);
+                vehicleTypesFile, jspritIterations, serviceAreaShp)
+                .withBackgroundProfile(CongestedStaticTravelTime.profile(backgroundTraffic, serviceAreaShp))
+                .withNetworkPatch(freezeRule == null ? null : freezeRule.key());
         // hashed BEFORE step 1 reads anything; produce() hashes again and refuses the cache on a change
         JspritCacheKey keyBeforeReading = cache.keyBeforeReading(in);
 
         // 1. network — route only on the connected car sub-network. The raw Lausitz network is a
         //    network-with-pt; leaving pt_*/pt_regio_* links in traps depot/service snapping and makes
         //    jsprit grind for hours on failing routes (see carNetwork()).
-        Config config = ConfigUtils.createConfig();
-        config.network().setInputFile(in.network().toString());
-        Scenario scenario = ScenarioUtils.loadScenario(config);
-        Network network = carNetwork(scenario.getNetwork());
-        ((MutableScenario) scenario).setNetwork(network);
+        Network network = routingNetwork(in, freezeRule);
 
         // 2. van vehicle types
         CarrierVehicleTypes vehicleTypes = new CarrierVehicleTypes();
@@ -161,7 +208,7 @@ public final class LausitzFreightPreprocessor {
         }
 
         // 3. demand -> per-LSP deliveries ; depots -> per-LSP link
-        Map<String, List<Delivery>> byProvider = LmdDemandReader.group(LmdDemandReader.read(in.demandShp().toString()));
+        Map<String, List<Delivery>> byProvider = LmdDemandReader.readAndGroup(in.demandShp().toString());
         if (in.serviceAreaShp() != null) {
             byProvider = clipToServiceArea(byProvider, in.serviceAreaShp().toString());
         }
@@ -198,7 +245,8 @@ public final class LausitzFreightPreprocessor {
                     target -> {
                         routeWithDurationCap(carriers, network, vehicleTypes, in.jspritIterations(),
                                 HAGRIDRouterUtils.MAXROUTEDURATION,
-                                c -> new Random(TOUR_RETIME_SEED + c.getId().toString().hashCode()));
+                                c -> new Random(TOUR_RETIME_SEED + c.getId().toString().hashCode()),
+                                jspritTravelTime(in, network));
                         writeRouted(carriers, target, "LMD carriers");
                     });
         } catch (IOException e) {
@@ -252,24 +300,51 @@ public final class LausitzFreightPreprocessor {
                                                String vanTypesFile, String carriersOut, int jspritIterations,
                                                String serviceAreaShp, int maxTourDurationSeconds,
                                                List<String> openDepots, int maxJobsPerDistrict, Path cacheDir) {
+        return runModular(demandShp, depotCsv, networkFile, vanTypesFile, carriersOut, jspritIterations,
+                serviceAreaShp, maxTourDurationSeconds, openDepots, maxJobsPerDistrict, cacheDir, null);
+    }
+
+    /**
+     * Same as {@link #runModular(String, String, String, String, String, int, String, int, List, int, Path)}
+     * with the switch {@code backgroundTraffic} (Task C5), as in
+     * {@link #run(String, String, String, String, String, int, String, Path, String)}.
+     */
+    public static JspritCacheResult runModular(String demandShp, String depotCsv, String networkFile,
+                                               String vanTypesFile, String carriersOut, int jspritIterations,
+                                               String serviceAreaShp, int maxTourDurationSeconds,
+                                               List<String> openDepots, int maxJobsPerDistrict, Path cacheDir,
+                                               String backgroundTraffic) {
+        return runModular(demandShp, depotCsv, networkFile, vanTypesFile, carriersOut, jspritIterations,
+                serviceAreaShp, maxTourDurationSeconds, openDepots, maxJobsPerDistrict, cacheDir, backgroundTraffic,
+                null);
+    }
+
+    /**
+     * Same as {@link #runModular(String, String, String, String, String, int, String, int, List, int, Path, String)}
+     * with the switch {@code fixFreezeLinks} (Task C10b), as in
+     * {@link #run(String, String, String, String, String, int, String, Path, String, FreezeLinks.Rule)}.
+     */
+    public static JspritCacheResult runModular(String demandShp, String depotCsv, String networkFile,
+                                               String vanTypesFile, String carriersOut, int jspritIterations,
+                                               String serviceAreaShp, int maxTourDurationSeconds,
+                                               List<String> openDepots, int maxJobsPerDistrict, Path cacheDir,
+                                               String backgroundTraffic, FreezeLinks.Rule freezeRule) {
         JspritPlanCache cache = JspritPlanCache.fromSystem(cacheDir);
         LmdPreprocessInputs in = LmdPreprocessInputs.modular(demandShp, depotCsv, networkFile, vanTypesFile,
-                jspritIterations, serviceAreaShp, maxTourDurationSeconds, openDepots, maxJobsPerDistrict);
+                jspritIterations, serviceAreaShp, maxTourDurationSeconds, openDepots, maxJobsPerDistrict)
+                .withBackgroundProfile(CongestedStaticTravelTime.profile(backgroundTraffic, serviceAreaShp))
+                .withNetworkPatch(freezeRule == null ? null : freezeRule.key());
         JspritCacheKey keyBeforeReading = cache.keyBeforeReading(in);   // before step 1, see run()
 
         // 1. network — same car sub-network derivation as run() (see carNetwork()).
-        Config config = ConfigUtils.createConfig();
-        config.network().setInputFile(in.network().toString());
-        Scenario scenario = ScenarioUtils.loadScenario(config);
-        Network network = carNetwork(scenario.getNetwork());
-        ((MutableScenario) scenario).setNetwork(network);
+        Network network = routingNetwork(in, freezeRule);
 
         // 2. capsule vehicle type — the ONLY delta of substance vs. run()'s van types.
         CarrierVehicleTypes capsuleTypes = ModularVehicleTypes.createCapsuleTypes(in.vehicleTypes().toString());
         VehicleType[] capsuleArr = capsuleTypes.getVehicleTypes().values().toArray(new VehicleType[0]);
 
         // 3. demand -> pooled stops in districts anchored at the nearest OPEN depot
-        Map<String, List<Delivery>> byProvider = LmdDemandReader.group(LmdDemandReader.read(in.demandShp().toString()));
+        Map<String, List<Delivery>> byProvider = LmdDemandReader.readAndGroup(in.demandShp().toString());
         if (in.serviceAreaShp() != null) {
             byProvider = clipToServiceArea(byProvider, in.serviceAreaShp().toString());
         }
@@ -305,7 +380,7 @@ public final class LausitzFreightPreprocessor {
                     },
                     target -> {
                         routeWithDurationCap(carriers, network, capsuleTypes, in.jspritIterations(),
-                                in.maxTourDurationSeconds());
+                                in.maxTourDurationSeconds(), null, jspritTravelTime(in, network));
                         writeRouted(carriers, target, "modular carriers");
                     });
         } catch (IOException e) {
@@ -443,17 +518,39 @@ public final class LausitzFreightPreprocessor {
      * Same as {@link #routeWithDurationCap(Carriers, Network, CarrierVehicleTypes, int, int)} plus an
      * optional per-carrier RNG factory for {@link LmdTourRetimer}: when non-null, every routed plan's
      * wave-template clone tours are staggered onto individual per-tour departures and the plan is
-     * re-routed so leg times stay consistent with the shifted departures. LMD_BASELINE {@code run()}
-     * passes the factory; the modular path deliberately does not (no waves there by design C4).
+     * re-routed so leg times stay consistent with the shifted departures; the re-routed tours are then
+     * checked against the duration cap, 21:00 and the service windows and repaired by a later (cap) or
+     * earlier (21:00, windows) departure, or the preprocessing aborts
+     * ({@link LmdTourRetimer#validateAndRepair}, Task C6).
+     * LMD_BASELINE {@code run()} passes the factory; the modular path deliberately does not (no waves
+     * there by design C4).
      */
     static void routeWithDurationCap(Carriers carriers, Network network, CarrierVehicleTypes vehicleTypes,
                                      int jspritIterations, int maxRouteDurationSeconds,
                                      java.util.function.Function<Carrier, Random> tourRetimeRng) {
-        NetworkBasedTransportCosts netBasedCosts = NetworkBasedTransportCosts.Builder
+        routeWithDurationCap(carriers, network, vehicleTypes, jspritIterations, maxRouteDurationSeconds,
+                tourRetimeRng, null);
+    }
+
+    /**
+     * Same as {@link #routeWithDurationCap(Carriers, Network, CarrierVehicleTypes, int, int, java.util.function.Function)}
+     * with the link travel time jsprit, the router and the retimer's re-route plan on: {@code null} keeps the
+     * freight default free flow (the builder is not touched - byte-identical), a {@link CongestedStaticTravelTime}
+     * the congested static times (Task C5).
+     */
+    static void routeWithDurationCap(Carriers carriers, Network network, CarrierVehicleTypes vehicleTypes,
+                                     int jspritIterations, int maxRouteDurationSeconds,
+                                     java.util.function.Function<Carrier, Random> tourRetimeRng,
+                                     TravelTime travelTime) {
+        NetworkBasedTransportCosts.Builder costsBuilder = NetworkBasedTransportCosts.Builder
                 .newInstance(network, vehicleTypes.getVehicleTypes().values())
-                .setTimeSliceWidth(1800)
-                .build();
+                .setTimeSliceWidth(1800);
+        if (travelTime != null) {
+            costsBuilder.setTravelTime(travelTime);
+        }
+        NetworkBasedTransportCosts netBasedCosts = costsBuilder.build();
         int iters = Math.max(1, jspritIterations);
+        int retimerRepairs = 0;
         for (Carrier carrier : selectCarriersToRoute(carriers)) {
             int serviceCount = carrier.getServices().size();
             VehicleRoutingProblem vrp = HAGRIDRouterUtils.createRoutingProblem(carrier, network, netBasedCosts);
@@ -466,10 +563,34 @@ public final class LausitzFreightPreprocessor {
             if (tourRetimeRng != null) {
                 LmdTourRetimer.retime(carrier, plan, tourRetimeRng.apply(carrier), maxRouteDurationSeconds);
                 NetworkRouter.routePlan(plan, netBasedCosts);
+                // Task C6: the shift can change window waiting and so the tour duration - check the re-routed
+                // tours against cap, 21:00 and service windows; repair by a new departure or abort
+                retimerRepairs += LmdTourRetimer.validateAndRepair(carrier, plan, netBasedCosts,
+                        maxRouteDurationSeconds);
             }
             carrier.addPlan(plan);
             carrier.setSelectedPlan(plan);
         }
+        if (tourRetimeRng != null) {
+            LOG.info("LMD tour retimer: {} shifted tour(s) repaired after the re-route check (carrier attribute {}"
+                    + " where > 0)", retimerRepairs, LmdTourRetimer.REPAIRS_ATTRIBUTE);
+        }
+    }
+
+    /**
+     * The jsprit link travel time of {@code in} (Task C5): {@code null} (freight default free flow) without a
+     * background profile, else the congested static times of {@link LmdPreprocessInputs#backgroundProfile()},
+     * masked by the service area.
+     */
+    static TravelTime jspritTravelTime(LmdPreprocessInputs in, Network network) {
+        if (in.backgroundProfile() == null) {
+            return null;
+        }
+        if (in.serviceAreaShp() == null) {
+            throw new IllegalStateException("backgroundProfile without a service area: the area mask is missing");
+        }
+        LOG.info("jsprit plans on congested static link travel times ({})", in.profileSettings());
+        return CongestedStaticTravelTime.read(in.backgroundProfile(), network, in.serviceAreaShp());
     }
 
     /** Step 6: write the routed carriers, creating the run's carriers/ directory first. */
@@ -502,7 +623,8 @@ public final class LausitzFreightPreprocessor {
      * jsprit does not run, so that warning would be missing from the console although the cached
      * plan carries the same unassigned stops. Reads the {@code unassignedJobs} /
      * {@code unassignedParcels} / {@code unassignedJobsAsString} attributes of the carriers the
-     * replay just read and logs them; it changes nothing.
+     * replay just read and logs them; it changes nothing. Logs the {@link LmdTourRetimer#REPAIRS_ATTRIBUTE}
+     * count (Task C6) the same way.
      */
     static void warnUnassignedOnCacheHit(Carriers replayed) {
         for (Carrier carrier : replayed.getCarriers().values()) {
@@ -513,6 +635,11 @@ public final class LausitzFreightPreprocessor {
                         carrier.getId(), jobs.intValue(), carrier.getServices().size(),
                         carrier.getAttributes().getAttribute("unassignedParcels"),
                         carrier.getAttributes().getAttribute("unassignedJobsAsString"));
+            }
+            if (carrier.getAttributes().getAttribute(LmdTourRetimer.REPAIRS_ATTRIBUTE) instanceof Number repairs
+                    && repairs.intValue() > 0) {
+                LOG.warn("Carrier {} (plan served from the jsprit cache): the tour retimer had repaired {} shifted"
+                        + " tour(s) by a new departure", carrier.getId(), repairs.intValue());
             }
         }
     }

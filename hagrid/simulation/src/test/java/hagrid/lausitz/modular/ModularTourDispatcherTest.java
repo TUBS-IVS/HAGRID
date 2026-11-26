@@ -47,6 +47,7 @@ import java.util.TreeMap;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
 
 /**
  * VERIFY-SOURCE (read from the dvrp/drt 2025.0 sources jars, see task-7-report.md): {@code
@@ -883,6 +884,80 @@ class ModularTourDispatcherTest {
     }
 
     /**
+     * Audit MOD-02. {@code budget_overrides_expiry} and {@code budget_urgency_admits} are numbers of
+     * DISPATCHES: a tour the budget admits (by the terminal override or by the ramp) but the splicer
+     * then refuses stays pending and is re-admitted on every tick, so counting at admission made
+     * both counters attempt counts that no dispatch figure could bound. The splicer is forced to
+     * refuse by a far vehicle ({@code vehB}, ~300 km) whose service ends at 75000 s (before the tour's own latestEnd of 75600 s): the budget's
+     * deadline cap is {@code min(latestEnd, max serviceEnd)} so the budget still admits at the
+     * deadline, while the routed excursion cannot finish before the vehicle's service end.
+     */
+    @Test
+    @DisplayName("budget: an admitted-then-spliced-away tour is not counted as override or ramp admit (audit MOD-02)")
+    void admittedThenRejectedIsNotCounted() {
+        ModularFreightTour t = tour("dhl_t0", "dhl", 0, T0);
+        double serviceEnd = 75000.0;
+        double deadline = serviceEnd - bootstrapChain(t);
+        Map<Integer, Integer> busy = new LinkedHashMap<>();
+        for (int bin = 78; bin <= 90; bin++) {
+            busy.put(bin, 1);
+        }
+
+        // (a) terminal override admits, splicer refuses -> NOT counted
+        Fleet farFleet = fakeFleet(orderedFleet(shortServiceVehicle(vehBLink, "vehB", serviceEnd)));
+        assertThat(scheduler.schedule(shortServiceVehicle(vehBLink, "vehB", serviceEnd), t, deadline))
+                .as("fixture sanity: the splicer really refuses the far vehicle").isEmpty();
+        ModularTourDispatcher refusedOverride = new ModularTourDispatcher("drt", List.of(t), 0.0, 0,
+                List.of(), oneIteration(busy), 0.0, farFleet, scheduleInquiry, scheduler, network,
+                events);
+        at(refusedOverride, deadline);
+        assertThat(dispatchSequence()).isEmpty();
+        assertThat(refusedOverride.budgetOverridesExpiry())
+                .as("budget admitted, splicer refused: nothing was dispatched").isZero();
+        assertThat(refusedOverride.budgetBlockedDispatches()).isZero();
+
+        // (b) the ramp admits, splicer refuses -> NOT counted (fleet 4, headroom 0.5, 2 busy)
+        Map<Integer, Integer> busy2 = new LinkedHashMap<>();
+        for (int bin = 78; bin <= 90; bin++) {
+            busy2.put(bin, 2);
+        }
+        Fleet farFleet4 = fakeFleet(orderedFleet(
+                shortServiceVehicle(vehBLink, "vehB1", serviceEnd),
+                shortServiceVehicle(vehBLink, "vehB2", serviceEnd),
+                shortServiceVehicle(vehBLink, "vehB3", serviceEnd),
+                shortServiceVehicle(vehBLink, "vehB4", serviceEnd)));
+        ModularTourDispatcher refusedRamp = new ModularTourDispatcher("drt", List.of(t), 0.0, 0,
+                List.of(), oneIteration(busy2), 0.5, null, null, 3600.0, farFleet4,
+                scheduleInquiry, scheduler, network, events);
+        at(refusedRamp, deadline - 1500.0);
+        assertThat(refusedRamp.budgetBlockedDispatches())
+                .as("fixture sanity: the ramp, not a plain budget refusal, decided this tick").isZero();
+        assertThat(dispatchSequence()).isEmpty();
+        assertThat(refusedRamp.budgetUrgencyAdmits()).isZero();
+        assertThat(refusedRamp.budgetOverridesExpiry()).isZero();
+
+        // (c) same two situations with a vehicle at the depot: dispatched -> counted once each
+        ModularTourDispatcher okOverride = new ModularTourDispatcher("drt", List.of(t), 0.0, 0,
+                List.of(), oneIteration(busy), 0.0,
+                fakeFleet(orderedFleet(shortServiceVehicle(vehALink, "vehA1", serviceEnd))),
+                scheduleInquiry, scheduler, network, events);
+        at(okOverride, deadline);
+        assertThat(okOverride.budgetOverridesExpiry()).isEqualTo(1);
+
+        ModularTourDispatcher okRamp = new ModularTourDispatcher("drt", List.of(t), 0.0, 0,
+                List.of(), oneIteration(busy2), 0.5, null, null, 3600.0,
+                fakeFleet(orderedFleet(
+                        shortServiceVehicle(vehALink, "vehA1", serviceEnd),
+                        shortServiceVehicle(vehALink, "vehA2", serviceEnd),
+                        shortServiceVehicle(vehALink, "vehA3", serviceEnd),
+                        shortServiceVehicle(vehALink, "vehA4", serviceEnd))),
+                scheduleInquiry, scheduler, network, events);
+        at(okRamp, deadline - 1500.0);
+        assertThat(okRamp.budgetUrgencyAdmits()).isEqualTo(1);
+        assertThat(okRamp.budgetOverridesExpiry()).isZero();
+    }
+
+    /**
      * The lead window is the ramp's only parameter, and it must actually govern WHEN the crossing
      * happens. Identical fixture to {@link #rampAdmitsInsideTheLeadWindow}, identical probe at
      * slack 1500 - but with a lead of 1800 s instead of 3600 s the urgency there is
@@ -1344,6 +1419,414 @@ class ModularTourDispatcherTest {
         assertThat(expired.get("tours_dispatched")).isZero();
     }
 
+    // ------------------------------- B10: modularDispatch=v2 (spec 2026-11-17 4.8/10, MOD-01, 7.5 f)
+    // Approach and chain core are carried separately: candidates = every idle vehicle ordered by
+    // ROUTED approach (fallback in that order), budget/booking/urgency on approach_c + core
+    // estimate, the profile learns the core from every fully routed result, and a tour expires only
+    // when even a vehicle standing at the depot now could not finish it (minimumChainDurationS).
+    //
+    // Fixture numbers, longhand (freespeed 30 m/s, VrpPaths: 2 s first link + path + to-link - 1 s):
+    //   approach to the depot link (free flow): vehA 2.667 s, mid 6.0 s, vehC 176.333 s,
+    //   vehM 1006.0 s, vehB 10006.0 s; under the 2x SLOW time: vehA 4.333 s, mid 11.0 s,
+    //   vehM 2011.0 s.
+    //   Standard tour (stop ON the depot link): minChain = core = 2*420 + 240 = 1080 s.
+    //   tourViaMid under the 2x SLOW travel time: minChain (free flow) 1088.667 s, routed core
+    //   1095.333 s, so a ROUTED rejection exists in a 6.67 s envelope window.
+
+    @Test
+    @DisplayName("v2: the nearest candidate's splice fails, the next one fits -> dispatched in the same tick")
+    void fallsBackToNextCandidate() {
+        ModularTourScheduler slow = slowScheduler();
+        ModularFreightTour t = tourViaMid("dhl_t0", 0);
+        // near: arrival T0+4.333, envelope T0+1097 -> passes the bound (T0+1093), routed T0+1099.67
+        DvrpVehicle near = shortServiceVehicle(vehALink, "vehA1", T0 + 1097.0);
+        DvrpVehicle far = fixtureVehicle(Id.createLinkId("vehM"), "vehM1");
+        ModularTourScheduler.Attempt nearAlone = slow.trySchedule(
+                shortServiceVehicle(vehALink, "vehA1", T0 + 1097.0), t, T0,
+                slow.approach(shortServiceVehicle(vehALink, "vehA1", T0 + 1097.0), t, T0));
+        assertThat(nearAlone.rejection()).as("fixture: the near vehicle fails AFTER routing")
+                .isEqualTo(ModularTourScheduler.Rejection.ROUTED);
+        FreightChainProfile chain = new FreightChainProfile(1);
+        ModularTourDispatcher d = dispatcherV2(List.of(t), 0.0, fakeFleet(orderedFleet(near, far)),
+                slow, null, 0.0, chain, null);
+
+        at(d, T0);
+
+        assertThat(dispatchSequence()).containsExactly("28800|dhl_t0|vehM1");
+        assertThat(recorded(ModularTourEvent.Phase.SPLICE_REJECTED))
+                .as("a tour that went out in this tick was not rejected").isEmpty();
+        assertThat(chain.currentIterationObservations())
+                .as("the tour's routed core was learned").isEqualTo(1);
+
+        // legacy on the same fixture: one candidate per tick, the Euclidean nearest -> refused
+        recorder.events.clear();
+        ModularTourDispatcher legacy = dispatcherFull(List.of(t), 0.0,
+                fakeFleet(orderedFleet(shortServiceVehicle(vehALink, "vehA1", T0 + 1097.0),
+                        fixtureVehicle(Id.createLinkId("vehM"), "vehM1"))),
+                slow, null, 0.0, new FreightChainProfile(1), null, ModularDispatchMode.LEGACY);
+        at(legacy, T0);
+        assertThat(dispatchSequence()).isEmpty();
+        assertThat(recorded(ModularTourEvent.Phase.SPLICE_REJECTED)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("v2: candidates are ordered by ROUTED approach, not by Euclidean distance")
+    void routedNotEuclideanOrder() {
+        ModularFreightTour t = tour("dhl_t0", "dhl", 0, T0);
+        DvrpVehicle c = fixtureVehicle(Id.createLinkId("vehC"), "vehC");
+        DvrpVehicle a = fixtureVehicle(vehALink, "vehX");   // id AFTER vehC: id order alone picks vehC
+        assertThat(scheduler.approach(fixtureVehicle(Id.createLinkId("vehC"), "vehC"), t, T0).approachS())
+                .as("fixture: vehC's routed approach is the long one").isGreaterThan(170.0);
+        assertThat(scheduler.approach(fixtureVehicle(vehALink, "vehX"), t, T0).approachS())
+                .isLessThan(3.0);
+
+        at(dispatcherV2(List.of(t), 0.0, fakeFleet(orderedFleet(c, a)), scheduler, null, 0.0,
+                null, null), T0);
+        assertThat(dispatchSequence()).containsExactly("28800|dhl_t0|vehX");
+
+        // positive control: the Euclidean rule really prefers vehC on this fixture
+        recorder.events.clear();
+        at(new ModularTourDispatcher("drt", List.of(t), 0.0,
+                fakeFleet(orderedFleet(fixtureVehicle(Id.createLinkId("vehC"), "vehC"),
+                        fixtureVehicle(vehALink, "vehX"))),
+                scheduleInquiry, scheduler, network, events), T0);
+        assertThat(dispatchSequence()).containsExactly("28800|dhl_t0|vehC");
+    }
+
+    @Test
+    @DisplayName("v2: equal routed approach resolves by id, smallest first; sequence pinned")
+    void v2TiesResolveBySmallestId() {
+        Fleet fleet = fakeFleet(orderedFleet(fixtureVehicle(vehALink, "vehA3"),
+                fixtureVehicle(vehALink, "vehA1"), fixtureVehicle(vehALink, "vehA2")));
+        List<ModularFreightTour> tours = List.of(tour("dhl_t0", "dhl", 0, T0),
+                tour("dhl_t1", "dhl", 1, T0), tour("dhl_t2", "dhl", 2, T0));
+        at(dispatcherV2(tours, 0.0, fleet, scheduler, null, 0.0, null, null), T0);
+        assertThat(dispatchSequence())
+                .containsExactly("28800|dhl_t0|vehA1", "28800|dhl_t1|vehA2", "28800|dhl_t2|vehA3");
+    }
+
+    /**
+     * Spec 4.8/10 test 1: an earlier refusal on a DISTANT vehicle, then a near vehicle is free -
+     * the tour is dispatched. The distant chain is fully routed (ROUTED) and learned, but only as
+     * its core, so it cannot carry the far approach into any later decision.
+     */
+    @Test
+    @DisplayName("v2: a distant vehicle's routed refusal, then a near vehicle frees up -> dispatched")
+    void distantRejectionThenNearVehicleDispatches() {
+        ModularTourScheduler slow = slowScheduler();
+        // far vehM: arrival T0+2011; latestEnd T0+3102 lies between arrival+1088.67 and +1095.33
+        ModularFreightTour t = new ModularFreightTour("dhl_t0", "dhl", 0, depotLink, T0, 600.0,
+                T0 + 3102.0, List.of(new ModularFreightTour.Stop(Id.createLinkId("mid"), 240.0, 2)));
+        DvrpVehicle far = fixtureVehicle(Id.createLinkId("vehM"), "vehM1");
+        DvrpVehicle near = busyUntil(vehALink, "vehA1", T0 + 1.0);
+        FreightChainProfile chain = new FreightChainProfile(1);
+        ModularTourDispatcher d = dispatcherV2(List.of(t), 0.0, fakeFleet(orderedFleet(far, near)),
+                slow, null, 0.0, chain, null);
+
+        at(d, T0);
+        assertThat(dispatchSequence()).isEmpty();
+        assertThat(recorded(ModularTourEvent.Phase.SPLICE_REJECTED))
+                .extracting(e -> e.getVehicleId().toString()).containsExactly("vehM1");
+        assertThat(chain.currentIterationObservations()).as("the distant chain was routed").isEqualTo(1);
+
+        near.getSchedule().nextTask();   // passenger work done: the trailing STAY is current now
+        at(d, T0 + 1.0);
+        assertThat(dispatchSequence()).containsExactly("28801|dhl_t0|vehA1");
+        assertThat(recorded(ModularTourEvent.Phase.EXPIRED)).isEmpty();
+    }
+
+    /**
+     * Spec 4.8/10 test 2 and plan Review Focus 5: every currently idle candidate fails, then a
+     * near, previously busy vehicle becomes free - the tour must still be there. At 74400 the
+     * learned-maximum / bootstrap envelope (1242 s) has passed (74400 + 1242 > 75600), while a
+     * vehicle at the depot still makes it (74400 + 1080 <= 75600). Mutation probe of the brief:
+     * expiry on the historical maximum again turns this red.
+     */
+    @Test
+    @DisplayName("v2: all idle candidates fail, a near busy vehicle frees up -> the tour survives and goes out")
+    void allIdleFailThenBusyNearBecomesFreeDispatches() {
+        ModularFreightTour t = tour("dhl_t0", "dhl", 0, T0);
+        assertThat(74400.0 + bootstrapChain(t)).as("fixture: the estimate says dead").isGreaterThan(75600.0);
+        assertThat(74400.0 + scheduler.minimumChainDurationS(t)).isLessThanOrEqualTo(75600.0);
+        DvrpVehicle far = fixtureVehicle(vehBLink, "vehB");
+        DvrpVehicle near = busyUntil(vehALink, "vehA1", 74400.0);
+        ModularTourDispatcher d = dispatcherV2(List.of(t), 0.0, fakeFleet(orderedFleet(far, near)),
+                scheduler, null, 0.0, new FreightChainProfile(1), null);
+
+        at(d, 74300.0);
+        assertThat(dispatchSequence()).isEmpty();
+        assertThat(recorded(ModularTourEvent.Phase.SPLICE_REJECTED)).hasSize(1);
+
+        near.getSchedule().nextTask();
+        at(d, 74400.0);
+        assertThat(recorded(ModularTourEvent.Phase.EXPIRED)).isEmpty();
+        assertThat(dispatchSequence()).containsExactly("74400|dhl_t0|vehA1");
+
+        // legacy on the same fixture: expired at 74400 by the estimate, before the vehicle is asked
+        recorder.events.clear();
+        DvrpVehicle near2 = busyUntil(vehALink, "vehA1", 74400.0);
+        ModularTourDispatcher legacy = dispatcherFull(List.of(t), 0.0,
+                fakeFleet(orderedFleet(fixtureVehicle(vehBLink, "vehB"), near2)), scheduler, null,
+                0.0, new FreightChainProfile(1), null, ModularDispatchMode.LEGACY);
+        at(legacy, 74300.0);
+        near2.getSchedule().nextTask();
+        at(legacy, 74400.0);
+        assertThat(recorded(ModularTourEvent.Phase.EXPIRED)).hasSize(1);
+        assertThat(dispatchSequence()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("v2: expiry only once now + minimumChainDurationS > deadlineCap, a large learned max notwithstanding")
+    void expiresOnlyWhenChainFromDepotMissesDeadline() {
+        ModularFreightTour t = tour("dhl_t0", "dhl", 0, T0);
+        FreightChainProfile chain = new FreightChainProfile(1);
+        chain.observe("dhl_t0", 5000.0);   // a historical maximum far above the depot bound
+        chain.notifyIterationEnds(new IterationEndsEvent(null, 0, false));
+        // theta = 1.0: nothing is dispatched, the expiry sweep is the only observable
+        ModularTourDispatcher d = dispatcherV2(List.of(t), 1.0,
+                fakeFleet(orderedFleet(fixtureVehicle(vehALink, "vehA1"))), scheduler, null, 0.0,
+                chain, null);
+
+        at(d, 74400.0);
+        at(d, 74520.0);   // 74520 + 1080 = 75600: not past the cap (strict)
+        assertThat(recorded(ModularTourEvent.Phase.EXPIRED)).isEmpty();
+        at(d, 74521.0);
+        assertThat(recorded(ModularTourEvent.Phase.EXPIRED)).extracting(ModularTourEvent::getTourId)
+                .containsExactly("dhl_t0");
+
+        // legacy: the learned 5000 s expires the tour at 70601 already
+        recorder.events.clear();
+        ModularTourDispatcher legacy = dispatcherFull(List.of(t), 1.0,
+                fakeFleet(orderedFleet(fixtureVehicle(vehALink, "vehA1"))), scheduler, null, 0.0,
+                chain, null, ModularDispatchMode.LEGACY);
+        at(legacy, 74400.0);
+        assertThat(recorded(ModularTourEvent.Phase.EXPIRED)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("v2: the profile learns the routed chain WITHOUT the approach, also from routed rejections")
+    void profileLearnsChainWithoutApproachFromRoutedRejections() {
+        ModularTourScheduler slow = slowScheduler();
+        ModularFreightTour t = new ModularFreightTour("dhl_t0", "dhl", 0, depotLink, T0, 600.0,
+                T0 + 3102.0, List.of(new ModularFreightTour.Stop(Id.createLinkId("mid"), 240.0, 2)));
+        DvrpVehicle twin = fixtureVehicle(Id.createLinkId("vehM"), "vehM1");
+        ModularTourScheduler.Attempt expected = slow.trySchedule(twin, t, T0, slow.approach(twin, t, T0));
+        assertThat(expected.rejection()).isEqualTo(ModularTourScheduler.Rejection.ROUTED);
+        assertThat(expected.approachS().getAsDouble()).as("fixture: a long approach").isGreaterThan(2000.0);
+
+        FreightChainProfile chain = new FreightChainProfile(1);
+        at(dispatcherV2(List.of(t), 0.0,
+                fakeFleet(orderedFleet(fixtureVehicle(Id.createLinkId("vehM"), "vehM1"))), slow,
+                null, 0.0, chain, null), T0);
+        chain.notifyIterationEnds(new IterationEndsEvent(null, 0, false));
+        assertThat(chain.estimate("dhl_t0"))
+                .as("the core of the refused chain, not approach + core")
+                .isEqualTo(expected.routedChainS().getAsDouble())
+                .isCloseTo(1095.333, within(1e-3));
+
+        // legacy learns from successful dispatches only
+        FreightChainProfile legacyChain = new FreightChainProfile(1);
+        at(dispatcherFull(List.of(t), 0.0,
+                fakeFleet(orderedFleet(fixtureVehicle(Id.createLinkId("vehM"), "vehM1"))), slow,
+                null, 0.0, legacyChain, null, ModularDispatchMode.LEGACY), T0);
+        legacyChain.notifyIterationEnds(new IterationEndsEvent(null, 0, false));
+        assertThat(legacyChain.estimate("dhl_t0")).isNaN();
+    }
+
+    @Test
+    @DisplayName("v2: a rejection by the early lower bound measures nothing and does not touch the profile")
+    void earlyLowerBoundRejectionDoesNotUpdateProfile() {
+        // latestEnd T0+2000, vehB arrives at T0+10006: refused before the chain is routed
+        ModularFreightTour t = new ModularFreightTour("dhl_t0", "dhl", 0, depotLink, T0, 600.0,
+                T0 + 2000.0, List.of(new ModularFreightTour.Stop(depotLink, 240.0, 2)));
+        DvrpVehicle twin = fixtureVehicle(vehBLink, "vehB");
+        ModularTourScheduler.Attempt a = scheduler.trySchedule(twin, t, T0, scheduler.approach(twin, t, T0));
+        assertThat(a.rejection()).isEqualTo(ModularTourScheduler.Rejection.EARLY_LOWER_BOUND);
+        assertThat(a.routedChainS()).isEmpty();
+
+        FreightChainProfile chain = new FreightChainProfile(1);
+        at(dispatcherV2(List.of(t), 0.0, fakeFleet(orderedFleet(fixtureVehicle(vehBLink, "vehB"))),
+                scheduler, null, 0.0, chain, null), T0);
+        assertThat(recorded(ModularTourEvent.Phase.SPLICE_REJECTED)).hasSize(1);
+        assertThat(chain.currentIterationObservations()).isZero();
+        chain.notifyIterationEnds(new IterationEndsEvent(null, 0, false));
+        assertThat(chain.estimate("dhl_t0")).isNaN();
+    }
+
+    /**
+     * The budget sees the approach. Two vehicles ~1006 s out, now = 27000 (bin 30). Core estimate
+     * 1242 s alone ends the span in bin 31; approach + core ends it in bin 32 (29248), the only
+     * bin with a passenger peak (budget 1). Tour 0 is admitted and BOOKED through bin 32, so tour 1
+     * is refused there. A span without the approach would admit both (legacy half).
+     */
+    @Test
+    @DisplayName("v2: only the approach reaches a passenger budget peak -> it is checked and booked")
+    void approachCrossingPassengerBudgetPeakIsBooked() {
+        List<ModularFreightTour> tours = List.of(tour("dhl_t0", "dhl", 0, 27000.0),
+                tour("dhl_t1", "dhl", 1, 27000.0));
+        assertThat(PassengerLoadProfile.binOf(27000.0)).isEqualTo(30);
+        assertThat(PassengerLoadProfile.binOf(27000.0 + bootstrapChain(tours.get(0)))).isEqualTo(31);
+        assertThat(PassengerLoadProfile.binOf(27000.0 + 1006.0 + bootstrapChain(tours.get(0))))
+                .isEqualTo(32);
+        PassengerLoadProfile p = oneIteration(Map.of(30, 0, 31, 0, 32, 1));
+        assertThat(p.budget(32, 2, 0.0)).isEqualTo(1.0);
+        assertThat(p.budget(31, 2, 0.0)).isEqualTo(2.0);
+
+        ModularTourDispatcher d = dispatcherV2(tours, 0.0,
+                fakeFleet(orderedFleet(fixtureVehicle(Id.createLinkId("vehM"), "vehM1"),
+                        fixtureVehicle(Id.createLinkId("vehM"), "vehM2"))),
+                scheduler, p, 0.0, null, null);
+        at(d, 27000.0);
+        assertThat(dispatchSequence()).containsExactly("27000|dhl_t0|vehM1");
+        assertThat(d.budgetBlockedDispatches()).isEqualTo(1);
+
+        recorder.events.clear();
+        ModularTourDispatcher legacy = dispatcherFull(tours, 0.0,
+                fakeFleet(orderedFleet(fixtureVehicle(Id.createLinkId("vehM"), "vehM1"),
+                        fixtureVehicle(Id.createLinkId("vehM"), "vehM2"))),
+                scheduler, oneIteration(Map.of(30, 0, 31, 0, 32, 1)), 0.0, null, null,
+                ModularDispatchMode.LEGACY);
+        at(legacy, 27000.0);
+        assertThat(dispatchSequence()).as("without the approach the peak bin is never reached")
+                .containsExactly("27000|dhl_t0|vehM1", "27000|dhl_t1|vehM2");
+    }
+
+    @Test
+    @DisplayName("v2: a budget refusal of every candidate counts ONE blocked attempt per tour and tick")
+    void v2BudgetRefusalCountsOncePerTourAndTick() {
+        PassengerLoadProfile p = oneIteration(Map.of(32, 0, 33, 2));
+        assertThat(p.budget(33, 2, 0.0)).isEqualTo(0.0);
+        ModularTourDispatcher d = dispatcherV2(List.of(tour("dhl_t0", "dhl", 0, T0)), 0.0,
+                fakeFleet(orderedFleet(fixtureVehicle(vehALink, "vehA1"),
+                        fixtureVehicle(vehALink, "vehA2"))), scheduler, p, 0.0, null, null);
+        at(d, T0);
+        assertThat(dispatchSequence()).isEmpty();
+        assertThat(d.budgetBlockedDispatches()).as("two candidates refused, one attempt").isEqualTo(1);
+        assertThat(recorded(ModularTourEvent.Phase.SPLICE_REJECTED)).isEmpty();
+    }
+
+    /**
+     * Counters stay numbers of DISPATCHES (A10/MOD-02): both candidates are carried by the
+     * terminal override (their slack is below one tick), the first one's splice fails, the second
+     * goes out - one override, no blocked attempt.
+     */
+    @Test
+    @DisplayName("v2: an override-admitted fallback dispatch counts one override, the refused candidate none")
+    void v2CountsTheOverrideOnceForTheDispatchedFallbackCandidate() {
+        ModularTourScheduler slow = slowScheduler();
+        ModularFreightTour t = tourViaMid("dhl_t0", 0);
+        double now = 74343.0;
+        PassengerLoadProfile p = oneIteration(Map.of(82, 2, 83, 2, 84, 2));
+        DvrpVehicle near = shortServiceVehicle(vehALink, "vehA1", 75440.0);   // ROUTED refusal
+        DvrpVehicle mid = fixtureVehicle(Id.createLinkId("mid"), "vehMid");    // fits: 75449.3
+        ModularTourDispatcher d = dispatcherV2(List.of(t), 0.0, fakeFleet(orderedFleet(near, mid)),
+                slow, p, 0.0, null, null);
+        at(d, now);
+        assertThat(dispatchSequence()).containsExactly("74343|dhl_t0|vehMid");
+        assertThat(d.budgetOverridesExpiry()).isEqualTo(1);
+        assertThat(d.budgetUrgencyAdmits()).isZero();
+        assertThat(d.budgetBlockedDispatches()).isZero();
+    }
+
+    @Test
+    @DisplayName("v2: a candidate dominated by a routed refusal (same arrival, no later envelope) is not offered")
+    void v2DominatedCandidateIsNotOffered() {
+        CountingScheduler slow = new CountingScheduler(slowTravelTime());
+        ModularFreightTour t = tourViaMid("dhl_t0", 0);
+        Fleet fleet = fakeFleet(orderedFleet(
+                shortServiceVehicle(vehALink, "vehA1", T0 + 1097.0),
+                shortServiceVehicle(vehALink, "vehA2", T0 + 1097.0),
+                fixtureVehicle(Id.createLinkId("vehM"), "vehM1")));
+        at(dispatcherV2(List.of(t), 0.0, fleet, slow, null, 0.0, null, null), T0);
+        assertThat(dispatchSequence()).containsExactly("28800|dhl_t0|vehM1");
+        assertThat(slow.offered).as("vehA2 shares vehA1's arrival and envelope").containsExactly("vehA1", "vehM1");
+    }
+
+    @Test
+    @DisplayName("v2: chain_ratio compares the routed core with the core bound (no approach)")
+    void v2ChainRatioComparesCoreWithCoreBound() {
+        ModularFreightTour t = tour("dhl_t0", "dhl", 0, T0);
+        ModularChainRatioStats v2Ratios = new ModularChainRatioStats();
+        at(dispatcherV2(List.of(t), 0.0,
+                fakeFleet(orderedFleet(fixtureVehicle(Id.createLinkId("vehM"), "vehM1"))), scheduler,
+                null, 0.0, null, v2Ratios), T0);
+        assertThat(v2Ratios.chainRatioSamples()).isEqualTo(1);
+        assertThat(v2Ratios.chainRatioMax()).as("free flow: routed core == bound").isEqualTo(1.0);
+
+        ModularChainRatioStats legacyRatios = new ModularChainRatioStats();
+        at(dispatcherFull(List.of(t), 0.0,
+                fakeFleet(orderedFleet(fixtureVehicle(Id.createLinkId("vehM"), "vehM1"))), scheduler,
+                null, 0.0, null, legacyRatios, ModularDispatchMode.LEGACY), T0);
+        assertThat(legacyRatios.chainRatioMax()).as("legacy: (approach + core) / bound")
+                .isCloseTo((1006.0 + 1080.0) / 1080.0, within(1e-9));
+    }
+
+    private ModularTourDispatcher dispatcherV2(List<ModularFreightTour> tours, double theta, Fleet fleet,
+                                               ModularTourScheduler sched, PassengerLoadProfile profile,
+                                               double headroom, FreightChainProfile chain,
+                                               ModularChainRatioStats ratios) {
+        return dispatcherFull(tours, theta, fleet, sched, profile, headroom, chain, ratios,
+                ModularDispatchMode.V2);
+    }
+
+    private ModularTourDispatcher dispatcherFull(List<ModularFreightTour> tours, double theta, Fleet fleet,
+                                                 ModularTourScheduler sched, PassengerLoadProfile profile,
+                                                 double headroom, FreightChainProfile chain,
+                                                 ModularChainRatioStats ratios, ModularDispatchMode dispatchMode) {
+        return new ModularTourDispatcher("drt", tours, theta, 0, List.of(), profile, headroom, null,
+                ratios, chain, Modular.DEFAULT_BUDGET_URGENCY_LEAD_S, dispatchMode,
+                fleet, scheduleInquiry, sched, network, events);
+    }
+
+    /** Twice the free-flow time on every link: routed chains are longer than the free-flow bound. */
+    private static TravelTime slowTravelTime() {
+        return (link, time, person, vehicle) -> 2.0 * link.getLength() / link.getFreespeed();
+    }
+
+    private ModularTourScheduler slowScheduler() {
+        TravelTime slow = slowTravelTime();
+        return new ModularTourScheduler(network, slow, new TimeAsTravelDisutility(slow),
+                new DrtTaskFactoryImpl(), loadType);
+    }
+
+    /** Records which vehicles the dispatcher offered to the splicer, in order. */
+    private final class CountingScheduler extends ModularTourScheduler {
+        final List<String> offered = new ArrayList<>();
+
+        CountingScheduler(TravelTime travelTime) {
+            super(network, travelTime, new TimeAsTravelDisutility(travelTime), new DrtTaskFactoryImpl(),
+                    loadType);
+        }
+
+        @Override
+        public Attempt trySchedule(DvrpVehicle vehicle, ModularFreightTour tour, double now,
+                                   Approach approach) {
+            offered.add(vehicle.getId().toString());
+            return super.trySchedule(vehicle, tour, now, approach);
+        }
+    }
+
+    /**
+     * A vehicle on passenger work until {@code freeAt}: two STAYs, the first current, so it is not
+     * idle. {@code getSchedule().nextTask()} makes the trailing STAY (begin {@code freeAt}) current,
+     * i.e. the vehicle becomes idle there.
+     */
+    private DvrpVehicle busyUntil(Id<Link> linkId, String id, double freeAt) {
+        Link link = network.getLinks().get(linkId);
+        ImmutableDvrpVehicleSpecification spec = ImmutableDvrpVehicleSpecification.newBuilder()
+                .id(Id.create(id, DvrpVehicle.class))
+                .startLinkId(link.getId())
+                .capacity(10)
+                .serviceBeginTime(0.0)
+                .serviceEndTime(86400.0)
+                .build();
+        DvrpVehicle vehicle = new DvrpVehicleImpl(spec, link);
+        vehicle.getSchedule().addTask(new DrtStayTask(0.0, freeAt, link));
+        vehicle.getSchedule().addTask(new DrtStayTask(freeAt, 86400.0, link));
+        vehicle.getSchedule().nextTask();
+        return vehicle;
+    }
+
     /**
      * Runs one scenario against its own {@link EventsManager}, its own {@link ModularBudgetStats}
      * and its own {@link ModularKpiHandler}, then returns the CSV that handler actually wrote.
@@ -1574,6 +2057,24 @@ class ModularTourDispatcherTest {
         addLink(net, "midRev", n4, n3, 50);
         addLink(net, "vehB", n4, n5, 300000);
         addLink(net, "vehBRev", n5, n4, 300000);
+        // B10 (modularDispatch=v2) fixtures. Both branches only hang off the existing line, every
+        // added link is a detour, so no shortest path of an older test changes.
+        // vehM: a vehicle ~30 km out, i.e. an approach of ~1000 s (n6 -> n4 -> n3 -> n2 -> depot).
+        Node n6 = f.createNode(Id.createNodeId("n6"), new Coord(300, 30000));
+        net.addNode(n6);
+        addLink(net, "vehM", n4, n6, 30000);
+        addLink(net, "vehMRev", n6, n4, 30000);
+        // vehC: its stay link ends at n7, only 10 m from the depot's to-node n3 (Euclidean
+        // nearest of all), but the only way back to the network is a 5 km link to n8 and on via n1
+        // - the ROUTED approach is ~176 s against vehA's ~2.7 s.
+        Node n7 = f.createNode(Id.createNodeId("n7"), new Coord(250, 10));
+        Node n8 = f.createNode(Id.createNodeId("n8"), new Coord(0, 10));
+        net.addNode(n7);
+        net.addNode(n8);
+        addLink(net, "vehC", n8, n7, 250);
+        addLink(net, "vehCOut", n7, n8, 5000);
+        addLink(net, "toN1", n8, n1, 10);
+        addLink(net, "fromN1", n1, n8, 10);
         return net;
     }
 

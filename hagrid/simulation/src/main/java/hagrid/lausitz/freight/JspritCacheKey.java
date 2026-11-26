@@ -128,6 +128,11 @@ final class JspritCacheKey {
             // M6: a JSON array of strings, so ["a,b"] and ["a","b"] differ; the empty list stays []
             return LIST_JSON.writeValueAsString(list.stream().map(String::valueOf).toList());
         }
+        if (value instanceof String s) {
+            // Task C5: a JSON string literal - quoted and escaped, so a newline cannot forge a manifest line
+            // and the string "<none>" stays distinct from NONE
+            return LIST_JSON.writeValueAsString(s);
+        }
         throw new IllegalStateException("LmdPreprocessInputs component '" + name + "' has type "
                 + value.getClass().getName() + ", which JspritCacheKey cannot encode - extend encode()");
     }

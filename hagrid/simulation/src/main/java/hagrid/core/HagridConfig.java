@@ -1,6 +1,5 @@
 package hagrid.core;
 
-import hagrid.core.util.Region;
 import hagrid.core.util.StudyArea;
 import org.matsim.freight.carriers.TimeWindow;
 
@@ -38,7 +37,10 @@ public class HagridConfig {
     private LocalDate simulationDate;
     private String tag = "";
     private String runId;
-    private Set<Region> filterRegions = new LinkedHashSet<>(Set.of(Region.ALL));
+    /** Region-filter sentinel for "no filter" (the name of {@code hagrid.hannover.util.Region.ALL}). */
+    public static final String ALL_REGIONS = "ALL";
+
+    private Set<String> filterRegions = new LinkedHashSet<>(Set.of(ALL_REGIONS));
     private StudyArea studyArea = StudyArea.HANNOVER;
 
     // =========================================================================
@@ -58,6 +60,22 @@ public class HagridConfig {
     // SCENARIO ENUM
     // =========================================================================
     
+    /**
+     * The simulation concepts. Naming convention (code-hygiene wave 2026-11-25):
+     * <ul>
+     *   <li>The constant names are the start-string vocabulary ({@code concept=drt_modular}). On the
+     *       Lausitz path the run-id prefix ({@code LMD_BASELINE_13052025_TAG}), the {@code scenario}
+     *       field of {@code run_metadata.json} and the fingerprint {@code concept} are built from the
+     *       upper-cased start string, not from {@link Enum#name()}; only the Hannover run id uses
+     *       {@code scenario.name()}. The two coincide for every valid start string. The names are
+     *       frozen because renaming one would invalidate start strings (and, on Hannover, run
+     *       folders).</li>
+     *   <li>A concept string becomes a constant only via {@link #parse} / {@link #tryParse}
+     *       (case-insensitive), never via an inline {@code valueOf(concept.toUpperCase())}.</li>
+     *   <li>A group of concepts is asked for with an {@code is<Group>()} predicate
+     *       ({@link #isDrt()}, {@link #isLausitz()}); a single concept is compared with {@code ==}.</li>
+     * </ul>
+     */
     public enum Scenario {
         BASECASE,
         WHITE_LABEL,
@@ -77,9 +95,34 @@ public class HagridConfig {
             return this == DRT_BASELINE || this == DRT_SHAREDUSE || this == DRT_MODULAR;
         }
 
-        /** True for every Lausitz-bound scenario (all DRT scenarios + the dedicated LMD baseline). */
-        public boolean requiresLausitz() {
+        /**
+         * True for every Lausitz concept (all DRT scenarios + the dedicated LMD baseline); these
+         * require StudyArea.LAUSITZ_HOYERSWERDA.
+         */
+        public boolean isLausitz() {
             return isDrt() || this == LMD_BASELINE;
+        }
+
+        /**
+         * Parses a start-string concept, case-insensitively ({@code valueOf(concept.toUpperCase())}).
+         *
+         * @throws IllegalArgumentException if the concept names no constant
+         * @throws NullPointerException     if concept is null
+         */
+        public static Scenario parse(String concept) {
+            return valueOf(concept.toUpperCase());
+        }
+
+        /** Like {@link #parse}, but empty for a null concept or one that names no constant. */
+        public static Optional<Scenario> tryParse(String concept) {
+            if (concept == null) {
+                return Optional.empty();
+            }
+            try {
+                return Optional.of(parse(concept));
+            } catch (IllegalArgumentException ex) {
+                return Optional.empty();
+            }
         }
     }
 
@@ -632,16 +675,21 @@ public class HagridConfig {
 
     public String getRunId() { return runId; }
 
-    public Set<Region> getFilterRegions() { return filterRegions; }
-    
-    public void addFilterRegion(Region region) {
-        if (filterRegions.contains(Region.ALL)) {
-            filterRegions.remove(Region.ALL);
+    /**
+     * Region filter of the legacy (Hannover) pipeline as upper-case region names, in insertion
+     * order; {@link #ALL_REGIONS} means "no filter". Core keeps names only, so it does not depend
+     * on the Hannover region list: {@code hagrid.hannover.util.Region.fromNames} resolves them.
+     */
+    public Set<String> getFilterRegions() { return filterRegions; }
+
+    public void addFilterRegion(String region) {
+        if (filterRegions.contains(ALL_REGIONS)) {
+            filterRegions.remove(ALL_REGIONS);
         }
         filterRegions.add(region);
     }
 
-    public void setFilterRegions(Set<Region> regions) {
+    public void setFilterRegions(Set<String> regions) {
         this.filterRegions = new LinkedHashSet<>(regions);
     }
 
@@ -863,15 +911,18 @@ public class HagridConfig {
 
     // --- Scenario setters for ScenarioRunner ---
     public void setConcept(String concept) {
-        this.scenario = Scenario.valueOf(concept.toUpperCase());
+        this.scenario = Scenario.parse(concept);
         providers.initializeDefaultRates(scenario);
     }
 
+    /**
+     * Parses a comma-separated region list (trimmed, upper-cased). The names are not checked here;
+     * the Hannover caller validates them right after via {@code Region.fromNames}.
+     */
     public void setFilterRegionsAsString(String filterRegions) {
         this.filterRegions = Arrays.stream(filterRegions.split(","))
                 .map(String::trim)
                 .map(String::toUpperCase)
-                .map(Region::valueOf)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 

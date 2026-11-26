@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Random;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DisplayName("LmdCarrierBuilder")
 class LmdCarrierBuilderTest {
@@ -460,6 +461,16 @@ class LmdCarrierBuilderTest {
                 .getAttribute("dailyDeliveryBiasByProvider");
         assertThat(distBias).isInstanceOf(String.class)
                 .isEqualTo(district.getAttributes().getAttribute("dailyDeliveryBiasByProvider"));
+    }
+
+    @Test
+    @DisplayName("jitterSigmaPerSize: s=15, m=15, l=5 min explicit; unknown size is rejected")
+    void jitterSigmaPerSize() {
+        assertThat(LmdCarrierBuilder.jitterSigmaMinutes(van("ct_cep_size_s", 100))).isEqualTo(15.0);
+        assertThat(LmdCarrierBuilder.jitterSigmaMinutes(van("ct_cep_size_m", 165))).isEqualTo(15.0);
+        assertThat(LmdCarrierBuilder.jitterSigmaMinutes(van("ct_cep_size_l", 230))).isEqualTo(5.0);
+        assertThatThrownBy(() -> LmdCarrierBuilder.jitterSigmaMinutes(van("ct_cep_size_xl", 300)))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

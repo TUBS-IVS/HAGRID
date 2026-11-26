@@ -14,11 +14,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Writes tiny point demand shapefiles for LMD tests. Columns are a subset of the PANDA export
- * schema ({@code str_idx}, {@code postal_cod}, {@code <provider>_tag}, {@code <provider>_type});
+ * Writes tiny point demand shapefiles for LMD tests. Columns follow the PANDA export schema
+ * ({@code str_idx}, {@code postal_cod}, {@code <provider>_tag}, {@code <provider>_type} for all
+ * seven LSPs, only dhl/hermes carry demand);
  * note that the real export truncates {@code hermes_type}/{@code amazon_type} to 10 characters.
  */
 public final class LmdTestShapefiles {
+    /** Zero-demand columns of the five LSPs this helper does not parameterise (real names). */
+    private static final String[] OTHER_PROVIDER_COLUMNS = {
+            "amazon_tag", "amazon_typ", "dpd_tag", "dpd_type", "gls_tag", "gls_type",
+            "ups_tag", "ups_type", "fedex_tag", "fedex_type"};
+
     private LmdTestShapefiles() {}
 
     public static void writeDemand(Path shp, double[][] xy, long[] dhlTag, long[] dhlType, long[] hermesTag) {
@@ -36,6 +42,11 @@ public final class LmdTestShapefiles {
         tb.add("dhl_type", Long.class);
         tb.add("hermes_tag", Long.class);
         tb.add("hermes_type", Long.class);
+        // The remaining five LSPs carry no demand here, but LmdDemandReader requires every
+        // provider's columns (H2, handover point 3), as the real PANDA export has them.
+        for (String col : OTHER_PROVIDER_COLUMNS) {
+            tb.add(col, Long.class);
+        }
         SimpleFeatureType type = tb.buildFeatureType();
 
         GeometryFactory gf = new GeometryFactory();
@@ -50,6 +61,9 @@ public final class LmdTestShapefiles {
             fb.add(dhlType[i]);
             fb.add(hermesTag[i]);
             fb.add(0L);
+            for (int c = 0; c < OTHER_PROVIDER_COLUMNS.length; c++) {
+                fb.add(0L);
+            }
             features.add(fb.buildFeature(String.valueOf(i + 1)));
         }
         // NOTE: the repo's GeoFileWriter has writeGeometries (not writeFeatures)

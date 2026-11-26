@@ -30,7 +30,7 @@ class DrtRailIntermodalEndToEndTest {
                 fx.baseConfigUrl.toString(),
                 fx.drtNetwork, fx.clippedPlans, fx.serviceAreaShp, fx.fleet,
                 fx.railSchedule, fx.railVehicles, /*vehicleTypes*/ null,
-                dir.resolve("matsim").toString(), "DRT_RAIL_E2E", 0);
+                dir.resolve("matsim").toString(), "DRT_RAIL_E2E", 0, hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
 
         // transit really loaded
         assertThat(scenario.getTransitSchedule().getTransitLines()).isNotEmpty();

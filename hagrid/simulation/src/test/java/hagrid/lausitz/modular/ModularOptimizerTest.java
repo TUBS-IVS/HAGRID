@@ -3,12 +3,9 @@ package hagrid.lausitz.modular;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.matsim.api.core.v01.Coord;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.network.Link;
 import org.matsim.api.core.v01.network.Network;
-import org.matsim.api.core.v01.network.NetworkFactory;
-import org.matsim.api.core.v01.network.Node;
 import org.matsim.contrib.drt.optimizer.DrtOptimizer;
 import org.matsim.contrib.drt.passenger.DrtRequest;
 import org.matsim.contrib.drt.schedule.DrtStayTask;
@@ -35,7 +32,6 @@ import org.matsim.core.api.experimental.events.EventsManager;
 import org.matsim.core.events.EventsUtils;
 import org.matsim.core.mobsim.framework.MobsimTimer;
 import org.matsim.core.mobsim.framework.events.MobsimBeforeSimStepEvent;
-import org.matsim.core.network.NetworkUtils;
 import org.matsim.core.router.util.TravelDisutility;
 import org.matsim.core.router.util.TravelTime;
 import org.matsim.core.trafficmonitoring.FreeSpeedTravelTime;
@@ -45,6 +41,8 @@ import com.google.common.collect.ImmutableMap;
 import java.util.ArrayList;
 import java.util.List;
 
+import static hagrid.lausitz.modular.ModularTestFixtures.linkId;
+import static hagrid.lausitz.modular.ModularTestFixtures.singleLinkNetwork;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
@@ -66,8 +64,8 @@ class ModularOptimizerTest {
 
     @BeforeEach
     void setUp() {
-        network = buildNetwork();
-        link = network.getLinks().get(Id.createLinkId("l0"));
+        network = singleLinkNetwork();
+        link = network.getLinks().get(linkId());
         timer = new MobsimTimer(1.0);
     }
 
@@ -427,22 +425,6 @@ class ModularOptimizerTest {
         DvrpVehicle vehicle = new DvrpVehicleImpl(spec, link);
         vehicle.getSchedule().addTask(new DrtStayTask(0.0, 1000.0, link));
         return vehicle;
-    }
-
-    private Network buildNetwork() {
-        Network net = NetworkUtils.createNetwork();
-        NetworkFactory f = net.getFactory();
-        Node a = f.createNode(Id.createNodeId("a"), new Coord(0, 0));
-        Node b = f.createNode(Id.createNodeId("b"), new Coord(1000, 0));
-        net.addNode(a);
-        net.addNode(b);
-        Link l = f.createLink(Id.createLinkId("l0"), a, b);
-        l.setLength(1000);
-        l.setFreespeed(13.9);
-        l.setCapacity(1800);
-        l.setNumberOfLanes(1);
-        net.addLink(l);
-        return net;
     }
 
     // --- recording test doubles ---

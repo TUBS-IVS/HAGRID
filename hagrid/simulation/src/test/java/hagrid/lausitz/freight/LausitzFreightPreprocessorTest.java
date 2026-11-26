@@ -94,6 +94,85 @@ class LausitzFreightPreprocessorTest {
                 .isEqualTo(Files.readString(golden).trim());
     }
 
+    /**
+     * Task C5: the new entry point with {@code backgroundTraffic} absent is the golden output as well (the
+     * jsprit costs keep the freight default travel time, {@code backgroundProfile = null}).
+     */
+    @Test
+    void baselineWithoutBackgroundProfileIsGolden(@TempDir Path tmp) throws Exception {
+        StagedFixture fixture = stageLmdFixture(tmp);
+        Path out = tmp.resolve("baseline_carriers.xml");
+        LausitzFreightPreprocessor.run(fixture.demandShp().toString(), fixture.depotCsv().toString(),
+                fixture.netFile().toString(), fixture.typesFile().toString(), out.toString(),
+                /*jspritIterations*/ 5, null, null, /*backgroundTraffic*/ null);
+        assertThat(sha256(out)).isEqualTo(Files.readString(
+                Path.of("src/test/resources/baseline-golden/carriers-golden.sha256")).trim());
+    }
+
+    /**
+     * Task C5: with {@code backgroundTraffic} set, jsprit plans on the congested static link times of the C2
+     * table. Every square link of the fixture is congested to 600 s (free flow 71.9 s), so the routed legs
+     * take longer than with the same inputs and no profile.
+     */
+    @Test
+    void baselineWithBackgroundProfilePlansOnCongestedTimes(@TempDir Path tmp) throws Exception {
+        StagedFixture fixture = stageLmdFixture(tmp);
+        Path shp = tmp.resolve("area").resolve("drt-service-area.shp");
+        Files.createDirectories(shp.getParent());
+        DrtE2eFixtures.writeRectangleShapefile(shp, -500, -500, 1500, 1500);
+        StringBuilder rows = new StringBuilder();
+        for (String id : new String[]{"a_b", "b_c", "c_d", "d_a", "b_a", "c_b", "d_c", "a_d"}) {
+            rows.append(id).append(";600.0;50\n");
+        }
+        Path bg = c2RunOutput(tmp.resolve("bg"), shp, rows.toString());
+
+        Path off = tmp.resolve("off.xml");
+        Path on = tmp.resolve("on.xml");
+        LausitzFreightPreprocessor.run(fixture.demandShp().toString(), fixture.depotCsv().toString(),
+                fixture.netFile().toString(), fixture.typesFile().toString(), off.toString(), 5,
+                shp.toString(), null, null);
+        LausitzFreightPreprocessor.run(fixture.demandShp().toString(), fixture.depotCsv().toString(),
+                fixture.netFile().toString(), fixture.typesFile().toString(), on.toString(), 5,
+                shp.toString(), null, bg.toString());
+
+        double offLegs = legSeconds(off, fixture.types());
+        double onLegs = legSeconds(on, fixture.types());
+        assertThat(offLegs).isPositive();
+        assertThat(onLegs).as("legs on 600 s links instead of 71.9 s").isGreaterThan(offLegs);
+        // every driven leg is a whole number of 600 s links (the to-link counts, the from-link does not)
+        Carriers routed = new Carriers();
+        new CarrierPlanXmlReader(routed, fixture.types()).readFile(on.toString());
+        routed.getCarriers().values().forEach(c -> c.getSelectedPlan().getScheduledTours().forEach(st ->
+                st.getTour().getTourElements().stream()
+                        .filter(e -> e instanceof org.matsim.freight.carriers.Tour.Leg)
+                        .map(e -> ((org.matsim.freight.carriers.Tour.Leg) e).getExpectedTransportTime())
+                        .forEach(t -> assertThat(t % 600.0).as("leg " + t).isEqualTo(0.0))));
+    }
+
+    /** Sum of the expected transport times of every leg of every selected plan. */
+    private static double legSeconds(Path carriersFile, CarrierVehicleTypes types) {
+        Carriers routed = new Carriers();
+        new CarrierPlanXmlReader(routed, types).readFile(carriersFile.toString());
+        return routed.getCarriers().values().stream()
+                .flatMap(c -> c.getSelectedPlan().getScheduledTours().stream())
+                .flatMap(st -> st.getTour().getTourElements().stream())
+                .filter(e -> e instanceof org.matsim.freight.carriers.Tour.Leg)
+                .mapToDouble(e -> ((org.matsim.freight.carriers.Tour.Leg) e).getExpectedTransportTime())
+                .sum();
+    }
+
+    /** A minimal C2 {@code --mode run} output whose manifest names {@code areaShp} as the area. */
+    static Path c2RunOutput(Path dir, Path areaShp, String jspritRows) throws Exception {
+        Files.createDirectories(dir);
+        Files.writeString(dir.resolve("manifest.json"), "{\"bg_version\": \"bg-1\", \"mode\": \"run\","
+                + " \"status\": \"ok\", \"parameters\": {\"min_obs\": 10, \"delivery_window_s\": [27000.0, 75600.0]},"
+                + " \"inputs\": {\"area\": {\"path\": \"x\", \"sha256\": \"" + sha256(areaShp) + "\"}}}");
+        Files.writeString(dir.resolve("background_nce.xml.gz"), "");
+        Files.writeString(dir.resolve("daily_max_tt.csv"), "# BG_VERSION=bg-1\nlink;max_slot_tt_s;slot_start_s;n_slot\n");
+        Files.writeString(dir.resolve("jsprit_link_tt.csv"), "# BG_VERSION=bg-1\nlink;mean_tt_s;n\n" + jspritRows);
+        return dir;
+    }
+
     private static String sha256(Path file) throws Exception {
         java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
         md.update(Files.readAllBytes(file));

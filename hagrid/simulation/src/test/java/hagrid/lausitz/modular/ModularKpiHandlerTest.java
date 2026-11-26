@@ -1,11 +1,13 @@
 package hagrid.lausitz.modular;
 
+import hagrid.core.util.LogCapture;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.network.Link;
 import org.matsim.contrib.dvrp.fleet.DvrpVehicle;
+import org.matsim.contrib.dvrp.vrpagent.TaskStartedEvent;
 import org.matsim.core.config.groups.ControllerConfigGroup;
 import org.matsim.core.controler.OutputDirectoryHierarchy;
 import org.matsim.core.controler.events.ShutdownEvent;
@@ -142,8 +144,10 @@ class ModularKpiHandlerTest {
         // adds ONE more: this fixture's zeroPlanStats() carries an empty districtByTourId, so
         // dhl_t0's + hermes_t0's four swaps all land in the synthetic "unknown" site bucket,
         // producing exactly one peak_concurrent_swaps_unknown row -> 27, plus Task 6's
-        // always-written budget_active flag (budget OFF here, so no counter rows) -> 28.
-        assertThat(csv).hasSize(28);
+        // always-written budget_active flag (budget OFF here, so no counter rows) -> 28, plus
+        // chain_ratio_samples, written on every run since audit MOD-07 (0 here: the handler's
+        // own empty statistic, no p90/max rows) -> 29.
+        assertThat(csv).hasSize(29);
         assertThat(List.copyOf(csv.keySet()).get(20))
                 .as("appended LAST (before Task 1) so no existing column position shifts")
                 .isEqualTo("tours_rejected_at_splice");
@@ -261,6 +265,44 @@ class ModularKpiHandlerTest {
                 .isEqualTo(0);
     }
 
+    /**
+     * Audit EMI-05/KPI-05 (Task A13): a parcel is on time when its STOP STARTS by 21:00, in all
+     * three arms. STOP_SERVED fires at the dwell END, so a stop running 20:59-21:01 used to be
+     * booked late here while the Baseline (service-start event) and 1c (dropoff) counted it on
+     * time. The start comes from the vehicle's MODULAR_FREIGHT_STOP task-start event.
+     */
+    @Test
+    @DisplayName("A13: on time is judged at STOP START (task start), not at the STOP_SERVED dwell end")
+    void onTimeJudgedAtStopStart(@TempDir Path tmp) throws Exception {
+        ModularKpiHandler handler = new ModularKpiHandler(fixtureControlerIO(tmp, "TESTRUN"), zeroPlanStats());
+        Id<Link> link = Id.createLinkId("l1");
+        double end = Modular.DELIVERY_DAY_END_S;
+        // tour 1 on vehId: stop 20:59-21:01 -> ON TIME (3 parcels)
+        handler.handleEvent(ModularTourEvent.planned(100, "t_edge", 3));
+        handler.handleEvent(ModularTourEvent.dispatched(200, "t_edge", vehId, 3, 100.0, 200.0, 0.0, 0.0));
+        handler.handleEvent(new TaskStartedEvent(end - 60, "drt", vehId,
+                Id.createPersonId(vehId.toString()), Modular.FREIGHT_STOP_TASK_TYPE, 4, link));
+        handler.handleEvent(ModularTourEvent.stopServed(end + 60, "t_edge", vehId, 3));
+        // tour 2 on vehId2: stop 21:01-21:03 -> LATE (2 parcels). A non-stop task starting on
+        // the same vehicle before it must not be taken for the stop's start.
+        handler.handleEvent(ModularTourEvent.planned(100, "t_late", 2));
+        handler.handleEvent(ModularTourEvent.dispatched(200, "t_late", vehId2, 2, 100.0, 200.0, 0.0, 0.0));
+        handler.handleEvent(new TaskStartedEvent(end - 600, "drt", vehId2,
+                Id.createPersonId(vehId2.toString()), Modular.FREIGHT_DRIVE_TASK_TYPE, 6, link));
+        handler.handleEvent(new TaskStartedEvent(end + 60, "drt", vehId2,
+                Id.createPersonId(vehId2.toString()), Modular.FREIGHT_STOP_TASK_TYPE, 7, link));
+        handler.handleEvent(ModularTourEvent.stopServed(end + 180, "t_late", vehId2, 2));
+
+        handler.notifyShutdown(fixtureShutdownEvent());
+        Map<String, Double> csv = readMetricCsv(tmp, "TESTRUN.modular_tour_stats.csv");
+
+        assertThat(csv.get("parcels_served")).isEqualTo(5);
+        assertThat(csv.get("parcels_served_late"))
+                .as("stop 20:59-21:01 is on time (started before 21:00), stop 21:01-21:03 is late;"
+                        + " judged at the dwell end both would be late (5)")
+                .isEqualTo(2);
+    }
+
     @Test
     @DisplayName("Review Finding 2: a non-PLANNED phase for an unknown tour id is logged, not "
             + "thrown, and does not corrupt any other tour's counts")
@@ -325,10 +367,10 @@ class ModularKpiHandlerTest {
                 .doesNotThrowAnyException();
 
         Map<String, Double> csv = readMetricCsv(tmp, "TESTRUN.modular_tour_stats.csv");
-        // 26 pre-Task-10 metrics + Task 6's budget_active + one Task 10 row: t_ok's two swaps
-        // land in the synthetic "unknown" site bucket (zeroPlanStats()'s districtByTourId is
-        // empty).
-        assertThat(csv).as("CSV is still complete despite the anomaly").hasSize(28);
+        // 26 pre-Task-10 metrics + Task 6's budget_active + MOD-07's chain_ratio_samples + one
+        // Task 10 row: t_ok's two swaps land in the synthetic "unknown" site bucket
+        // (zeroPlanStats()'s districtByTourId is empty).
+        assertThat(csv).as("CSV is still complete despite the anomaly").hasSize(29);
 
         double dispatched = csv.get("parcels_dispatched");
         double served = csv.get("parcels_served");
@@ -343,6 +385,45 @@ class ModularKpiHandlerTest {
                 .as("stray STOP_SERVED against a never-dispatched tour breaks the identity - this"
                         + " is exactly what the shutdown-time conservation log flags")
                 .isNotEqualTo(dispatched);
+    }
+
+    /**
+     * Code-hygiene wave H4 (handover point 7): the conservation check takes its 13 counters as a
+     * record with named fields. A positional swap at the call (e.g. parcelsServed with
+     * parcelsUnserved: identity 4 is symmetric in the two, so the flags alone cannot show it)
+     * would corrupt the only safeguard of the freight bookkeeping. The logged message therefore
+     * names every counter with its value, and this test pins which identity fails and the counter
+     * values behind it.
+     */
+    @Test
+    @DisplayName("conservation violation log names the failing identity and every counter by name")
+    void conservationViolationLogNamesTheRightCounters(@TempDir Path tmp) throws Exception {
+        ModularKpiHandler handler = new ModularKpiHandler(fixtureControlerIO(tmp, "TESTRUN"), zeroPlanStats());
+
+        // t_ok: planned 3, dispatched, 3 served, completed.
+        handler.handleEvent(ModularTourEvent.planned(100, "t_ok", 3));
+        handler.handleEvent(ModularTourEvent.dispatched(200, "t_ok", vehId, 3, 100.0, 200.0, 0.0, 0.0));
+        handler.handleEvent(ModularTourEvent.stopServed(400, "t_ok", vehId, 3));
+        handler.handleEvent(ModularTourEvent.completed(500, "t_ok", vehId));
+        // t_stray: planned 4, never dispatched, yet 4 served -> identity 4 (parcels dispatch) fails.
+        handler.handleEvent(ModularTourEvent.planned(100, "t_stray", 4));
+        handler.handleEvent(ModularTourEvent.stopServed(600, "t_stray", vehId2, 4));
+
+        try (LogCapture log = LogCapture.of(ModularKpiHandler.class)) {
+            handler.notifyShutdown(fixtureShutdownEvent());
+
+            List<String> violations = log.warnings().stream()
+                    .filter(m -> m.contains("conservation identity VIOLATED")).toList();
+            assertThat(violations).hasSize(1);
+            String m = violations.get(0);
+            assertThat(m).contains("toursConserve=true", "toursDispatchConserves=true",
+                    "parcelsConserve=true", "parcelsDispatchConserves=false", "deltaConserves=true");
+            assertThat(m).contains(
+                    "toursPlanned=2", "toursExpired=0", "toursDispatched=1", "toursCompleted=1",
+                    "toursIncomplete=0", "toursPendingEod=1",
+                    "parcelsPlanned=7", "parcelsExpired=0", "parcelsDispatched=3", "parcelsServed=7",
+                    "parcelsUnserved=0", "parcelsPendingEod=4", "deltaParcels=0");
+        }
     }
 
     @Test
@@ -387,10 +468,11 @@ class ModularKpiHandlerTest {
         assertThat(Files.exists(path)).as("CSV must be written even for a legitimately freight-free run").isTrue();
         List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
         assertThat(lines.get(0)).isEqualTo("metric;value");
-        assertThat(lines).as("header + all 26 metrics + Task 6's budget_active").hasSize(28);
+        assertThat(lines).as("header + all 26 metrics + Task 6's budget_active + MOD-07's"
+                + " chain_ratio_samples").hasSize(29);
 
         Map<String, Double> csv = readMetricCsv(tmp, "TESTRUN.modular_tour_stats.csv");
-        assertThat(csv).hasSize(27);
+        assertThat(csv).hasSize(28);
         csv.values().forEach(v -> assertThat(v).isEqualTo(0.0));
     }
 
@@ -517,6 +599,9 @@ class ModularKpiHandlerTest {
                         // follow - that absence is what keeps an off run distinguishable from a
                         // run whose budget was on and simply never bound.
                         "budget_active;0",
+                        // Audit MOD-07: written on every run, budget or not. 0 samples here (the
+                        // handler's own empty statistic), so no p90/max rows follow.
+                        "chain_ratio_samples;0",
                         // Task 10: dhl_t0 (2 swaps, peak 2) + gls_t0 (1 swap, peak 1) combined
                         // into "unknown" -> end times {30000,30200,50000}; the first two overlap
                         // (peak 2), the third is isolated -> site peak = 2.
@@ -860,6 +945,58 @@ class ModularKpiHandlerTest {
                         + " iterations while every other row describes iteration 1 alone")
                 .isEqualTo(1.0);
         assertThat(csv.get("budget_overrides_expiry")).isEqualTo(0.0);
+    }
+
+    /**
+     * MOD-07 (audit 2026-11-17 §7.2), handler half: with the budget OFF the chain-ratio rows come
+     * from the statistic handed in, next to {@code budget_active;0} and without any budget
+     * counter. The wiring half (dispatcher and handler share ONE statistic in a real run) is
+     * {@code ModularBudgetWiringTest#chainRatioWrittenWithoutBudget}.
+     */
+    @Test
+    @DisplayName("MOD-07: chain_ratio_* are written with the budget off")
+    void chainRatioRowsWrittenWithBudgetOff(@TempDir Path tmp) throws Exception {
+        ModularChainRatioStats chain = new ModularChainRatioStats();
+        chain.recordChainRatio(1.10);
+        chain.recordChainRatio(1.30);
+        new ModularKpiHandler(fixtureControlerIO(tmp, "TESTRUN"), zeroPlanStats(), null, chain)
+                .notifyShutdown(fixtureShutdownEvent());
+
+        Map<String, Double> csv = readMetricCsv(tmp, "TESTRUN.modular_tour_stats.csv");
+        assertThat(csv.get("budget_active")).isEqualTo(0.0);
+        assertThat(csv).doesNotContainKey("budget_blocked_dispatches")
+                .doesNotContainKey("budget_overrides_expiry")
+                .doesNotContainKey("budget_urgency_admits");
+        assertThat(csv.get("chain_ratio_samples")).isEqualTo(2.0);
+        assertThat(csv.get("chain_ratio_p90")).isEqualTo(1.30);
+        assertThat(csv.get("chain_ratio_max")).isEqualTo(1.30);
+    }
+
+    /**
+     * MOD-08 (audit 2026-11-17 §7.2): MATSim calls {@code notifyShutdown} also when the run dies
+     * ({@code ShutdownEvent.isUnexpected()}), and the handler wrote an ordinary-looking CSV then -
+     * the counters of a half iteration under the same names as a finished one. An aborted run
+     * now carries {@code run_aborted;1}; a normal run carries no such row (an old reader keeps
+     * reading it unchanged).
+     */
+    @Test
+    @DisplayName("abortedRunIsMarked - an unexpected shutdown writes run_aborted;1, a normal one does not")
+    void abortedRunIsMarked(@TempDir Path tmp) throws Exception {
+        Path aborted = tmp.resolve("aborted");
+        Path finished = tmp.resolve("finished");
+        new ModularKpiHandler(fixtureControlerIO(aborted, "TESTRUN"), zeroPlanStats())
+                .notifyShutdown(new ShutdownEvent(null, true, 0));
+        new ModularKpiHandler(fixtureControlerIO(finished, "TESTRUN"), zeroPlanStats())
+                .notifyShutdown(fixtureShutdownEvent());
+
+        List<String> abortedLines = Files.readAllLines(
+                aborted.resolve("TESTRUN.modular_tour_stats.csv"), StandardCharsets.UTF_8);
+        assertThat(abortedLines).contains("run_aborted;1");
+        assertThat(abortedLines.get(abortedLines.size() - 1))
+                .as("appended last, so no published row position moves")
+                .isEqualTo("run_aborted;1");
+        assertThat(readMetricCsv(finished, "TESTRUN.modular_tour_stats.csv"))
+                .doesNotContainKey("run_aborted");
     }
 
         /** Task 1: a zero-valued fixture for tests that exercise the ORIGINAL 21 metrics only and do

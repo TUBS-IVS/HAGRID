@@ -8,7 +8,9 @@ from pathlib import Path
 
 import pandas as pd
 
+import parcel_counts
 from common import row
+from parse_checks import MissingColumnError
 
 
 def _carrier_attrs(carriers_xml_gz):
@@ -44,7 +46,10 @@ def _provider_cost_totals(run_dir, prefix, pf):
         import extract_freight_provider as efp
         if pf is None:
             pf = efp.parse_run(run_dir, prefix)
-        prov_rows = efp.extract(run_dir, prefix, pf=pf)
+        # quiet: build_kpis' provider block calls extract once more and prints the sums there
+        prov_rows = efp.extract(run_dir, prefix, pf=pf, quiet=True)
+    except MissingColumnError:  # a broken input aborts, it is not an absent source
+        raise
     except Exception as e:
         print("[freight] provider cost basis unavailable, "
               "falling back to TSV-sourced costs: " + str(e))  # ASCII only
@@ -57,7 +62,9 @@ def _provider_cost_totals(run_dir, prefix, pf):
     return var_costs_dist, total_costs
 
 
-def extract(run_dir, prefix, pf=None):
+def extract(run_dir, prefix, pf=None, streams=None):
+    """`streams`: the events_cache.CacheStreams build_kpis holds (None resolves
+    them in parcel_counts)."""
     run_dir = Path(run_dir)
     rows = []
 
@@ -161,9 +168,6 @@ def extract(run_dir, prefix, pf=None):
         row("freight", "parcels_unassigned", unassigned, "parcels", "carrier attributes"),
         row("freight", "parcels_delivered_operational", delivered_operational, "parcels",
             "carrier attributes (overlay NOT deducted)"),
-        row("freight", "delivery_rate",
-            (delivered_operational / total) if total else 1.0, "share",
-            "computed (operational: overlay NOT deducted)"),
         row("freight", "delivery_rate_net_overlay",
             (delivered_net / total) if total else 1.0, "share",
             "computed (not-at-home overlay deducted -- NOT comparable across arms)"),
@@ -171,4 +175,93 @@ def extract(run_dir, prefix, pf=None):
             (delivered_operational / km) if km else 0.0, "parcels/km",
             "computed (gross: overlay NOT deducted)"),
     ]
+    # Task A13 (audit EMI-05/KPI-05): delivery_rate, parcels_delivered and parcels_late come
+    # from parcel_counts, ONE definition in all three arms -- delivered = services that
+    # actually STARTED (CarrierServiceStartEvent), on time = started by 21:00, rate = on time
+    # / offered. The carrier-attribute counts above stay jsprit's PLAN:
+    # parcels_delivered_operational means "planned onto a tour", not an observed delivery.
+    rows += parcel_counts.kpi_rows(
+        parcel_counts.parcel_counts(run_dir, prefix, "baseline", streams=streams),
+        "baseline (carriers XML + Freight service starts events)")
+    rows += _retimer_rows(run_dir, prefix)
     return rows
+
+
+#: Carrier attribute LmdTourRetimer.REPAIRS_ATTRIBUTE (lausitz-v2 C6, 5b1171a): tours the
+#: retimer moved to a new departure after the re-route check; written only when > 0.
+RETIMER_REPAIRS_ATTRIBUTE = "retimerRepairs"
+
+
+def _retimer_rows(run_dir, prefix):
+    """`retimer_repairs` = sum of the carrier attribute over the routed carriers XML
+    (absent attribute = 0; C6 ruling c3). The preprocessing file
+    hagrid-output/<run>/carriers/<run>_lmd_carriers_routed.xml first (what the retimer wrote,
+    also on a jsprit-cache hit), MATSim's output_carriers.xml.gz as the fallback (same
+    carriers, same attributes). Neither readable -> meta/retimer_repairs_unavailable, never
+    a 0. Runs routed before 5b1171a had no repair check: their 0 means "not checked"."""
+    import carriers_parse
+    import run_paths
+    candidates = [
+        (run_paths.hagrid_output_dir(run_dir, prefix) / "carriers"
+         / (prefix + "_lmd_carriers_routed.xml")),
+        Path(run_dir) / (prefix + ".output_carriers.xml.gz"),
+    ]
+    misses = []
+    for cand in candidates:
+        if not cand.exists():
+            misses.append(cand.name + " missing")
+            continue
+        try:
+            carriers = carriers_parse.parse_carriers(cand)
+        except MissingColumnError:  # a broken input aborts, it is not an absent source
+            raise
+        except Exception as e:  # noqa: BLE001 - degrade, never abort the build
+            misses.append(cand.name + " (" + type(e).__name__ + ")")
+            continue
+        total = sum(carriers_parse.attr_int(c.attrs, RETIMER_REPAIRS_ATTRIBUTE) for c in carriers)
+        src = ("carrier attribute " + RETIMER_REPAIRS_ATTRIBUTE + " summed over " + cand.name
+               + " (absent = 0): shifted LMD tours the retimer moved to a new departure after "
+               "the re-route check")
+        checked, why = _retimer_check_present(run_dir)
+        if checked is False:
+            # review M4: no repair check existed -> n/a, never a measured-looking 0
+            return [row("freight", "retimer_repairs", float("nan"), "tours",
+                        "n/a: routed before the repair check (lausitz-v2 C6, "
+                        + RETIMER_CHECK_COMMIT + "): " + why)]
+        if checked is None:
+            src += ("; 0 = keine Reparatur oder vor C6 geroutet (" + why
+                    + ": cannot tell whether the run had the C6 repair check)")
+        return [row("freight", "retimer_repairs", total, "tours", src)]
+    return [row("meta", "retimer_repairs_unavailable", 1, "flag",
+                "no readable routed carriers XML: " + "; ".join(misses))]
+
+
+#: The commit that introduced the retimer's re-route check and the attribute (Task C6).
+RETIMER_CHECK_COMMIT = "5b1171a"
+
+
+def _retimer_check_present(run_dir):
+    """(True | False | None, reason): does the run's code contain the C6 repair check?
+    Decided from run_metadata `code_commit` with `git merge-base --is-ancestor` in the
+    repository this module lives in. None when the metadata has no commit ("unknown", older
+    writers) or git cannot answer (no git, commit not in the local history)."""
+    import re
+    import subprocess
+    from run_meta import read_metadata_json
+    try:
+        commit = str((read_metadata_json(run_dir) or {}).get("code_commit") or "")
+    except Exception:  # noqa: BLE001 - a label must not abort the build
+        commit = ""
+    if not re.fullmatch(r"[0-9a-f]{7,40}", commit):
+        return None, "run_metadata code_commit " + (repr(commit) if commit else "missing")
+    try:
+        rc = subprocess.run(["git", "merge-base", "--is-ancestor", RETIMER_CHECK_COMMIT, commit],
+                            cwd=str(Path(__file__).resolve().parent), capture_output=True,
+                            timeout=20).returncode
+    except Exception as e:  # noqa: BLE001
+        return None, "git not usable (" + type(e).__name__ + ")"
+    if rc == 0:
+        return True, "code_commit " + commit[:10] + " contains " + RETIMER_CHECK_COMMIT
+    if rc == 1:
+        return False, "code_commit " + commit[:10] + " predates " + RETIMER_CHECK_COMMIT
+    return None, "code_commit " + commit[:10] + " unknown to the local git history"

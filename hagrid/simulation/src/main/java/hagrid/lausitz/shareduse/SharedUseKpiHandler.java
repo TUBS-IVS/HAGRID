@@ -140,6 +140,8 @@ public final class SharedUseKpiHandler implements
             + "parcels_submitted;parcels_delivered;parcels_delivered_late;parcels_undelivered;"
             + "chi_blocked_insertion_attempts;chi_blocked_segments;"
             + "segments_window_expired_chi_blocked";
+    /** Appended to both files under {@code chiGateForm=marginal} only ({@link ChiGateStats#tracksFormDivergence()}). */
+    static final String FORM_DIVERGENCE_METRIC = "chi_form_divergence_over_60s";
 
     // Static population snapshots (run-invariant - NOT cleared on reset). Built STRICTLY:
     // see ParcelAttributes for why a missing attribute aborts instead of defaulting.
@@ -320,6 +322,10 @@ public final class SharedUseKpiHandler implements
                     StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
                 if (writeHeader) {
                     w.write(ITERATIONS_HEADER);
+                    // chiGateForm=marginal only (SU-01): a legs run keeps the header of before the key
+                    if (chiGateStats.tracksFormDivergence()) {
+                        w.write(";" + FORM_DIVERGENCE_METRIC);
+                    }
                     w.newLine();
                 }
                 // Same locale-safe formatting idiom as writeCsv: plain string concat.
@@ -331,6 +337,9 @@ public final class SharedUseKpiHandler implements
                         + ";" + chiGateStats.blockedAttempts()
                         + ";" + chiGateStats.blockedSegmentCount()
                         + ";" + t.segmentsWindowExpiredChiBlocked);
+                if (chiGateStats.tracksFormDivergence()) {
+                    w.write(";" + chiGateStats.formDivergenceOver60s());
+                }
                 w.newLine();
             }
         } catch (IOException e) {
@@ -404,6 +413,11 @@ public final class SharedUseKpiHandler implements
                 writeMetric(w, "chi_blocked_segments", chiGateStats.blockedSegmentCount());
                 writeMetric(w, "segments_window_expired_chi_blocked",
                         t.segmentsWindowExpiredChiBlocked);
+                // SU-01: evaluations where the per-leg and the marginal chi form differ by > 60 s
+                // (chiGateForm=marginal only; absent under legs, as before the key)
+                if (chiGateStats.tracksFormDivergence()) {
+                    writeMetric(w, FORM_DIVERGENCE_METRIC, chiGateStats.formDivergenceOver60s());
+                }
                 writeMetric(w, "segments_pending_eod", segmentsPendingEod);
                 writeMetric(w, "parcels_injected", parcelsInjected);
                 writeMetric(w, "parcels_submitted", t.parcelsSubmitted);

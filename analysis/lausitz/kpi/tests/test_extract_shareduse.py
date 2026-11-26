@@ -141,6 +141,30 @@ def test_chi_gate_counters_absent_on_pre_instrumentation_runs():
     assert k["segments_window_expired"]["value"] == 0, "the rest of the block still extracts"
 
 
+def test_chi_form_divergence_read_when_present(tmp_path):
+    """Lausitz v2 B9 (SU-01): the handler writes chi_form_divergence_over_60s under
+    chiGateForm=marginal only. Present -> one channel row, an EVALUATION counter."""
+    _seed_stats(tmp_path, PREFIX)
+    stats = tmp_path / (PREFIX + ".shareduse_channel_stats.csv")
+    stats.write_text(stats.read_text(encoding="utf-8")
+                     + "chi_form_divergence_over_60s;5120\n", encoding="utf-8")
+
+    k = _rows_by_name(es.extract(tmp_path, PREFIX))
+
+    assert k["chi_form_divergence_over_60s"]["kpi_group"] == "channel"
+    assert k["chi_form_divergence_over_60s"]["value"] == 5120
+    assert k["chi_form_divergence_over_60s"]["unit"] == "evaluations"
+    assert "chiGateForm=marginal" in k["chi_form_divergence_over_60s"]["source"]
+
+
+def test_chi_form_divergence_absent_under_legs_is_not_reported_as_zero():
+    """chiGateForm=legs (and every run before B9) writes no such line: no row at all,
+    never a 0 -- a 0 would claim the two chi forms agree everywhere."""
+    k = _rows_by_name(es.extract(FIX, PREFIX))
+
+    assert "chi_form_divergence_over_60s" not in k
+
+
 def test_channel_and_freight_rows_from_stats_csv():
     """Values pinned to the exact 'metric;value' lines from Task 7's
     SharedUseKpiHandlerTest#tracksSegmentsAndWritesCsv fixture (post
@@ -175,10 +199,14 @@ def test_channel_and_freight_rows_from_stats_csv():
     assert k["parcels_submitted"]["value"] == 5
     assert k["parcels_injected"]["value"] == 5
     assert k["parcels_never_submitted"]["value"] == 0
-    assert k["parcels_delivered"]["value"] == 3
-    assert k["parcels_delivered_late"]["value"] == 0
+    # A13: the handler's parcels_delivered is exported as parcels_drt_borne; the name
+    # parcels_delivered belongs to parcel_counts (events), absent in this event-less fixture
+    assert k["parcels_drt_borne"]["value"] == 3
+    assert "parcels_delivered" not in k
+    assert k["parcels_delivered_after_window"]["value"] == 0
+    assert "parcels_delivered_late" not in k   # final review: renamed, see the LATE test
     assert k["parcels_undelivered"]["value"] == 2
-    for name in ("parcels_injected", "parcels_never_submitted", "parcels_delivered_late"):
+    for name in ("parcels_injected", "parcels_never_submitted", "parcels_delivered_after_window"):
         assert k[name]["kpi_group"] == "freight"
         assert k[name]["unit"] == "parcels"
 
@@ -189,7 +217,7 @@ def test_channel_and_freight_rows_from_stats_csv():
     assert "mean_delivery_delay_s" not in k
 
     for name in ("undelivered_rate", "share_channel_door", "share_channel_locker",
-                 "parcels_submitted", "parcels_delivered", "parcels_undelivered"):
+                 "parcels_submitted", "parcels_undelivered"):
         assert k[name]["source"] == "shareduse_channel_stats"
 
 
@@ -222,7 +250,7 @@ def test_legacy_stats_csv_still_extracts_old_rows(tmp_path):
     assert k["share_channel_door"]["value"] == pytest.approx(1.0)
     assert k["share_channel_locker"]["value"] == pytest.approx(0.0)
     assert k["parcels_submitted"]["value"] == 5
-    assert k["parcels_delivered"]["value"] == 3
+    assert k["parcels_drt_borne"]["value"] == 3          # the handler's parcels_delivered (A13)
     assert k["parcels_undelivered"]["value"] == 2
     # ... the delay arrives under the NEW name via the legacy-key fallback, with
     # an HONEST provenance label (pre-I1 value included late deliveries -- it must
@@ -233,7 +261,7 @@ def test_legacy_stats_csv_still_extracts_old_rows(tmp_path):
     assert "mean_delivery_delay_s" not in k
     # ... and keys the old handler never wrote are absent, not zero-filled.
     for absent in ("segments_injected", "segments_never_submitted", "parcels_injected",
-                   "parcels_never_submitted", "parcels_delivered_late",
+                   "parcels_never_submitted", "parcels_delivered_after_window",
                    "segments_delivered_late", "delivery_rate_total"):
         assert absent not in k
 
@@ -285,10 +313,17 @@ def test_delivered_late_rows_reach_kpis_long(tmp_path):
 
     assert k["segments_delivered_late"]["kpi_group"] == "channel"
     assert k["segments_delivered_late"]["value"] == 2
-    assert k["parcels_delivered_late"]["kpi_group"] == "freight"
-    assert k["parcels_delivered_late"]["value"] == 7
+    # final review: the handler's per-person-window count is exported under its own name;
+    # `parcels_late` belongs to parcel_counts (stop start after 21:00), a different measure
+    assert k["parcels_delivered_after_window"]["kpi_group"] == "freight"
+    assert k["parcels_delivered_after_window"]["value"] == 7
+    assert "parcels_delivered_late" not in k
     # delta counts late as NOT within-window: undelivered includes the 7 late parcels
     assert k["parcels_undelivered"]["value"] == 7
+    # ... but a DRT vehicle CARRIED them: drt-borne = in-window 3 + after-window 7
+    # (final review: it used to be the in-window 3 only, so late parcels left the slot share)
+    assert k["parcels_drt_borne"]["value"] == 10
+    assert "after-window" in k["parcels_drt_borne"]["source"]
 
 
 def test_no_delay_row_when_key_absent(tmp_path):
@@ -326,37 +361,26 @@ def test_pax_only_corrections_exclude_parcel_legs():
     assert k["wait_median_pax_only"]["kpi_group"] == "passenger"
 
 
-def test_fare_split_best_effort_d10c():
-    """fareForLeg is a native column on the same legs CSV: pax legs carry
-    2.0 EUR each (x3 = 6.0), parcel legs carry 1.5 EUR each (x2 = 3.0)."""
-    k = _rows_by_name(es.extract(FIX, "SHAREDUSE_TEST"))
-
-    assert k["fare_revenue_pax_only"]["kpi_group"] == "economic"
-    assert k["fare_revenue_pax_only"]["value"] == pytest.approx(6.0)
-    assert k["parcel_fare_revenue"]["kpi_group"] == "economic"
-    assert k["parcel_fare_revenue"]["value"] == pytest.approx(3.0)
-    # fares ARE configured here -> the I3 not-configured flag must not fire
+def test_no_fare_rows_from_the_legs_csv(tmp_path):
+    """Audit KPI-04 (Task A14): fareForLeg is filled only by MATSim's own
+    DrtFareHandler; HAGRID prices through PtAndDrtFareModule, so the column is
+    0 on every run and `fare_not_configured` fired on every 1c run although
+    fares WERE charged. Revenue now comes from personMoney (revenue.py); this
+    extractor emits no fare rows and no fare flag, whatever the column holds."""
+    k = _rows_by_name(es.extract(FIX, "SHAREDUSE_TEST"))   # fixture fares 2.0 / 1.5
+    assert "fare_revenue_pax_only" not in k
+    assert "parcel_fare_revenue" not in k
     assert "fare_not_configured" not in k
 
-
-def test_fare_rows_suppressed_when_all_fares_zero(tmp_path):
-    """I3: fareForLeg is 0.0 per leg when no DRT fare is configured -- an
-    all-zero pax AND parcel sum must suppress the fare rows (they would render
-    as a spurious '0 EUR revenue' finding) and emit the meta flag instead."""
     _seed_stats(tmp_path, "ZEROFARE")
     (tmp_path / "ZEROFARE.output_drt_legs_drt.csv").write_text(
         "submissionTime;departureTime;personId;requestId;vehicleId;waitTime;fareForLeg\n"
         "25000;25200;p1;drt_1;drt_veh_1;300;0.0\n"
         "30000;30100;parcel_dhl_1_B2C;drt_4;drt_veh_2;9999;0.0\n",
         encoding="utf-8")
-
     k = _rows_by_name(es.extract(tmp_path, "ZEROFARE"))
-
+    assert "fare_not_configured" not in k
     assert "fare_revenue_pax_only" not in k
-    assert "parcel_fare_revenue" not in k
-    assert k["fare_not_configured"]["kpi_group"] == "meta"
-    assert k["fare_not_configured"]["value"] == 1
-    assert k["fare_not_configured"]["unit"] == "flag"
 
 
 def test_all_rows_have_five_keys_and_valid_kpi_group():
@@ -398,9 +422,9 @@ def test_extract_omits_wait_rows_when_pax_slice_is_empty(tmp_path):
     assert k["drt_rides_pax_only"]["value"] == 0
     assert "wait_mean_pax_only" not in k
     assert "wait_median_pax_only" not in k
-    # fare split still computable (pax sum over zero rows is a clean 0.0, no NaN)
-    assert k["fare_revenue_pax_only"]["value"] == pytest.approx(0.0)
-    assert k["parcel_fare_revenue"]["value"] == pytest.approx(1.5)
+    # no fare rows from the legs CSV any more (Task A14: revenue.py, personMoney)
+    assert "fare_revenue_pax_only" not in k
+    assert "parcel_fare_revenue" not in k
 
 
 def test_extract_skips_fare_rows_when_column_absent(tmp_path):
@@ -470,15 +494,24 @@ def _write_channel_stats(run_dir, prefix, injected, delivered, never_submitted, 
 
 
 def _write_trips(run_dir, prefix, drt_persons, walk_persons):
-    """output_trips.csv.gz mit genau den Spalten, die ein echter Lauf schreibt."""
-    lines = ["person;main_mode;end_activity_type"]
+    """output_trips.csv.gz mit den Spalten, die die Zaehlung liest (echte Laeufe haben mehr)."""
+    lines = ["person;main_mode;end_activity_type;dep_time;trav_time"]
     for i in range(drt_persons):
-        lines.append("parcel_hoy_sued_%d;drt;parcelDelivery" % i)
+        lines.append("parcel_hoy_sued_%d;drt;parcelDelivery;09:00:00;00:20:00" % i)
     for i in range(walk_persons):
-        lines.append("parcel_hoy_nord_%d;walk;parcelDelivery" % i)
-    lines.append("12345;car;home")          # ein Pax-Trip, der nicht mitzaehlen darf
+        lines.append("parcel_hoy_nord_%d;walk;parcelDelivery;09:00:00;00:40:00" % i)
+    lines.append("12345;car;home;08:00:00;00:10:00")   # ein Pax-Trip, der nicht mitzaehlen darf
     with gzip.open(run_dir / (prefix + ".output_trips.csv.gz"), "wt", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
+
+
+def _drt_streams(run_dir, prefix, parcels=5946):
+    """drt event stream: ONE parcel person carrying `parcels`, dropped off at 10:00 (the
+    count is what matters; the handler's 945 segments are not re-enacted)."""
+    from test_parcel_counts import _streams, _su_events, _write
+    import events_cache
+    return _streams(drt=_write(run_dir / (prefix + events_cache.DRT_SUFFIX),
+                               _su_events("parcel_hoy_sued_0", parcels, 36000)))
 
 
 def _full_fixture(tmp_path, walk_persons=10):
@@ -496,12 +529,13 @@ def test_walked_parcels_count_as_delivered_when_the_trips_confirm_them(tmp_path)
     heraus, ununterscheidbar von der Baseline, obwohl 1c 15 Pakete weniger zustellt."""
     run_dir, prefix = _full_fixture(tmp_path)
 
-    k = _rows_by_name(es.extract(run_dir, prefix))
+    k = _rows_by_name(es.extract(run_dir, prefix, streams=_drt_streams(run_dir, prefix)))
 
     assert k["parcels_walked"]["value"] == 91
     assert k["parcels_drt_borne"]["value"] == 5946
     assert k["parcels_dropped_at_depot_link"]["value"] == 15
     assert k["parcels_in_demand"]["value"] == 6052
+    assert k["parcels_delivered"]["value"] == 6037       # DRT 5946 + walked 91 (A13)
     assert k["delivery_rate"]["value"] == pytest.approx(6037 / 6052)
 
 
@@ -510,7 +544,7 @@ def test_drt_borne_share_keeps_the_number_todays_delivery_rate_actually_holds(tm
     bleibt erhalten, aber unter einem Namen, der sagt was er misst."""
     run_dir, prefix = _full_fixture(tmp_path)
 
-    k = _rows_by_name(es.extract(run_dir, prefix))
+    k = _rows_by_name(es.extract(run_dir, prefix, streams=_drt_streams(run_dir, prefix)))
 
     assert k["drt_borne_share"]["value"] == pytest.approx(5946 / 6037)
     assert k["delivery_rate"]["value"] != pytest.approx(5946 / 6037)
@@ -534,23 +568,78 @@ def test_walk_claim_is_dropped_when_the_trips_do_not_confirm_it(tmp_path):
     Umbenennen von never_submitted, und kein Test koennte das von einer Messung unterscheiden."""
     run_dir, prefix = _full_fixture(tmp_path, walk_persons=4)   # 4 statt 10
 
-    k = _rows_by_name(es.extract(run_dir, prefix))
+    k = _rows_by_name(es.extract(run_dir, prefix, streams=_drt_streams(run_dir, prefix)))
 
     assert "parcels_walked" not in k
-    assert k["delivery_rate"]["value"] == pytest.approx(5946 / 6037)
+    # A13: the walked parcels are neither claimed nor silently dropped -- delivered is
+    # unknown, so there is no rate (before A13: 5946/6037 on the DRT-borne base)
+    assert "delivery_rate" not in k and "parcels_delivered" not in k
     assert k["walk_channel_unconfirmed"]["value"] == 1
+    assert k["parcel_counts_incomplete"]["value"] == 1
 
 
-def test_legacy_run_without_provenance_keeps_its_old_delivery_rate(tmp_path):
-    """Alte Laeufe haben keine Provenance-Datei. Sie duerfen sich nicht veraendern, sonst
-    verschieben sich rueckwirkend Zahlen in bestehenden Dashboards."""
+def test_run_without_provenance_has_no_delivery_rate(tmp_path):
+    """Laeufe vor 2026-08-26 haben keine Provenance-Datei, also kein `angeboten`. Seit A13
+    gibt es dann keine Quote (frueher 5946/6037 auf der injizierten Basis) -- ein Nenner
+    auf anderer Basis als in den anderen Armen waere nicht vergleichbar."""
     prefix = "SU"
     run_dir, _ = _run_dir_with_sibling(tmp_path, prefix)
     _write_channel_stats(run_dir, prefix, 6037, 5946, 91, 0, 10)
     _write_trips(run_dir, prefix, drt_persons=945, walk_persons=10)
 
-    k = _rows_by_name(es.extract(run_dir, prefix))
+    k = _rows_by_name(es.extract(run_dir, prefix, streams=_drt_streams(run_dir, prefix)))
 
-    assert k["delivery_rate"]["value"] == pytest.approx(5946 / 6037)
+    assert "delivery_rate" not in k
+    assert k["parcels_delivered"]["value"] == 6037
     assert "parcels_in_demand" not in k
     assert "parcels_dropped_at_depot_link" not in k
+
+
+def test_wait_below_thresholds_are_strict_like_matsim(tmp_path):
+    """Audit KPI-03: MATSim's percentage_WT_below_* counts `<`; the 1c twin counted
+    `<=`, so a ride waiting exactly 600 s / 900 s sat in the share. Both thresholds
+    are probed on the boundary: 600 and 900 must NOT count."""
+    _seed_stats(tmp_path, "STRICT")
+    (tmp_path / "STRICT.output_drt_legs_drt.csv").write_text(
+        "submissionTime;departureTime;personId;requestId;vehicleId;waitTime\n"
+        "1;2;p1;r1;v1;599\n"
+        "1;2;p2;r2;v1;600\n"
+        "1;2;p3;r3;v1;899\n"
+        "1;2;p4;r4;v1;900\n",
+        encoding="utf-8")
+
+    k = _rows_by_name(es.extract(tmp_path, "STRICT"))
+
+    assert k["wait_below_10min_pax_only"]["value"] == pytest.approx(1 / 4)
+    assert k["wait_below_15min_pax_only"]["value"] == pytest.approx(3 / 4)
+
+
+def test_drt_borne_prefers_the_event_count_of_dropped_off_parcels(tmp_path):
+    """Final review: with the drt stream at hand, parcels_drt_borne is parcel_counts'
+    DRT channel (every parcel person dropped off, any time) -- not the handler's in-window
+    count. Handler 5900 in-window + 0 after-window, events 5946 dropped off: 5946."""
+    prefix = "SU"
+    run_dir, sibling = _run_dir_with_sibling(tmp_path, prefix)
+    _write_channel_stats(run_dir, prefix, 6037, 5900, 91, 46, 10)
+    _write_provenance(sibling, prefix, 6052, 6037, 15, 0)
+    _write_trips(run_dir, prefix, drt_persons=945, walk_persons=10)
+
+    k = _rows_by_name(es.extract(run_dir, prefix, streams=_drt_streams(run_dir, prefix)))
+
+    assert k["parcels_drt_borne"]["value"] == 5946
+    assert "parcel_counts" in k["parcels_drt_borne"]["source"]
+    assert k["drt_borne_share"]["value"] == pytest.approx(5946 / 6037)
+
+
+def test_drt_borne_is_absent_when_nothing_says_what_the_fleet_carried(tmp_path):
+    """No drt stream and no handler parcels_delivered: no row (never 0); parcel_counts
+    already carries the meta flag for the missing stream."""
+    (tmp_path / "BARE.shareduse_channel_stats.csv").write_text(
+        "metric;value\nparcels_injected;10\n", encoding="utf-8")
+
+    rows = es.extract(tmp_path, "BARE")
+    k = _rows_by_name(rows)
+
+    assert "parcels_drt_borne" not in k
+    assert "drt_borne_share" not in k
+    assert k["parcel_counts_incomplete"]["kpi_group"] == "meta"

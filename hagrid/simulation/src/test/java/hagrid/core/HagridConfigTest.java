@@ -1,7 +1,6 @@
 package hagrid.core;
 
 import hagrid.core.HagridConfig.*;
-import hagrid.core.util.Region;
 import hagrid.core.util.StudyArea;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -62,7 +61,7 @@ class HagridConfigTest {
         @Test
         @DisplayName("filterRegions defaults to ALL")
         void defaultFilterRegions() {
-            assertThat(config.getFilterRegions()).containsExactly(Region.ALL);
+            assertThat(config.getFilterRegions()).containsExactly(HagridConfig.ALL_REGIONS);
         }
 
         @Test
@@ -143,10 +142,10 @@ class HagridConfigTest {
         @Test
         @DisplayName("addFilterRegion removes ALL when specific region is added")
         void addFilterRegionRemovesAll() {
-            config.addFilterRegion(Region.HANNOVER);
+            config.addFilterRegion("HANNOVER");
             assertThat(config.getFilterRegions())
-                .doesNotContain(Region.ALL)
-                .contains(Region.HANNOVER);
+                .doesNotContain(HagridConfig.ALL_REGIONS)
+                .contains("HANNOVER");
         }
     }
 

@@ -199,3 +199,58 @@ def test_baseline_carrier_without_the_attribute_is_unaffected(tmp_path):
     assert "dhl" in labels
     assert not any(lbl.startswith("district:") for lbl in labels)
     assert not [r for r in rows if r["kpi_name"] == "parcels"]
+
+
+# ------------------------------------------------- H2: fail fast on a missing column
+
+def test_time_distance_tsv_without_km_column_names_column_and_file(tmp_path):
+    """A TimeDistance_perCarrier.tsv without travelDistances[km] used to die with a bare
+    KeyError naming neither the file nor the reader."""
+    import shutil
+    import pytest
+    from parse_checks import MissingColumnError
+    run = tmp_path / "mini"
+    shutil.copytree(FIX, run)
+    tsv = run / "analysis" / "freight" / "TimeDistance_perCarrier.tsv"
+    lines = tsv.read_text(encoding="utf-8").splitlines()
+    k = lines[0].split("\t").index("travelDistances[km]")
+    tsv.write_text("\n".join("\t".join(c for i, c in enumerate(line.split("\t")) if i != k)
+                             for line in lines) + "\n", encoding="utf-8")
+    with pytest.raises(MissingColumnError) as exc:
+        efp.extract(run, "MINI")
+    assert "'travelDistances[km]'" in str(exc.value)
+    assert "TimeDistance_perCarrier.tsv" in str(exc.value)
+
+
+def test_provider_parcel_sums_are_printed(capsys):
+    efp.extract(FIX, "MINI")
+    out = capsys.readouterr().out
+    assert "[provider] parcels_total per provider:" in out
+    assert "dhl=100" in out
+
+
+def test_quiet_extract_prints_nothing_and_returns_the_same_rows(capsys):
+    """Final review H2-m3 / HS-c1: the cost-basis call is quiet, so the sums are printed once."""
+    loud = efp.extract(FIX, "MINI")
+    capsys.readouterr()
+    quiet = efp.extract(FIX, "MINI", quiet=True)
+    assert "[provider]" not in capsys.readouterr().out
+    assert quiet == loud
+
+
+def test_a_full_build_prints_the_provider_sums_once(tmp_path, capsys):
+    """HS-c1: build_kpis used to print the provider-sum line twice (provider block + cost basis)."""
+    import json
+    import shutil
+    from build_kpis import build
+    d = tmp_path / "mini_lmd_copy"   # mini_lmd as a freight-only LMD run (as in test_coverage)
+    shutil.copytree(FIX, d)
+    (d / "MINI.drt_customer_stats_drt.csv").unlink()
+    (d / "run_metadata.json").write_text(json.dumps({
+        "run_id": "MINI", "run_dir_name": "mini_lmd_copy", "scenario": "LMD_TEST",
+        "study_area": "lausitz_hoyerswerda", "operation_mode": "conventional",
+        "tag": "", "matsim_iterations": 1, "jsprit_iterations": 1,
+    }), encoding="utf-8")
+    capsys.readouterr()
+    build(d, no_events=True, out_dir=tmp_path / "out")
+    assert capsys.readouterr().out.count("[provider] parcels_total per provider:") == 1

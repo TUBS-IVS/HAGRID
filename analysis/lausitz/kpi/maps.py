@@ -5,7 +5,7 @@ is data-layer only -- no rendering, no JS.
 
 build_map_data() assembles:
   - drt.vehicles: per-vehicle tour polylines, bucketed by occupancy level
-    (reuses geometry.py's polyline_runs/drop_collinear/douglas_peucker --
+    (reuses geometry.py's polyline_runs/simplify_latlon_m --
     Task 4/5), plus per-vehicle numbered pickup/dropoff stops.
   - drt.pu / drt.do: fleet-wide pickup/dropoff points of the PASSENGER legs,
     the source of the "Heatmap Einstiege/Ausstiege" layers (optionally
@@ -35,7 +35,7 @@ build_map_data() assembles:
         carrier's tours -- a vehicle with no carrier match (e.g. a shared
         drt_freight_* vehicle) is not a real LMD tour and is omitted
         entirely; `excluded` vehicles are omitted too. runs reuse the same
-        polyline_runs/drop_collinear/douglas_peucker chain as drt.vehicles.
+        polyline_runs/simplify_latlon_m chain as drt.vehicles.
         A matched vehicle whose links all lack geometry keeps runs: [].
       - stops: order-based zip of a tour's service-start times to its
         service capacityDemands (same demand-lookup default of 1 as
@@ -62,11 +62,16 @@ import freight_classify
 import geometry
 import pax_only
 import run_paths
+from parse_checks import MissingColumnError, require_columns
 
 TF = Transformer.from_crs("EPSG:25832", "EPSG:4326", always_xy=True)
 
 DEFAULT_CAP = 8
 HOYERSWERDA_CENTER = [51.44, 14.24]
+# Douglas-Peucker tolerance of the map polylines, in metres (audit RND-02). Keeps
+# the boards under the size budget, and a dead-end spur driven there and back
+# stays visible (the old collinearity drop collapsed it to a dot).
+MAP_TOLERANCE_M = 5.0
 
 
 # --------------------------------------------------------------- vehicles
@@ -76,7 +81,7 @@ def _polyline_runs(subpath, link_geo):
     occupancy and usage bucketings below cannot drift apart."""
     runs = []
     for run in geometry.polyline_runs(subpath, link_geo or {}):
-        simplified = geometry.douglas_peucker(geometry.drop_collinear(run), 1e-5)
+        simplified = geometry.simplify_latlon_m(run, MAP_TOLERANCE_M)
         if simplified:
             runs.append([[round(lat, 5), round(lon, 5)] for lat, lon in simplified])
     return runs
@@ -164,7 +169,14 @@ def _load_legs(run_dir, prefix, n_sample):
     path = Path(run_dir) / (prefix + ".output_drt_legs_drt.csv")
     if not path.exists():
         return None
-    df = pd.read_csv(path, sep=";").dropna(subset=["fromX", "fromY", "toX", "toY"])
+    df = pd.read_csv(path, sep=";")
+    # vehicleId and the time column used to be optional here: without them every vehicle
+    # silently lost its stop badges (or got t=0). personId stays optional on purpose, see
+    # pax_only.split_parcels.
+    require_columns(df.columns, ("fromX", "fromY", "toX", "toY", "vehicleId"), path)
+    if _time_col(df) is None:
+        raise MissingColumnError("departureTime' or 'startTime", path)
+    df = df.dropna(subset=["fromX", "fromY", "toX", "toY"])
     df = df.reset_index(drop=True)
     if n_sample is not None and len(df) > n_sample:
         df = df.sample(n_sample, random_state=42).reset_index(drop=True)
@@ -242,11 +254,14 @@ def _read_cap(run_dir, default=DEFAULT_CAP):
         return default
     try:
         df = pd.read_csv(path, sep=";")
+        require_columns(df.columns, ("kpi_name", "value"), path)
         rows = df[df["kpi_name"].astype(str) == CAP_KPI]
         if not rows.empty:
             return int(float(rows.iloc[0]["value"]))
         print("[maps] " + CAP_KPI + " KPI absent (no fleet file?) -- occupancy scaled to "
               + str(default) + " seats")  # ASCII only
+    except MissingColumnError:
+        raise                    # a broken input, not an absent optional KPI
     except Exception as e:
         print("[maps] cap KPI read skipped: " + str(e))  # ASCII only
     return default
@@ -271,7 +286,10 @@ def _read_modular_marker(run_dir):
         return False
     try:
         df = pd.read_csv(path, sep=";")
+        require_columns(df.columns, ("kpi_name",), path)
         return bool((df["kpi_name"].astype(str) == MODULAR_MARKER_KPI).any())
+    except MissingColumnError:
+        raise
     except Exception as e:
         print("[maps] modular marker read skipped: " + str(e))  # ASCII only
     return False
@@ -321,9 +339,12 @@ def _depots(run_dir):
             print("[maps] depots csv not found -- depots skipped")
             return None
         dep = pd.read_csv(path, sep=";")
+        require_columns(dep.columns, ("provider", "x", "y"), path)
         lon, lat = TF.transform(list(dep["x"]), list(dep["y"]))
         return [{"name": p, "lat": round(la, 5), "lon": round(lo, 5)}
                 for p, la, lo in zip(dep["provider"], lat, lon)]
+    except MissingColumnError:
+        raise                    # an absent FILE skips the layer; a broken one aborts
     except Exception as e:
         print("[maps] depots read FAILED: " + str(e))  # ASCII only
         return None
@@ -356,8 +377,8 @@ def _lmd_tours(fev, carriers, excluded, link_geo):
     """One entry per freight vehicle that resolves to a (provider, carrier)
     via `_evid_lookup` -- an unmatched vehicle (e.g. a shared drt_freight_*
     id) is not a real LMD tour and is omitted. `excluded` vehicles are
-    omitted too. runs reuse the same polyline_runs/drop_collinear/
-    douglas_peucker chain as the DRT vehicles layer; a matched vehicle whose
+    omitted too. runs reuse the same polyline_runs/
+    simplify_latlon_m chain as the DRT vehicles layer; a matched vehicle whose
     links are all absent from link_geo keeps runs: []."""
     lookup = _evid_lookup(carriers)
     link_geo = link_geo or {}
@@ -371,7 +392,7 @@ def _lmd_tours(fev, carriers, excluded, link_geo):
         prov, carrier_id = resolved
         runs = []
         for run in geometry.polyline_runs(path, link_geo):
-            simplified = geometry.douglas_peucker(geometry.drop_collinear(run), 1e-5)
+            simplified = geometry.simplify_latlon_m(run, MAP_TOLERANCE_M)
             if simplified:
                 runs.append([[round(lat, 5), round(lon, 5)] for lat, lon in simplified])
         tours.append({"veh": veh, "provider": prov, "carrier": carrier_id, "runs": runs})

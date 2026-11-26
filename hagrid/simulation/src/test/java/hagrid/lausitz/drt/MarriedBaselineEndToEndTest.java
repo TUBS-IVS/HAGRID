@@ -100,7 +100,7 @@ class MarriedBaselineEndToEndTest {
         Scenario scenario = DrtScenarioBuilder.build(
                 cfgUrl.toString(), drtNetFile.toString(), clippedPlans.toString(),
                 shpFile.toString(), fleetFile.toString(),
-                matsimOut.toString(), "MARRIED_E2E", /*lastIteration*/ 1);
+                matsimOut.toString(), "MARRIED_E2E", /*lastIteration*/ 1, hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
         FreightRunComposer.addCarriers(scenario, carriersOut.toString(), typesFile.toString());
 
         // Finding-2 guard: every link a routed carrier plan references must exist in the

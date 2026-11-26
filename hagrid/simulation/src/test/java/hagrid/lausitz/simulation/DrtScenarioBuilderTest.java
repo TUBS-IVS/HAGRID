@@ -1,7 +1,7 @@
 package hagrid.lausitz.simulation;
 
 import hagrid.lausitz.drt.DrtFleetGenerator;
-import hagrid.lausitz.drt.DrtNetworkPreparer;
+import hagrid.lausitz.drt.DrtE2eFixtures;
 import hagrid.core.util.PopulationClipper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -14,10 +14,12 @@ import org.matsim.api.core.v01.TransportMode;
 import org.matsim.api.core.v01.network.*;
 import org.matsim.api.core.v01.population.*;
 import org.matsim.contrib.drt.routing.DrtRoute;
+import org.matsim.contrib.drt.run.MultiModeDrtConfigGroup;
 import org.matsim.core.config.ConfigUtils;
 import org.matsim.core.network.NetworkUtils;
 import org.matsim.core.network.io.NetworkWriter;
 import org.matsim.core.population.PopulationUtils;
+import org.matsim.run.prepare.PrepareNetwork;
 
 import java.net.URL;
 import java.nio.file.Path;
@@ -33,7 +35,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * Asserts that the returned {@link Scenario} has:
  * <ul>
  *   <li>a non-empty population (proves plans were loaded)</li>
- *   <li>at least one network link carrying the {@code drt} mode (proves DrtNetworkPreparer
+ *   <li>at least one network link carrying the {@code drt} mode (proves PrepareNetwork.prepareDrtNetwork
  *       ran and ScenarioUtils.loadScenario loaded the augmented network)</li>
  *   <li>the {@link DrtRoute} route-factory registered on the population factory (proves
  *       the two-step create+register+load pattern was used)</li>
@@ -41,6 +43,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @DisplayName("DrtScenarioBuilder")
 class DrtScenarioBuilderTest {
+
+    /** Deliberately != the default (12), so a dropped or defaulted drtThreads shows up. */
+    private static final int DRT_THREADS = 8;
 
     /** Size of the square service area (metres). All fixture nodes are inside this box. */
     private static final double AREA_SIZE = 2000.0;
@@ -54,9 +59,13 @@ class DrtScenarioBuilderTest {
         Path rawNetFile = tmp.resolve("raw_network.xml.gz");
         new NetworkWriter(rawNet).write(rawNetFile.toString());
 
-        // --- 2. Run DrtNetworkPreparer to produce a drt-annotated network ---
+        // --- 2. Run PrepareNetwork.prepareDrtNetwork to produce a drt-annotated network ---
         Geometry area = square(AREA_SIZE);
-        Network drtNet = DrtNetworkPreparer.prepare(rawNet, area);
+        Path serviceAreaShp = tmp.resolve("service_area.shp");
+        DrtE2eFixtures.writeSquareShapefile(serviceAreaShp, AREA_SIZE);
+        // in place, exactly as LausitzDrtPreprocessor does; rawNet is already written above
+        PrepareNetwork.prepareDrtNetwork(rawNet, serviceAreaShp.toString());
+        Network drtNet = rawNet;
         Path drtNetFile = tmp.resolve("drt_network.xml.gz");
         new NetworkWriter(drtNet).write(drtNetFile.toString());
 
@@ -94,7 +103,8 @@ class DrtScenarioBuilderTest {
                 outDir,
                 "DRT_TEST_BUILD",
                 0,
-                seed);
+                seed,
+                DRT_THREADS);
 
         // Override operational scheme to door2door so no real shapefile is needed.
         // (The Config was already built by LausitzDrtConfigurator; the scenario was loaded from it.)
@@ -128,6 +138,12 @@ class DrtScenarioBuilderTest {
         assertThat(scenario.getConfig().global().getRandomSeed())
                 .as("runner seed must reach config.global().randomSeed on the DRT path")
                 .isEqualTo(seed);
+
+        // (e) drtThreads travels builder -> configurator -> composer into the DRT group.
+        assertThat(MultiModeDrtConfigGroup.get(scenario.getConfig()).getModalElements()
+                .iterator().next().getNumberOfThreads())
+                .as("drtThreads must reach DrtConfigGroup.numberOfThreads on the DRT path")
+                .isEqualTo(DRT_THREADS);
     }
 
     // -------------------------------------------------------------------------
@@ -165,6 +181,92 @@ class DrtScenarioBuilderTest {
         l.setNumberOfLanes(1);
         l.setAllowedModes(Set.of("car"));
         n.addLink(l);
+    }
+
+    @Test
+    void scenarioBuilderCarriesDrtThreads(@TempDir Path tmp) {
+        // The production entry point build(cfg) must hand cfg.getDrtThreads() to the path-based
+        // build. A real run needs the whole input tree, so capture the call instead of running it.
+        hagrid.core.simulation.HAGRIDSimulationConfig cfg =
+                hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                        "concept=drt_baseline,date=2025-05-13,maxIter=3,drtThreads=8");
+        int[] seen = {-1};
+        DrtScenarioBuilder.build(cfg, (a, b, c, d, e, f, g, h, i, j, k, seed, drtThreads) -> {
+            seen[0] = drtThreads;
+            // a real Scenario: build(cfg) applies the DRT-04 switch to its config
+            return org.matsim.core.scenario.ScenarioUtils.createScenario(ConfigUtils.createConfig());
+        });
+        assertThat(seen[0]).as("build(cfg) must pass cfg.getDrtThreads() (8), not a default")
+                .isEqualTo(8);
+    }
+
+    @Test
+    @DisplayName("build(cfg) applies drtAscOffset to the composed config: drt ASC = pt ASC + offset")
+    void scenarioBuilderAppliesDrtAscOffset() {
+        for (double offset : new double[]{0.0, -1.5}) {
+            hagrid.core.simulation.HAGRIDSimulationConfig cfg =
+                    hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                            "concept=drt_baseline,date=2025-05-13,maxIter=3,drtAscOffset=" + offset);
+            Scenario scenario = DrtScenarioBuilder.build(cfg, (a, b, c, d, e, f, g, h, i, j, k, l, m) -> {
+                org.matsim.core.config.Config config = ConfigUtils.createConfig();
+                config.scoring().getModes().get(TransportMode.pt).setConstant(-1.3);
+                hagrid.lausitz.drt.DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
+                return org.matsim.core.scenario.ScenarioUtils.createScenario(config);
+            });
+            assertThat(scenario.getConfig().scoring().getModes().get(TransportMode.drt).getConstant())
+                    .as("offset %s", offset).isEqualTo(-1.3 + offset);
+            assertThat(scenario.getConfig().scoring().getModes().get(TransportMode.pt).getConstant())
+                    .isEqualTo(-1.3);
+        }
+    }
+
+    @Test
+    @DisplayName("build(cfg) applies paxStopTimes: harmann -> configured stop duration 28 s, legacy keeps 60 s")
+    void scenarioBuilderAppliesPaxStopTimes() {
+        for (String key : new String[]{"legacy", "harmann"}) {
+            hagrid.core.simulation.HAGRIDSimulationConfig cfg =
+                    hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                            "concept=drt_baseline,date=2025-05-13,maxIter=3,paxStopTimes=" + key);
+            Scenario scenario = DrtScenarioBuilder.build(cfg, (a, b, c, d, e, f, g, h, i, j, k, l, m) -> {
+                org.matsim.core.config.Config config = ConfigUtils.createConfig();
+                hagrid.lausitz.drt.DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
+                return org.matsim.core.scenario.ScenarioUtils.createScenario(config);
+            });
+            assertThat(org.matsim.contrib.drt.run.MultiModeDrtConfigGroup.get(scenario.getConfig())
+                    .getModalElements().iterator().next().getStopDuration())
+                    .as(key).isEqualTo(key.equals("harmann") ? 28.0 : 60.0);
+        }
+    }
+
+    @Test
+    @DisplayName("build(cfg) applies the detour keys: on adds the 'passenger' constraint set, off keeps one set")
+    void scenarioBuilderAppliesPassengerDetourLimit() {
+        for (String extra : new String[]{"", ",drtMaxDetourAlpha=2.0,drtMaxAbsoluteDetourS=900",
+                ",drtMaxDetourAlpha=2.0,drtMaxAbsoluteDetourS=900,drtMaxPickupDelayS=0"}) {
+            hagrid.core.simulation.HAGRIDSimulationConfig cfg =
+                    hagrid.core.simulation.SimulationRunnerUtils.parseScenario(
+                            "concept=drt_baseline,date=2025-05-13,maxIter=3" + extra);
+            Scenario scenario = DrtScenarioBuilder.build(cfg, (a, b, c, d, e, f, g, h, i, j, k, l, m) -> {
+                org.matsim.core.config.Config config = ConfigUtils.createConfig();
+                hagrid.lausitz.drt.DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
+                return org.matsim.core.scenario.ScenarioUtils.createScenario(config);
+            });
+            var sets = org.matsim.contrib.drt.run.MultiModeDrtConfigGroup.get(scenario.getConfig())
+                    .getModalElements().iterator().next()
+                    .addOrGetDrtOptimizationConstraintsParams().getDrtOptimizationConstraintsSets();
+            if (extra.isEmpty()) {
+                assertThat(sets).as("off").singleElement().satisfies(s -> assertThat(s.name).isEqualTo("default"));
+            } else {
+                assertThat(sets).as("on").extracting(s -> s.name).containsExactly("default", "passenger");
+                var pax = (org.matsim.contrib.drt.optimizer.constraints.DrtOptimizationConstraintsSetImpl) sets.get(1);
+                assertThat(pax.maxDetourAlpha).isEqualTo(2.0);
+                assertThat(pax.maxAbsoluteDetour).isEqualTo(900.0);
+                assertThat(pax.maxAllowedPickupDelay).as(extra)
+                        .isEqualTo(extra.contains("drtMaxPickupDelayS") ? 0.0 : Double.POSITIVE_INFINITY);
+                assertThat(((org.matsim.contrib.drt.optimizer.constraints.DrtOptimizationConstraintsSetImpl) sets.get(0))
+                        .maxAllowedPickupDelay).as("parcels' default set untouched").isEqualTo(Double.POSITIVE_INFINITY);
+            }
+        }
     }
 
     private Population buildDemand(Network net) {

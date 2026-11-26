@@ -25,9 +25,12 @@ import java.util.Map;
  * 46 tours expired, and the failure was self-reinforcing across iterations. The fix is to stop
  * predicting the chain from a quantity that is structurally too small.
  *
- * <p><b>What is learned, and why {@code max} rather than a mean.</b> Every successful dispatch
- * yields {@link ModularTourScheduler.ScheduledExcursion#routedDurationS()} for exactly that tour:
- * the real routed excursion length, approach and both retoolings included. This class keeps, per
+ * <p><b>What is learned, and why {@code max} rather than a mean.</b> Under
+ * {@code modularDispatch=legacy} every successful dispatch yields
+ * {@link ModularTourScheduler.ScheduledExcursion#routedDurationS()} for exactly that tour:
+ * the real routed excursion length, approach and both retoolings included; under {@code v2} every
+ * fully routed result (accepted or refused) yields the chain core without the approach (see
+ * {@link #observe}). This class keeps, per
  * tour id, the maximum observed in each of the last {@code k} completed iterations, and reports
  * the maximum over those. The asymmetry is deliberate and is the whole point: an estimate that is
  * too small drops parcels (the failure above), one that is too large costs a single dispatch made
@@ -90,16 +93,27 @@ public final class FreightChainProfile implements IterationEndsListener {
     }
 
     /**
-     * Records one successful dispatch's actual routed excursion length.
+     * Records one routed chain length for {@code tourId}; the iteration keeps the longest.
      *
-     * <p>Called from the dispatcher AFTER the splicer accepted, so every sample describes a chain
-     * that really was scheduled. Repeated dispatches of the same tour within one iteration keep
-     * the longest - a tour cannot be dispatched twice in the current design, but the max makes
-     * that assumption harmless rather than load-bearing.
+     * <p>WHAT is recorded depends on the dispatcher's {@code modularDispatch} rule (Teilplan B task
+     * B10, audit MOD-01), and one run uses one rule throughout:
+     * <ul>
+     *   <li>{@code legacy}: the routed excursion of a SUCCESSFUL dispatch, approach leg and both
+     *       retoolings included - called only after the splicer accepted. A chain that did not fit
+     *       never enters the estimate, and the approach of whichever vehicle happened to be chosen
+     *       does.</li>
+     *   <li>{@code v2}: the routed chain CORE (swap-out begin to swap-back end, no approach) of
+     *       every FULLY ROUTED result, accepted or refused
+     *       ({@link ModularTourScheduler.Rejection#ROUTED}); a refusal by the early lower bound
+     *       measured nothing and records nothing. Excluding the approach is what keeps a refused,
+     *       distant candidate from inflating the estimate; under v2 the estimate feeds only the
+     *       capacity budget, never the expiry (which uses the depot lower bound).</li>
+     * </ul>
+     * Several observations of one tour in one iteration (repeated refusals, the dispatch) keep
+     * the longest - the conservative side, see the class javadoc.
      *
      * @param tourId          the tour's id.
-     * @param routedDurationS the splicer's routed excursion length in seconds, approach leg and
-     *                        both retoolings included. Must be positive.
+     * @param routedDurationS the routed length in seconds as described above. Must be positive.
      */
     public void observe(String tourId, double routedDurationS) {
         if (!(routedDurationS > 0.0) || Double.isInfinite(routedDurationS)) {

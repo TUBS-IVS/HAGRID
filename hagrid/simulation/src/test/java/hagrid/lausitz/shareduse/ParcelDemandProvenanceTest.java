@@ -107,4 +107,33 @@ class ParcelDemandProvenanceTest {
                 "same metric;value shape as shareduse_channel_stats.csv, so the KPI layer "
                         + "parses both with one reader");
     }
+
+    /** B7 (spec 4.7): door access shifts yard-gate stops; every shift is written, the shifted parcels stay injected. */
+    @Test
+    @DisplayName("door access: shifted yard-gate stops and parcels are written; the parts still sum to the total")
+    void doorAccessWritesTheShifts(@TempDir Path dir) throws IOException {
+        ParcelAgentGenerator.Result r = new ParcelAgentGenerator.Result(12, 100, 0, 1, 0, 4, 2, 15, true);
+        Path f = dir.resolve("RUN_parcel_demand_provenance.csv");
+
+        ParcelDemandProvenance.write(f, r);
+
+        Map<String, String> m = read(f);
+        assertEquals("15", m.get("parcels_shifted_from_depot_link"));
+        assertEquals("2", m.get("stops_shifted_from_depot_link"));
+        assertEquals("0", m.get("parcels_dropped_at_depot_link"));
+        assertEquals("104", m.get("parcels_offered"), "shifted parcels are injected, not an extra channel");
+    }
+
+    /** Off (drtStops=door): the file is the one before the key, byte for byte. */
+    @Test
+    @DisplayName("without door access the file has no shift rows (as before the key)")
+    void withoutDoorAccessNoShiftRows(@TempDir Path dir) throws IOException {
+        Path before = dir.resolve("before.csv");
+        Path off = dir.resolve("off.csv");
+        ParcelDemandProvenance.write(before, new ParcelAgentGenerator.Result(12, 100, 2, 1, 15, 4));
+        ParcelDemandProvenance.write(off, new ParcelAgentGenerator.Result(12, 100, 2, 1, 15, 4, 0, 0, false));
+
+        assertEquals(Files.readAllLines(before), Files.readAllLines(off));
+        assertTrue(Files.readAllLines(off).stream().noneMatch(l -> l.contains("shifted")));
+    }
 }

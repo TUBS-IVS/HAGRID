@@ -181,7 +181,8 @@ public class HAGRIDScenarioBuilder {
             config.plans().setInputFile(simConfig.getPassengerPlansClipped());
             // Compose native DRT params (full DVRP, service-area, DRT-only)
             hagrid.lausitz.drt.DrtConfigComposer.composeConfig(
-                    config, simConfig.getDrtServiceAreaShapefile(), simConfig.getDrtFleetFile());
+                    config, simConfig.getDrtServiceAreaShapefile(), simConfig.getDrtFleetFile(),
+                    simConfig.getDrtThreads());
         }
     }
 

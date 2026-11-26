@@ -18,6 +18,7 @@ def _base_rows():
         row("passenger", "drt_rides", 9171, "trips", "drt_customer_stats"),
         row("economic", "freight_total_costs", 13605.0, "EUR", "TimeDistance_perCarrier"),
         row("freight", "parcels_handled", 6381, "parcels", "Load_perVehicle"),
+        row("freight", "parcels_delivered", 6300, "parcels", "parcel_counts"),
     ]
 
 
@@ -27,8 +28,16 @@ def test_placeholder_cost_model():
     assert k["drt_cost_bottom_up_placeholder"]["value"] == pytest.approx(2880 * 25.0)
     assert k["drt_cost_per_ride_placeholder"]["value"] == pytest.approx(2880 * 25.0 / 9171)
     assert k["drt_labour_share_placeholder"]["value"] == pytest.approx(20.0 / 25.0)
-    assert k["freight_cost_per_parcel"]["value"] == pytest.approx(13605.0 / 6381)
+    # A13 fix round 1: per DELIVERED parcel, not per planned (parcels_handled 6381)
+    assert k["freight_cost_per_parcel"]["value"] == pytest.approx(13605.0 / 6300)
     assert all(r["kpi_group"] == "economic" for r in econ(_base_rows()))
+
+
+def test_placeholder_cost_per_parcel_needs_delivered_parcels():
+    rows = [r for r in _base_rows() if r["kpi_name"] != "parcels_delivered"]
+    k = {r["kpi_name"]: r for r in econ(rows)}
+    assert "freight_cost_per_parcel" not in k
+    assert k["freight_cost_per_parcel_missing"]["kpi_group"] == "meta"
 
 
 def test_fleet_size_fallback_when_no_events():

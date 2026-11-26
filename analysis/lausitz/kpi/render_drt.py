@@ -18,6 +18,7 @@ import json
 
 import extract_drt
 import pax_only
+import render
 from render import (_kpi, _kpi_source, _tile, _fmt_de, _fmt_pct, _panel, _series,
                      chart_js, MODE_SLOTS, _donut)
 
@@ -127,10 +128,14 @@ def _tiles(data):
     kpis = data.kpis
     t = []
 
+    def _ctile(name, *args, **kw):
+        # C10a: every tile carries its KPI's coverage marker (Plateau It. a-b / Iteration N)
+        return _tile(*args, cov=render.coverage_label(kpis, name), **kw)
+
     # 1. DRT-Modal-Anteil
     v = _kpi(kpis, "modal_share_drt")
     if v is not None:
-        t.append(_tile(_fmt_pct(v), "DRT-Modal-Anteil",
+        t.append(_ctile("modal_share_drt", _fmt_pct(v), "DRT-Modal-Anteil",
                         tip=_tip_src("Anteil DRT an allen Wegen (letzte Iteration).",
                                      kpis, "modal_share_drt")))
 
@@ -139,8 +144,8 @@ def _tiles(data):
     if v is not None:
         pax = _kpi(kpis, "drt_passengers")
         sub = (_fmt_de(pax) + " Pax") if pax is not None else ""
-        t.append(_tile(_fmt_de(v), "DRT-Fahrten", sub,
-                        tip=_tip_src("Bediente DRT-Legs (letzte Iteration).",
+        t.append(_ctile("drt_rides", _fmt_de(v), "DRT-Fahrten", sub,
+                        tip=_tip_src("Bediente DRT-Legs (Abdeckung: s. Zeile unter dem Wert).",
                                      kpis, "drt_rides")))
 
     # 3. Wartezeit (Median) [sub: wait_p95]
@@ -148,7 +153,7 @@ def _tiles(data):
     if v is not None:
         p95 = _kpi(kpis, "wait_p95")
         sub = ("P95: " + _fmt_de(p95 / 60.0, 1) + " min") if p95 is not None else ""
-        t.append(_tile(_fmt_de(v / 60.0, 1) + " min", "Wartezeit (Median)", sub,
+        t.append(_ctile("wait_median", _fmt_de(v / 60.0, 1) + " min", "Wartezeit (Median)", sub,
                         tip=_tip_src("Fahrgast-Wartezeit von Anfrage-Submission bis "
                                      "Einstieg, Median.", kpis, "wait_median")))
 
@@ -157,7 +162,7 @@ def _tiles(data):
     if v is not None:
         w15 = _kpi(kpis, "wait_below_15min")
         sub = (_fmt_pct(w15) + " < 15 min") if w15 is not None else ""
-        t.append(_tile(_fmt_de(v / 60.0, 1) + " min", "Wartezeit (Ø)", sub,
+        t.append(_ctile("wait_mean", _fmt_de(v / 60.0, 1) + " min", "Wartezeit (Ø)", sub,
                         tip=_tip_src("Fahrgast-Wartezeit von Anfrage-Submission bis "
                                      "Einstieg, arithmetisches Mittel.", kpis, "wait_mean")))
 
@@ -166,31 +171,73 @@ def _tiles(data):
     if v is not None:
         rej = _kpi(kpis, "drt_rejections")
         sub = (_fmt_de(rej) + " abgelehnt") if rej is not None else ""
-        t.append(_tile(_fmt_pct(v, 2), "Ablehnungsquote", sub,
-                        tip=_tip_src("rejections/(rides+rejections) -- Anfragen ohne "
-                                     "machbare Einfuegung.", kpis, "drt_rejection_rate")))
+        # C10a (B6a carry): the rate counts ALL rejections; the operating-window ones apart
+        outside = _kpi(kpis, "drt_rejections_outside_window")
+        if outside is not None:
+            sub += " · davon " + _fmt_de(outside) + " außerhalb Betriebsfenster"
+            # review I3: on 1c the rate is pax-only (final iteration) while the window count
+            # is the stock plateau mean incl. parcel requests -- the sub-line names its basis
+            out_cov = render.coverage_label(kpis, "drt_rejections_outside_window")
+            mixed = _kpi(kpis, pax_only.CONTAMINATION_KPI) is not None
+            if mixed or out_cov != render.coverage_label(kpis, "drt_rejection_rate"):
+                sub += (" (" + ", ".join(x for x in (out_cov, "inkl. Paketanfragen" if mixed
+                                                     else "") if x) + ")")
+        t.append(_ctile("drt_rejection_rate", _fmt_pct(v, 2), "Ablehnungsquote (alle Ablehnungen)",
+                        sub,
+                        tip=_tip_src("rejections/(rides+rejections) ueber ALLE Ablehnungen: "
+                                     "Anfragen ohne machbare Einfuegung und, mit Betriebsfenster, "
+                                     "Anfragen ausserhalb des Fensters (outside_drt_service_window)"
+                                     ".", kpis, "drt_rejection_rate")))
 
     # 6. Fahrzeuge
     v = _kpi(kpis, "drt_vehicles")
     if v is not None:
-        t.append(_tile(_fmt_de(v), "Fahrzeuge",
-                        tip="DVRP-Flotte aus der Flottendatei; alle Fahrzeuge mit Events "
-                            "im letzten Iteration."))
+        t.append(_ctile("drt_vehicles", _fmt_de(v), "Fahrzeuge",
+                        tip="DVRP-Flotte (drt_vehicle_stats vehicles; Abdeckung: s. Zeile "
+                            "unter dem Wert)."))
 
-    # 7. Fahrzeug-km [sub: drt_empty_ratio Leeranteil]
-    v = _kpi(kpis, "drt_vehicle_km")
+    # 6b. Bedienspitze (spec 4.9, Task A16) -- events only. Replaces v1's
+    # MATSim idle-vehicle minimum, which is deliberately not shown anywhere.
+    v = _kpi(kpis, "service_peak_vehicles")
+    if v is not None:
+        at = _kpi(kpis, "service_peak_time_s")
+        sub = (_fmt_clock(at) + " Uhr") if at is not None else ""
+        t.append(_ctile("service_peak_vehicles", _fmt_de(v, 1) + " Fzg", "Bedienspitze", sub,
+                        tip="Maximum ueber 5-min-Intervalle der mittleren Zahl Fahrzeuge "
+                            "mit Fahrgast an Bord oder auf Anfahrt zu einem Fahrgast "
+                            "(ohne Rebalancing, ohne Heimfahrt, ohne reinen Paket"
+                            "betrieb). Aus Tasks und Fahrgast-IDs der Event-"
+                            "Rekonstruktion; Untertitel = Intervallbeginn."))
+
+    # 7. Fahrzeug-km [sub: drt_empty_ratio Leeranteil] -- B6b review I2: incl. the homing
+    # residual when the run has it (v2), MATSim's drt_vehicle_km with "nicht verfügbar" on v1.
+    # C10a fix round 1 (review I1): one basis -- the final iteration (twin km + residual).
+    v, with_residual, vkm_name = render.vehicle_km_headline_row(kpis)
     if v is not None:
         empty_ratio = _kpi(kpis, "drt_empty_ratio")
-        sub = (_fmt_pct(empty_ratio) + " Leeranteil") if empty_ratio is not None else ""
-        t.append(_tile(_fmt_de(v, 1) + " km", "Fahrzeug-km", sub,
-                        tip="Fahrzeugkm aus MATSim drt_vehicle_stats (totalDistance, "
-                            "autoritativ).")
+        subs = [(_fmt_pct(empty_ratio) + " Leeranteil")] if empty_ratio is not None else []
+        km_final = _kpi(kpis, "drt_vehicle_km" + render.FINAL_TWIN_SUFFIX,
+                        _kpi(kpis, "drt_vehicle_km", float("nan")))
+        if with_residual:
+            label = "Fahrzeug-km inkl. Restweg"
+            tip = ("Fahrzeugkm aus MATSim drt_vehicle_stats der letzten Iteration (totalDistance, "
+                   "autoritativ: " + _fmt_de(km_final, 1) + " km) plus "
+                   "Heimfahrt-Restweg zum eigenen Depot bei Simulationsende ("
+                   + _fmt_de(_kpi(kpis, "homing_residual_km", float("nan")), 1) + " km, nur noch "
+                   "nicht befahrene Links, Freifluss: Untergrenze bei Stau).")
+        else:
+            label = "Fahrzeug-km"
+            subs.append(render.RESIDUAL_NOT_AVAILABLE)
+            tip = ("Fahrzeugkm aus MATSim drt_vehicle_stats (totalDistance, autoritativ). "
+                   "Heimfahrt-Restweg bei Simulationsende: nicht verfügbar (v1-Lauf ohne "
+                   "drt_homing_residual.csv).")
+        t.append(_ctile(vkm_name, _fmt_de(v, 1) + " km", label, " · ".join(subs), tip=tip)
                  + _contamination_badge(kpis, "drt_vehicle_km"))
 
     # 8. Personen-km
     v = _kpi(kpis, "drt_passenger_km")
     if v is not None:
-        t.append(_tile(_fmt_de(v, 1) + " km", "Personen-km",
+        t.append(_ctile("drt_passenger_km", _fmt_de(v, 1) + " km", "Personen-km",
                         tip="Summe travelDistance_m = tatsaechlich gefahrene In-Vehicle-"
                             "Distanz aller Fahrgaeste inkl. Pooling-Umweg "
                             "(drt_vehicle_stats totalPassengerDistanceTraveled)."))
@@ -200,7 +247,7 @@ def _tiles(data):
     if v is not None:
         pax_v = _kpi(kpis, "service_ratio_active_pax")
         sub = ("pax-bereinigt: " + _fmt_pct(pax_v)) if pax_v is not None else ""
-        t.append(_tile(_fmt_pct(v), "Service-Zeit (aktiv)", sub,
+        t.append(_ctile("service_ratio_active", _fmt_pct(v), "Service-Zeit (aktiv)", sub,
                         tip="Zeit mit >=1 Fahrgast an Bord / aktive Dienstzeit (erste "
                             "Abfahrt bis letzte Aufgabe je Fzg), aus Event-Rekonstruktion.")
                  + _contamination_badge(kpis, "service_ratio_active"))
@@ -208,14 +255,14 @@ def _tiles(data):
     # 10. Service-Zeit (Schicht) -- events only
     v = _kpi(kpis, "service_ratio_shift")
     if v is not None:
-        t.append(_tile(_fmt_pct(v), "Service-Zeit (Schicht)",
+        t.append(_ctile("service_ratio_shift", _fmt_pct(v), "Service-Zeit (Schicht)",
                         tip="Zeit mit >=1 Fahrgast an Bord / Dienstfenster aus der "
                             "Flottendatei (Schicht), aus Event-Rekonstruktion."))
 
     # 11. Auslastung (Fahrten) (T1) -- not correctable (MODULAR_UNCORRECTABLE)
     v = _kpi(kpis, "fleet_utilisation_by_trips")
     if v is not None:
-        t.append(_tile(_fmt_pct(v), "Auslastung (Fahrten)",
+        t.append(_ctile("fleet_utilisation_by_trips", _fmt_pct(v), "Auslastung (Fahrten)",
                         tip="Mittel von (Passagiere/Kapazitaet) ueber alle Konstant-"
                             "Besetzungs-Segmente, je Segment gleich gewichtet, aus "
                             "Event-Rekonstruktion.")
@@ -226,7 +273,7 @@ def _tiles(data):
     if v is not None:
         pax_v = _kpi(kpis, "fleet_utilisation_by_time_pax")
         sub = ("pax-bereinigt: " + _fmt_pct(pax_v)) if pax_v is not None else ""
-        t.append(_tile(_fmt_pct(v), "Auslastung (Zeit)", sub,
+        t.append(_ctile("fleet_utilisation_by_time", _fmt_pct(v), "Auslastung (Zeit)", sub,
                         tip="Zeitgewichtetes Mittel der Besetzung ueber Segmente "
                             "konstanter Belegung, aus Event-Rekonstruktion.")
                  + _contamination_badge(kpis, "fleet_utilisation_by_time"))
@@ -236,7 +283,7 @@ def _tiles(data):
     if v is not None:
         pax_v = _kpi(kpis, "mean_pax_aboard_pax")
         sub = ("pax-bereinigt: " + _fmt_de(pax_v, 2)) if pax_v is not None else ""
-        t.append(_tile(_fmt_de(v, 2), "Ø Pax an Bord (Fzg-Sicht)", sub,
+        t.append(_ctile("mean_pax_aboard", _fmt_de(v, 2), "Ø Pax an Bord (Fzg-Sicht)", sub,
                         tip="FAHRZEUG-Sicht: zeitgewichtetes Mittel der Fahrgaeste an Bord "
                             "ueber die aktive Tourzeit INKL. Leerfahrten (Belegung 0) -- "
                             "daher systematisch niedrig. Nicht mit dem Sharing-Faktor "
@@ -247,15 +294,23 @@ def _tiles(data):
     # 14. Umwegfaktor
     v = _kpi(kpis, "detour_factor")
     if v is not None:
-        t.append(_tile(_fmt_de(v, 2), "Umwegfaktor",
+        # ride_cap.py (task DC): share of capped passenger rides over their own maxRideDuration
+        over_real = _kpi(kpis, "ride_over_cap_share_realized")
+        over_sched = _kpi(kpis, "ride_over_cap_share_scheduled")
+        sub = ("über Schranke: " + _fmt_de(100.0 * over_real, 1) + " % (geplant "
+               + _fmt_de(100.0 * over_sched, 1) + " %)") if over_real is not None and over_sched is not None else ""
+        t.append(_ctile("detour_factor", _fmt_de(v, 2), "Umwegfaktor", sub,
                         tip=_tip_src("Tatsaechlich gefahrene In-Vehicle-Distanz / "
-                                     "direkte Netz-Distanz. 1,0 = umwegfrei.",
+                                     "direkte Netz-Distanz. 1,0 = umwegfrei. Die Umweg-Schranke "
+                                     "ist eine Einfüge-Bedingung der geplanten Fahrt; realisierte "
+                                     "Fahrten koennen sie ueberschreiten (Gate B: 33 % der Fahrten "
+                                     "im Umweg-Arm, 42 % ohne Schranke).",
                                      kpis, "detour_factor")))
 
     # 15. Ø Fahrtlänge (T1)
     v = _kpi(kpis, "drt_trip_distance_mean")
     if v is not None:
-        t.append(_tile(_fmt_de(v, 1) + " km", "Ø Fahrtlänge",
+        t.append(_ctile("drt_trip_distance_mean", _fmt_de(v, 1) + " km", "Ø Fahrtlänge",
                         tip=_tip_src("Mittlere Fahrtdistanz je Fahrgast.",
                                      kpis, "drt_trip_distance_mean")))
 
@@ -264,7 +319,7 @@ def _tiles(data):
     if v is not None:
         pax_v = _kpi(kpis, "drt_tour_hours_total_pax")
         sub = ("pax-bereinigt: " + _fmt_de(pax_v, 1) + " h") if pax_v is not None else ""
-        t.append(_tile(_fmt_de(v, 1) + " h", "Tourdauer gesamt", sub,
+        t.append(_ctile("drt_tour_hours_total", _fmt_de(v, 1) + " h", "Tourdauer gesamt", sub,
                         tip="Summe der aktiven Tourzeit ueber die Flotte (erste Abfahrt "
                             "bis letzte Aufgabe je Fzg; naechtliches Depot-Parken "
                             "ausgeklammert), aus Event-Rekonstruktion.")
@@ -273,14 +328,14 @@ def _tiles(data):
     # 17. Fahrzeit gesamt (T1) -- events only
     v = _kpi(kpis, "drt_drive_hours_total")
     if v is not None:
-        t.append(_tile(_fmt_de(v, 1) + " h", "Fahrzeit gesamt",
+        t.append(_ctile("drt_drive_hours_total", _fmt_de(v, 1) + " h", "Fahrzeit gesamt",
                         tip="Summe der DRIVE-Task-Zeiten (Fahrzeug bewegt sich, mit oder "
                             "ohne Fahrgast) ueber die Flotte, aus Event-Rekonstruktion."))
 
     # 18. Wartedauer gesamt (T1) -- events only
     v = _kpi(kpis, "drt_wait_hours_total")
     if v is not None:
-        t.append(_tile(_fmt_de(v, 1) + " h", "Wartedauer gesamt",
+        t.append(_ctile("drt_wait_hours_total", _fmt_de(v, 1) + " h", "Wartedauer gesamt",
                         tip="Summe der Leerlaufzeiten zwischen Auftraegen ueber die "
                             "Flotte (Warten auf naechsten Fahrgast), aus Event-"
                             "Rekonstruktion."))
@@ -288,19 +343,20 @@ def _tiles(data):
     # 19. Servicedauer gesamt (T1) -- events only
     v = _kpi(kpis, "drt_service_hours_total")
     if v is not None:
-        t.append(_tile(_fmt_de(v, 1) + " h", "Servicedauer gesamt",
+        t.append(_ctile("drt_service_hours_total", _fmt_de(v, 1) + " h", "Servicedauer gesamt",
                         tip="Summe der STOP-Task-Zeiten (Ein-/Ausstieg an Pickup/"
                             "Dropoff) ueber die Flotte, aus Event-Rekonstruktion."))
 
-    # 20. Feeder-Fahrten [sub: drt_feeder_share]
-    v = _kpi(kpis, "drt_feeder_trips")
+    # 20. Bahnwege mit DRT-Zubringer [sub: rail_trips_drt_fed_share] (audit KPI-07/RND-13:
+    # Nenner nur Wege mit Bahn-Etappe, nicht alle pt-Wege)
+    v = _kpi(kpis, "rail_trips_drt_fed")
     if v is not None:
-        share = _kpi(kpis, "drt_feeder_share")
-        sub = (_fmt_pct(share) + " Feeder-Anteil") if share is not None else ""
-        t.append(_tile(_fmt_de(v), "Feeder-Fahrten", sub,
-                        tip="DRT-Fahrt in einem Weg mit Bahn-Anschluss (modes enthaelt "
-                            "pt; Fahrplan ist rail-only). Kein Kettennachweis am "
-                            "Bahnsteig - Naehe-Proxy."))
+        share = _kpi(kpis, "rail_trips_drt_fed_share", float("nan"))
+        sub = (_fmt_pct(share) + " der Bahnwege") if share == share else ""  # nan: no rail trips
+        t.append(_ctile("rail_trips_drt_fed", _fmt_de(v), "Bahnwege mit DRT-Zubringer", sub,
+                        tip="Wege mit mindestens einer Bahn-Etappe (Linie ueber den "
+                            "Fahrplan des Laufs aufgeloest), die auch eine DRT-Etappe "
+                            "enthalten. Kein Kettennachweis am Bahnsteig - Naehe-Proxy."))
 
     # 21. Kosten -- unified model (Lausitz) or the legacy placeholder (Hannover).
     # Only ever ONE cost tile: showing both would put two different euro
@@ -316,7 +372,7 @@ def _tiles(data):
             sub = _fmt_pct(share) + " Personalanteil"
         else:
             sub = ""
-        t.append(_tile(_fmt_de(v) + " EUR", "Direkte Betriebskosten", sub,
+        t.append(_ctile("cost_total", _fmt_de(v) + " EUR", "Direkte Betriebskosten", sub,
                         tip=_COST_TIP_UNIFIED))
     else:
         v = _kpi(kpis, "drt_cost_bottom_up_placeholder")
@@ -324,14 +380,15 @@ def _tiles(data):
             per_ride = _kpi(kpis, "drt_cost_per_ride_placeholder")
             sub = ((_fmt_de(per_ride, 2) + " EUR/Fahrt • Currie/Fournier-Benchmark")
                    if per_ride is not None else "")
-            t.append(_tile(_fmt_de(v) + " EUR", "Kosten (Platzhalter)", sub, tip=_COST_TIP))
+            t.append(_ctile("drt_cost_bottom_up_placeholder", _fmt_de(v) + " EUR",
+                            "Kosten (Platzhalter)", sub, tip=_COST_TIP))
 
     # 22. Pooling-Quote [sub: sharing_factor]
     v = _kpi(kpis, "pooling_rate")
     if v is not None:
         sf = _kpi(kpis, "sharing_factor")
         sub = (_fmt_de(sf, 2) + " Sharing-Faktor") if sf is not None else ""
-        t.append(_tile(_fmt_pct(v), "Pooling-Quote", sub,
+        t.append(_ctile("pooling_rate", _fmt_pct(v), "Pooling-Quote", sub,
                         tip="FAHRGAST-Sicht (nur besetzte Zeit). Pooling-Quote = Anteil der "
                             "Fahrten, die IRGENDWANN mit >=1 weiterem Fahrgast geteilt wurden "
                             "(binaer je Fahrt -- saettigt daher nahe 100%). Sharing-Faktor "
@@ -357,6 +414,40 @@ def _fmt_num(v):
 
 def _bin_label(lo, hi, div=1):
     return _fmt_num(lo / div) + "-" + _fmt_num(hi / div)
+
+
+def _fmt_clock(seconds):
+    """Sim seconds -> "HH:MM" (hours past 24 keep counting: 25:10)."""
+    m = int(round(float(seconds))) // 60
+    return "%02d:%02d" % (m // 60, m % 60)
+
+
+#: Service-profile categories drawn in the 5-min chart (label, __slot). Idle and
+#: off-duty are left out: they are the complement and would flatten the scale.
+_PROFILE_SERIES = (("passenger", "Fahrgastbetrieb", 0), ("freight", "Fracht", 1),
+                   ("rebalancing", "Rebalancing", 2), ("homing", "Heimfahrt", 3))
+
+
+def _service_profile_chart(profile, cid, title="Bedienprofil (5-min-Mittel) [Fzg]",
+                           height=230):
+    """Line chart of the 5-min service profile (service_profile_5min.csv). A
+    category that is zero all day is skipped; no profile -> None."""
+    if profile is None or profile.empty or "passenger" not in profile.columns:
+        return None
+    labels = [_fmt_clock(x) for x in profile["slot_start_s"]]
+    datasets = []
+    for col, label, slot in _PROFILE_SERIES:
+        if col not in profile.columns or not (profile[col].astype(float) > 0).any():
+            continue
+        datasets.append({"label": label, "__slot": slot, "borderWidth": 2,
+                         "pointRadius": 0, "tension": 0,
+                         "data": [round(float(x), 2) for x in profile[col]]})
+    if not datasets:
+        return None
+    cfg = {"type": "line", "data": {"labels": labels, "datasets": datasets},
+           "options": {"responsive": True, "maintainAspectRatio": False,
+                       "plugins": {"legend": {"display": True}}}}
+    return (title, cid, cfg, height)
 
 
 def _hours_0_23(ts, series, fill=0.0):
@@ -692,6 +783,10 @@ def build_tab(data, uid, compact=False, map_block=None):
          lambda v: round(v / 60.0, 2), None),
     ]:
         c = _ts_chart(ts, series, title, cid, kind, transform=transform, fill=fill)
+        if c:
+            tag_charts.append(c)
+    if not compact:
+        c = _service_profile_chart(getattr(data, "service_profile", None), "c_prof_" + uid)
         if c:
             tag_charts.append(c)
     toggle = None if compact else _feeder_toggle(ts, "c_feed_" + uid, "btn_feed_" + uid)

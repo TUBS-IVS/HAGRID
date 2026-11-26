@@ -150,4 +150,64 @@ class ParseScenarioSharedUseTest {
         assertThat(SimulationRunnerUtils.runsCarrierModules(Scenario.DRT_MODULAR, true)).isFalse();
         assertThat(SimulationRunnerUtils.runsCarrierModules(Scenario.DRT_MODULAR, false)).isFalse();
     }
+
+    // ---- Lausitz v2 B9: chiGateForm / depotLoading (spec 2026-11-17 section 4.13 SU-01, SU-03) ----
+
+    private static final String SU = "concept=drt_shareduse,date=2025-05-13,studyArea=LAUSITZ_HOYERSWERDA,tag=t";
+
+    @Test
+    @DisplayName("chiGateForm/depotLoading: defaults legs/parallel, values carried (canonical), garbage rejected")
+    void chiGateFormAndDepotLoadingKeys() {
+        HAGRIDSimulationConfig def = SimulationRunnerUtils.parseScenario(SU);
+        assertThat(def.getChiGateForm()).isEqualTo("legs");
+        assertThat(def.getDepotLoading()).isEqualTo("parallel");
+        HAGRIDSimulationConfig on = SimulationRunnerUtils.parseScenario(SU + ",chiGateForm=MARGINAL,depotLoading=Additive");
+        assertThat(on.getChiGateForm()).isEqualTo("marginal");
+        assertThat(on.getDepotLoading()).isEqualTo("additive");
+        assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario(SU + ",chiGateForm=sum"))
+                .hasMessageContaining("chiGateForm");
+        assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario(SU + ",depotLoading=serial"))
+                .hasMessageContaining("depotLoading");
+    }
+
+    @Test
+    @DisplayName("chiGateForm/depotLoading act in drt_shareduse only: set on another concept they are rejected")
+    void chiGateFormAndDepotLoadingRejectedOutsideSharedUse() {
+        String baseline = "concept=drt_baseline,date=2025-05-13,maxIter=3";
+        assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario(baseline + ",chiGateForm=marginal"))
+                .hasMessageContaining("chiGateForm");
+        assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario(baseline + ",depotLoading=additive"))
+                .hasMessageContaining("depotLoading");
+        assertThat(SimulationRunnerUtils.parseScenario(baseline + ",chiGateForm=legs,depotLoading=parallel")
+                .getDepotLoading()).as("the default stays accepted, as for the other switches").isEqualTo("parallel");
+    }
+
+    @Test
+    @DisplayName("chiGateForm/depotLoading: the runner hands both keys (and paxStopTimes) to SharedUseModule")
+    void runnerHandsTheKeysToSharedUseModule() {
+        var drtCfg = new org.matsim.contrib.drt.run.DrtConfigGroup();
+        var on = SimulationRunnerUtils.sharedUseModule(drtCfg, SimulationRunnerUtils.parseScenario(
+                SU + ",chiGateForm=marginal,depotLoading=additive,paxStopTimes=harmann"));
+        assertThat(on.chiGateForm()).isEqualTo(hagrid.lausitz.shareduse.ChiGateForm.MARGINAL);
+        assertThat(on.depotLoading()).isEqualTo(hagrid.lausitz.shareduse.DepotLoading.ADDITIVE);
+        assertThat(on.paxStopTimes()).isEqualTo(hagrid.lausitz.drt.PaxStopTimes.HARMANN);
+        var off = SimulationRunnerUtils.sharedUseModule(drtCfg, SimulationRunnerUtils.parseScenario(SU));
+        assertThat(off.chiGateForm()).isEqualTo(hagrid.lausitz.shareduse.ChiGateForm.LEGS);
+        assertThat(off.depotLoading()).isEqualTo(hagrid.lausitz.shareduse.DepotLoading.PARALLEL);
+        assertThat(off.paxStopTimes()).isEqualTo(hagrid.lausitz.drt.PaxStopTimes.LEGACY);
+    }
+
+    @Test
+    @DisplayName("chiGateForm/depotLoading: run_metadata.json records them")
+    void chiGateFormAndDepotLoadingMetadata(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        String off = java.nio.file.Files.readString(hagrid.lausitz.simulation.RunMetadataWriter.write(
+                SimulationRunnerUtils.parseScenario(SU), java.nio.file.Files.createDirectories(dir.resolve("off"))));
+        assertThat(off).containsPattern("\"chi_gate_form\"\\s*:\\s*\"legs\"")
+                .containsPattern("\"depot_loading\"\\s*:\\s*\"parallel\"");
+        String on = java.nio.file.Files.readString(hagrid.lausitz.simulation.RunMetadataWriter.write(
+                SimulationRunnerUtils.parseScenario(SU + ",chiGateForm=marginal,depotLoading=additive"),
+                java.nio.file.Files.createDirectories(dir.resolve("on"))));
+        assertThat(on).containsPattern("\"chi_gate_form\"\\s*:\\s*\"marginal\"")
+                .containsPattern("\"depot_loading\"\\s*:\\s*\"additive\"");
+    }
 }

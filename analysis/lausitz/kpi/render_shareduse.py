@@ -155,9 +155,11 @@ def _tiles(data):
 
     v = _kpi(k, "delivery_rate")
     if v is not None:
-        t.append(_tile(_fmt_pct(v), "Zustellquote (operativ)",
-                       tip="Zugestellt / Nachfrage, ohne Overlay-Abzug (armübergreifende "
-                           "Konvention, METHODS-LOG §2.21). Der 1c-Arm führt ohnehin kein "
+        t.append(_tile(_fmt_pct(v), "Zustellquote (fristgerecht)",
+                       tip="Fristgerecht zugestellt / angeboten (parcel_counts, in allen drei "
+                           "Armen gleich definiert): fristgerecht = Dropoff der Paket-Person "
+                           "<= 21:00, angeboten = Nachfrage vor dem Preprocessing. Ohne "
+                           "Overlay-Abzug (METHODS-LOG §2.21); der 1c-Arm führt ohnehin kein "
                            "Not-at-home-Overlay (M10)."))
 
     deliv, inj = _kpi(k, "segments_delivered"), _kpi(k, "segments_injected")
@@ -205,19 +207,21 @@ def _tiles(data):
                        tip="chi_detour_evaluations_total: wie oft das Gate einen Kandidaten "
                            "bewertet hat. Konkurrenz-Indikator, kein Erfolgsmaß."))
 
+    # parcels_delivered is the parcel_counts number (Task A13): DRT dropoffs plus the
+    # confirmed walk channel of v1 runs -- the numerator family of delivery_rate.
     v = _kpi(k, "parcels_delivered")
     walked = _kpi(k, "parcels_walked")
     if v is not None and walked is not None:
-        # Same numerator as delivery_rate (extract_shareduse), so the two tiles agree.
-        t.append(_tile(_fmt_de(_kpi(k, "parcels_drt_borne", v) + walked), "Pakete zugestellt",
+        t.append(_tile(_fmt_de(v), "Pakete zugestellt",
                        "davon " + _fmt_de(walked) + " zu Fuß (Walk-Fallback)",
-                       tip="parcels_drt_borne + parcels_walked: der Router lehnt einige Stopps "
-                           "ab, MATSim setzt ein Walk-Leg, das Paket kommt ohne Fahrzeug an "
-                           "(METHODS-LOG §2.50)."))
+                       tip="parcels_delivered (parcel_counts) = DRT-Dropoffs + bestätigter "
+                           "Fußweg-Kanal: der Router lehnt einige Stopps ab, MATSim setzt ein "
+                           "Walk-Leg, das Paket kommt ohne Fahrzeug an (METHODS-LOG §2.50)."))
     elif v is not None:
-        late = _kpi(k, "parcels_delivered_late")
-        sub = (_fmt_de(late) + " davon verspätet") if late is not None else ""
-        t.append(_tile(_fmt_de(v), "Pakete zugestellt", sub, tip="parcels_delivered."))
+        late = _kpi(k, "parcels_late")
+        sub = (_fmt_de(late) + " davon nach 21:00") if late is not None else ""
+        t.append(_tile(_fmt_de(v), "Pakete zugestellt", sub,
+                       tip="parcels_delivered (parcel_counts): Dropoffs der Paket-Personen."))
 
     v = _kpi(k, "mean_time_to_delivery_s")
     if v is not None:
@@ -236,6 +240,16 @@ _BALANCE_PARTS = [("per DRT", "parcels_drt_borne"), ("zu Fuß", "parcels_walked"
                   ("nicht zugestellt", "parcels_undelivered")]
 
 
+def _balance_value(k, name):
+    """One bar of the balance. parcels_drt_borne includes the parcels dropped off after
+    their window (final review), and the handler's parcels_undelivered (submitted -
+    in-window) counts them too: "nicht zugestellt" takes them out again."""
+    v = _kpi(k, name)
+    if name == "parcels_undelivered" and v is not None:
+        v -= _kpi(k, "parcels_delivered_after_window") or 0
+    return v
+
+
 def _parcel_balance(k, uid):
     """Demand and the four channels it splits into (METHODS-LOG §2.50). Rendered only when
     the walk channel is confirmed -- without it the parts cannot add up."""
@@ -243,12 +257,13 @@ def _parcel_balance(k, uid):
         return None
     return _bar("Paket-Bilanz", "c_s_parcels_" + uid,
                 [("Nachfrage", _kpi(k, "parcels_in_demand"))]
-                + [(lab, _kpi(k, name)) for lab, name in _BALANCE_PARTS], horizontal=True)
+                + [(lab, _balance_value(k, name)) for lab, name in _BALANCE_PARTS],
+                horizontal=True)
 
 
 def _balance_warning(k):
     demand = _kpi(k, "parcels_in_demand")
-    parts = [_kpi(k, name) for _, name in _BALANCE_PARTS]
+    parts = [_balance_value(k, name) for _, name in _BALANCE_PARTS]
     if demand is None or any(p is None for p in parts) or sum(parts) == demand:
         return ""
     return ('<p class="warnbanner">Paketbilanz geht nicht auf: Nachfrage ' + _fmt_de(demand)

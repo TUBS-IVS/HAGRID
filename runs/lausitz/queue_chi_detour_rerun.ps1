@@ -45,7 +45,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$repo = 'C:\Users\Hendrik Bimmermann\Documents\GitHub\HAGRID'
+# Repo root derived from the script location (runs\lausitz\ -> two levels up), so a worktree
+# runs its own tree, never the main clone (Audit RUN-04).
+$repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $module = Join-Path $repo 'hagrid\simulation'
 $logDir = Join-Path $module 'hagrid-output\logs'
 $log = Join-Path $logDir 'chi_detour_rerun.log'
@@ -172,6 +174,7 @@ if (-not (Test-Path (Join-Path $env:JAVA_HOME 'bin\java.exe'))) {
 Write-Log ("preflight OK: JAVA_HOME -> {0}" -f $env:JAVA_HOME)
 Write-Log ("watching PIDs {0}; tag={1}; smokeTag={2}" -f ($WaitForPid -join ','), $Tag, $SmokeTag)
 
+Write-Log ("repo root: {0}" -f $repo)
 if ($SkipWait) {
     Write-Log 'SkipWait set - not waiting for anything'
 } elseif (-not (Test-AnyAlive -Ids $WaitForPid)) {

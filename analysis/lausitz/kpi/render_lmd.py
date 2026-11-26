@@ -179,10 +179,12 @@ def _tiles(data):
     # 9. Zustellquote
     v = _kpi(kpis, "delivery_rate")
     if v is not None:
-        t.append(_tile(_fmt_pct(v), "Zustellquote (operativ)",
-                        tip="Zugestellt / Nachfrage. OPERATIV: als Ausfall zaehlen nur Pakete, "
-                            "die keinem Fahrzeug zugewiesen werden konnten (unassigned) -- das "
-                            "Not-at-home-Overlay wird NICHT abgezogen. Es ist im POC kosmetisch "
+        t.append(_tile(_fmt_pct(v), "Zustellquote (fristgerecht)",
+                        tip="Fristgerecht zugestellt / angeboten (parcel_counts, in allen drei "
+                            "Armen gleich definiert): zugestellt = Services, die laut "
+                            "CarrierServiceStartEvent begonnen haben, fristgerecht = Beginn "
+                            "<= 21:00. Das Not-at-home-Overlay wird NICHT abgezogen. Es ist im "
+                            "POC kosmetisch "
                             "(weder Ruecktransport noch Packstation-Zustellung werden "
                             "simuliert) und existiert nur in diesem Arm, deshalb waere eine "
                             "Netto-Quote nicht mit 1c/1d vergleichbar (METHODS-LOG 2.21). "
@@ -798,8 +800,8 @@ def _table_vrp(pv, with_cost=True):
             _cell(pv.loc[p, "parcels_per_km"] if "parcels_per_km" in pv.columns else None, 2),
         ]
         if with_cost:
-            cells.append(_cell(pv.loc[p, "cost_per_parcel"]
-                               if "cost_per_parcel" in pv.columns else None, 2))
+            cells.append(_cell(pv.loc[p, "cost_per_parcel_planned"]
+                               if "cost_per_parcel_planned" in pv.columns else None, 2))
         rows.append("<tr><td>" + p + "</td><td>" + "</td><td>".join(cells) + "</td></tr>")
     header = ("<tr><th>Provider</th><th>Touren</th><th>km</th><th>km/Tour</th>"
                "<th>Stopps/h</th><th>Stopps/km</th><th>Pakete/km</th>"

@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
 
 /**
  * Splices a freight excursion onto a live DRT schedule at dispatch time - the generalisation
@@ -63,6 +64,59 @@ public class ModularTourScheduler {
     public record ScheduledExcursion(double deadheadMeters, double serviceMeters,
                                      double plannedCompletion, double routedDurationS) {}
 
+    /** Why {@link #trySchedule} refused a candidate (audit MOD-01, Teilplan B task B10). */
+    public enum Rejection {
+        /**
+         * Refused by the time-independent lower bound BEFORE the chain was routed: the candidate
+         * reaches the depot at {@code arrival}, and {@code arrival + minimumChainDurationS} already
+         * overruns the envelope. No chain duration was measured, so nothing may be learned from it.
+         */
+        EARLY_LOWER_BOUND,
+        /** The whole chain was routed and its completion overruns the envelope (measured). */
+        ROUTED
+    }
+
+    /**
+     * The approach leg of one candidate vehicle to a tour's depot link, routed at dispatch time
+     * with the SAME router and travel time {@link #trySchedule} uses, so the order the dispatcher
+     * builds from it and the excursion the splicer then appends describe the same drive.
+     *
+     * @param from      the vehicle's current (trailing STAY) link - the drive starts at its end
+     * @param depot     the tour's depot link, resolved against this scheduler's network
+     * @param departure {@code max(trailing STAY begin, now)}
+     * @param path      the routed approach, or {@code null} when the vehicle already stands on the
+     *                  depot link (no approach drive is spliced then)
+     * @param approachS seconds from the dispatch {@code now} until the vehicle is at the depot:
+     *                  {@code arrival - now}
+     */
+    public record Approach(Link from, Link depot, double departure, VrpPathWithTravelData path,
+                           double approachS) {
+        /** Instant the vehicle reaches the depot link (= the swap-out begin). */
+        public double arrival() {
+            return path == null ? departure : path.getArrivalTime();
+        }
+    }
+
+    /**
+     * Outcome of one {@link #trySchedule} call.
+     *
+     * @param excursion    the spliced excursion, or {@code null} when refused
+     * @param rejection    {@code null} when accepted, else why it was refused
+     * @param routedChainS the routed chain CORE (swap-out begin to swap-back end: both swaps, every
+     *                     stop leg and dwell, the return - NOT the approach); present when the
+     *                     chain was routed (accepted or {@link Rejection#ROUTED}), empty for
+     *                     {@link Rejection#EARLY_LOWER_BOUND}
+     * @param approachS    seconds from {@code now} to the arrival at the depot; present exactly
+     *                     when {@code routedChainS} is. {@code approachS + routedChainS} is the
+     *                     excursion's {@link ScheduledExcursion#routedDurationS()}
+     */
+    public record Attempt(ScheduledExcursion excursion, Rejection rejection,
+                          OptionalDouble routedChainS, OptionalDouble approachS) {
+        public boolean accepted() {
+            return excursion != null;
+        }
+    }
+
     private final Network network;
     private final TravelTime travelTime;
     private final LeastCostPathCalculator router;
@@ -94,8 +148,61 @@ public class ModularTourScheduler {
         this.loadType = loadType;
     }
 
+    /**
+     * Routes {@code vehicle}'s approach to {@code tour}'s depot link at {@code now} (Teilplan B task
+     * B10, {@code modularDispatch=v2}): the dispatcher orders its candidates by
+     * {@link Approach#approachS()} and hands the result to {@link #trySchedule}, which splices
+     * exactly this path - so the order and the excursion describe the same drive, and the approach
+     * is routed once per candidate, not twice. Same departure, router and travel time as the
+     * approach {@link #schedule} routes for itself.
+     *
+     * <p>Depends only on (current link, depot link, departure): two idle vehicles on the same link
+     * get the same approach, which the dispatcher exploits to route once per link and tick.
+     */
+    public Approach approach(DvrpVehicle vehicle, ModularFreightTour tour, double now) {
+        StayTask lastStay = idleTrailingStay(vehicle);
+        Link depot = resolveLink(tour.depotLink(), tour);
+        double departure = Math.max(lastStay.getBeginTime(), now);
+        Link from = lastStay.getLink();
+        VrpPathWithTravelData path = sameLink(from, depot)
+                ? null
+                : VrpPaths.calcAndCreatePath(from, depot, departure, router, travelTime);
+        double arrival = path == null ? departure : path.getArrivalTime();
+        return new Approach(from, depot, departure, path, arrival - now);
+    }
+
+    /**
+     * {@link #schedule} with a pre-routed approach and an explicit outcome (Teilplan B task B10,
+     * {@code modularDispatch=v2}): on a refusal it says WHY, and - when the chain was routed - how
+     * long the chain core and the approach were, so {@link FreightChainProfile} can learn the core
+     * from refusals too (audit MOD-01). Splice semantics, invariants and the untouched schedule on
+     * refusal are those of {@link #schedule}.
+     *
+     * <p>The early lower-bound check uses the KNOWN approach: {@code arrival + minimumChainDurationS
+     * > envelope}. That is the same bound as in {@link #schedule}, evaluated at the instant the
+     * vehicle can actually be at the depot instead of at its departure - still a proof (the chain
+     * from the depot cannot be shorter than the bound), still no chain routing, and it spares the
+     * fallback loop a full routing of every far candidate.
+     *
+     * @param approach the result of {@link #approach} for this vehicle, tour depot and {@code now};
+     *                 one computed for another link, depot or departure is refused with an
+     *                 {@link IllegalArgumentException} before anything is touched
+     */
+    public Attempt trySchedule(DvrpVehicle vehicle, ModularFreightTour tour, double now,
+                               Approach approach) {
+        return splice(vehicle, tour, now, java.util.Objects.requireNonNull(approach, "approach"));
+    }
+
     public Optional<ScheduledExcursion> schedule(DvrpVehicle vehicle, ModularFreightTour tour,
                                                  double now) {
+        return Optional.ofNullable(splice(vehicle, tour, now, null).excursion());
+    }
+
+    /**
+     * The C3 precondition (the dispatcher hands over idle vehicles only): the schedule ends with a
+     * STAY and that STAY is the running task. Returns it.
+     */
+    private static StayTask idleTrailingStay(DvrpVehicle vehicle) {
         Schedule schedule = vehicle.getSchedule();
         Task last = Schedules.getLastTask(schedule);
         if (!(last instanceof StayTask lastStay)) {
@@ -115,10 +222,32 @@ public class ModularTourScheduler {
             throw new IllegalStateException("Modular dispatch expects an idle vehicle (trailing"
                     + " STAY running), got " + current + " on " + vehicle.getId());
         }
+        return lastStay;
+    }
 
+    /**
+     * The splice. {@code given == null} is {@link #schedule}'s path, byte for byte the code before
+     * Teilplan B task B10: bound at the departure, approach routed here after the bound passed.
+     * {@code given != null} is {@link #trySchedule}'s path: approach pre-routed, bound at its
+     * arrival.
+     */
+    private Attempt splice(DvrpVehicle vehicle, ModularFreightTour tour, double now, Approach given) {
+        StayTask lastStay = idleTrailingStay(vehicle);
+        Schedule schedule = vehicle.getSchedule();
         Link depot = resolveLink(tour.depotLink(), tour);
         double departure = Math.max(lastStay.getBeginTime(), now);
         double envelope = Math.min(tour.latestEnd(), vehicle.getServiceEndTime());
+        if (given != null && (given.from() != lastStay.getLink() || !sameLink(given.depot(), depot)
+                || given.departure() != departure)) {
+            // Reference check on `from` on purpose: the spliced approach drive must start on the
+            // very Link object the truncated STAY holds (ScheduleImpl's continuity check, see the
+            // swapLink note below) - an approach for an equal-id twin would throw mid-splice.
+            throw new IllegalArgumentException("Approach for link " + given.from().getId() + " -> "
+                    + given.depot().getId() + " at " + given.departure() + " does not belong to "
+                    + vehicle.getId() + " (link " + lastStay.getLink().getId() + ", departure "
+                    + departure + ") and tour " + tour.tourId());
+        }
+        double earliestAtDepot = given == null ? departure : given.arrival();
 
         // ---- 0. PROVABLE infeasibility: reach step 1's verdict without routing ----
         // The dispatcher re-offers every still-pending tour on every simstep its idle-share gate
@@ -128,9 +257,11 @@ public class ModularTourScheduler {
         // chain, so exceeding the envelope already at the bound PROVES the full routing would be
         // rejected: same Optional.empty(), same untouched schedule, at the cost of one map lookup.
         // Not a heuristic and not a cache of a previous verdict - see that method for why the
-        // bound holds regardless of how travel times move.
-        if (departure + minimumChainDurationS(tour) > envelope) {
-            return Optional.empty();
+        // bound holds regardless of how travel times move. With a pre-routed approach (v2) the
+        // bound is applied at its arrival - the chain core starts there, not at the departure.
+        if (earliestAtDepot + minimumChainDurationS(tour) > envelope) {
+            return new Attempt(null, Rejection.EARLY_LOWER_BOUND, OptionalDouble.empty(),
+                    OptionalDouble.empty());
         }
 
         // ---- 1. route the ENTIRE chain first: feasibility before any mutation ----
@@ -144,8 +275,13 @@ public class ModularTourScheduler {
         // same object forever, even though today both come from this scheduler's one Network.
         // Getting this wrong would insert a spurious zero-length approach drive - or skip a
         // needed one - depending on which way the accident of object identity happened to fall.
-        if (!sameLink(from, depot)) {
+        // A pre-routed approach (v2) was built by approach() under the same rule.
+        if (given != null) {
+            approach = given.path();
+        } else if (!sameLink(from, depot)) {
             approach = VrpPaths.calcAndCreatePath(from, depot, t, router, travelTime);
+        }
+        if (approach != null) {
             t = approach.getArrivalTime();
             deadhead += VrpPaths.calcDistance(approach);
         }
@@ -186,8 +322,14 @@ public class ModularTourScheduler {
         double swapBackBegin = back.getArrivalTime();
         double completion = swapBackBegin + Modular.RETOOLING_S;
 
+        // Measured on every routed outcome (Teilplan B task B10): the chain core runs from the
+        // swap-out begin (= the arrival at the depot) to the swap-back end; the approach from
+        // `now` to that arrival. approachS + core == completion - now == routedDurationS.
+        OptionalDouble core = OptionalDouble.of(completion - swapOutBegin);
+        OptionalDouble approachS = OptionalDouble.of(swapOutBegin - now);
         if (completion > envelope) {
-            return Optional.empty();      // explicit reject - schedule untouched
+            // explicit reject - schedule untouched
+            return new Attempt(null, Rejection.ROUTED, core, approachS);
         }
 
         // ---- 2. mutate: truncate the running trailing STAY, append the chain ----
@@ -220,7 +362,8 @@ public class ModularTourScheduler {
         schedule.addTask(taskFactory.createStayTask(vehicle, completion,
                 Math.max(vehicle.getServiceEndTime(), completion), depot));
 
-        return Optional.of(new ScheduledExcursion(deadhead, service, completion, completion - now));
+        return new Attempt(new ScheduledExcursion(deadhead, service, completion, completion - now),
+                null, core, approachS);
     }
 
     /**

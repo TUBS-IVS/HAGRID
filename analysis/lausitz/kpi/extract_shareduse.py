@@ -14,18 +14,13 @@ here (the Java side additionally carries the dvrp:load attribute on the
 Population -- that is where SharedUseKpiHandler sources its LOAD-weighted
 parcel counts, already pre-aggregated for us in shareduse_channel_stats.csv).
 
-Best-effort D10(c) fare split: output_drt_legs_drt.csv already carries a
-native `fareForLeg` column (MATSim's own per-leg DRT-fare output, filled only
-by MATSim's own DrtFareHandler (personMoney purpose `drtFare`); HAGRID prices
-DRT through PtAndDrtFareModule, whose money events carry another purpose, so
-the column is 0 in every run). Summing it split by the same parcel/pax
-predicate is equivalent to summing the underlying PersonMoney(DRT-fare)
-events without opening the (large, gzipped) events file -- 1e has no
-existing personMoney reader (extract_drt.py/economics.py do not touch fares
-at all), so this leg-column sum is the only readily-available source and is
-emitted here, guarded by the column's presence. economic/parcel_fare_revenue
-is the PPC-enabling field (1c Task 8 brief); PPC itself is a deferred
-post-hoc computation on kpis_long.csv, not built here.
+Fares (D10(c)) are NOT read here any more (audit KPI-04, Task A14): the
+legs CSV's `fareForLeg` column is filled only by MATSim's own
+DrtFareHandler, HAGRID prices through PtAndDrtFareModule, so the column is 0
+on every run and the old `fare_not_configured` flag fired on every 1c run
+although fares were charged. Revenue now comes from the personMoney events
+(revenue.py, wired through extract_drt), passengers only, with the parcel
+persons' payments as the separate diagnostic `fare_revenue_parcel_persons`.
 
 D10(a) system/freight_veh_km is deliberately NOT emitted (deferred, see the
 Task 8 report): the legs CSV's travelDistance_m is a per-PERSON trip
@@ -46,8 +41,8 @@ from pathlib import Path
 
 import pandas as pd
 
+import parcel_counts
 import pax_only
-import run_paths
 from common import row
 from pax_only import PARCEL_PREFIX  # noqa: F401  (re-exported; canonical def lives there)
 
@@ -64,7 +59,9 @@ def has_shareduse_stats(run_dir, meta):
     return (Path(run_dir) / (meta.prefix + ".shareduse_channel_stats.csv")).exists()
 
 
-def extract(run_dir, prefix):
+def extract(run_dir, prefix, streams=None):
+    """`streams`: the events_cache.CacheStreams build_kpis holds (None resolves
+    them in parcel_counts)."""
     run_dir = Path(run_dir)
     rows = []
 
@@ -101,6 +98,14 @@ def extract(run_dir, prefix):
     stat("channel", "chi_blocked_insertion_attempts", int, "attempts")
     stat("channel", "chi_blocked_segments", int, "segments")
     stat("channel", "segments_window_expired_chi_blocked", int, "segments")
+    # Lausitz v2 B9 (spec 2026-11-17 section 4.13 SU-01): exact-stage evaluations whose per-leg and
+    # marginal chi value differ by > 60 s. Written by the handler under chiGateForm=marginal ONLY;
+    # absent (legs, every older run) -> no row, never 0 (a 0 would claim both forms agree).
+    if "chi_form_divergence_over_60s" in stats:
+        rows.append(row("channel", "chi_form_divergence_over_60s",
+                        int(stats["chi_form_divergence_over_60s"]), "evaluations",
+                        "shareduse_channel_stats (chiGateForm=marginal only; exact-stage "
+                        "evaluations with |legs - marginal| > 60 s, not a segment count)"))
     stat("channel", "undelivered_rate", float, "share")
     stat("channel", "delivery_rate_total", float, "share")
     stat("channel", "share_channel_door", float, "share")
@@ -109,18 +114,25 @@ def extract(run_dir, prefix):
     stat("freight", "parcels_injected", int, "parcels")
     stat("freight", "parcels_submitted", int, "parcels")
     stat("freight", "parcels_never_submitted", int, "parcels")
-    stat("freight", "parcels_delivered", int, "parcels")
-    stat("freight", "parcels_delivered_late", int, "parcels")
+    # The handler's own `parcels_delivered` (DRT-borne, within the person's window) is
+    # NOT exported under that name any more (Task A13): `parcels_delivered` is the
+    # parcel_counts number of all three arms (incl. the walk channel). Its
+    # `parcels_delivered_late` (dropped off after the person's OWN window) is exported as
+    # `parcels_delivered_after_window` (final review): `parcels_late` is the parcel_counts
+    # row (stop start after 21:00), a different measure, and the two names were too close.
+    if "parcels_delivered_late" in stats:
+        rows.append(row("freight", "parcels_delivered_after_window",
+                        int(stats["parcels_delivered_late"]), "parcels",
+                        "shareduse_channel_stats parcels_delivered_late -- dropped off after "
+                        "the parcel person's own window (not parcels_late: stop start > 21:00)"))
     stat("freight", "parcels_undelivered", int, "parcels")
 
-    # Zustellquoten-Konvention (2026-08-10, METHODS-LOG 2.21): EIN Name, EINE Basis über alle
-    # drei Arme -- zugestellt / injizierte Nachfrage, Not-at-home-Overlay NICHT abgezogen
-    # (dieser Arm hat ohnehin keines, M10). Wertgleich mit delivery_rate_total; der Alias
-    # existiert, weil Baseline und 1d unter `delivery_rate` melden und eine Vergleichstabelle
-    # sonst drei verschiedene Namen auflösen müsste. delivery_rate_total bleibt stehen, damit
-    # bestehende 1c-Dashboards nicht brechen -- die zwei Zeilen sind KEIN versehentliches
-    # Duplikat, wer eine davon aufräumt, muss beide Konsumenten prüfen.
-    rows.extend(_delivery_rate_rows(run_dir, prefix, stats))
+    # Zustellquote (Task A13, audit EMI-05/KPI-05): delivery_rate / parcels_delivered /
+    # parcels_late kommen aus parcel_counts -- EINE Definition in allen drei Armen
+    # (fristgerecht zugestellt / angeboten, fristgerecht = Stoppbeginn <= 21:00; hier der
+    # Dropoff der Paket-Person). delivery_rate_total bleibt als Handler-Zahl stehen, ist
+    # aber NICHT dieselbe Kennzahl (DRT-getragener Anteil an der injizierten Menge).
+    rows.extend(_delivery_rate_rows(run_dir, prefix, stats, streams))
 
     # C1 delay rename: the handler now writes mean_time_to_delivery_s (in-window
     # deliveries only) and OMITS the line when nothing was delivered -- never
@@ -147,7 +159,7 @@ def extract(run_dir, prefix):
     legs_f = run_dir / (prefix + ".output_drt_legs_drt.csv")
     if legs_f.exists():
         legs = pd.read_csv(legs_f, sep=";")
-        pax, parcel = pax_only.split_parcels(legs, "personId")
+        pax, _parcel = pax_only.split_parcels(legs, "personId")
         pax_rides = int(len(pax))
 
         rows.append(row("passenger", "drt_rides_pax_only", pax_rides,
@@ -164,24 +176,15 @@ def extract(run_dir, prefix):
                     float(pax["waitTime"].mean()), "s", "output_drt_legs pax-filter"),
                 row("passenger", "wait_median_pax_only",
                     float(pax["waitTime"].median()), "s", "output_drt_legs pax-filter"),
-                # NB estimator caveat: MATSim's own wait_p95 / percentage_WT_below_*
-                # come from its internal accumulators; these are pandas
-                # re-derivations over the same served-leg population. Measured
-                # on parcel-free runs (b120rgs, d1d_f130_d30 s2337/s3337):
-                # wait_p95 is identical. The two shares are NOT the same
-                # estimator: this module counts `<=` the threshold, MATSim's
-                # percentage_WT_below_* counts `<`, so the rows here sit
-                # 3.3e-4 .. 8.8e-4 above MATSim's (b120rgs: +8.8e-4 at 10 min,
-                # +6.6e-4 at 15 min -- the rides waiting exactly 600 / 900 s).
-                # That is far below the parcel contamination they replace
-                # (1.6e-2 / 2.7e-2 on d1c_f140_c900 s1337), and the `source` column
-                # keeps the basis switch visible in kpis_long.csv.
+                # NB estimator: pandas re-derivation over the same served-leg population as
+                # MATSim's percentage_WT_below_*; both count STRICTLY below the threshold
+                # (`<`, audit KPI-03), so a ride waiting exactly 600 / 900 s is in neither.
                 row("passenger", "wait_p95_pax_only",
                     float(pax["waitTime"].quantile(0.95)), "s", "output_drt_legs pax-filter"),
                 row("passenger", "wait_below_10min_pax_only",
-                    float((pax["waitTime"] <= 600).mean()), "share", "output_drt_legs pax-filter"),
+                    float((pax["waitTime"] < 600).mean()), "share", "output_drt_legs pax-filter"),
                 row("passenger", "wait_below_15min_pax_only",
-                    float((pax["waitTime"] <= 900).mean()), "share", "output_drt_legs pax-filter"),
+                    float((pax["waitTime"] < 900).mean()), "share", "output_drt_legs pax-filter"),
             ]
             if "inVehicleTravelTime" in legs.columns:
                 rows.append(row("passenger", "in_vehicle_time_mean_pax_only",
@@ -200,28 +203,7 @@ def extract(run_dir, prefix):
                                          float(pax["travelDistance_m"].mean()) / direct_mean,
                                          "ratio", "output_drt_legs pax-filter"))
 
-        if "fareForLeg" in legs.columns:
-            pax_fare = float(pax["fareForLeg"].sum())
-            parcel_fare = float(parcel["fareForLeg"].sum())
-            if pax_fare == 0.0 and parcel_fare == 0.0:
-                # I3: fareForLeg is 0.0 per leg whenever no DRT fare is configured
-                # for the run, so an all-zero sum is a NOT-CONFIGURED signal, not a
-                # measured "0 EUR revenue" -- emitting the fare rows would render as
-                # a spurious zero-revenue finding downstream. Flag it instead.
-                rows.append(row("meta", "fare_not_configured", 1, "flag",
-                                "fareForLeg sums to 0 for pax AND parcels -- no DRT"
-                                " fare configured; fare_revenue_pax_only/"
-                                "parcel_fare_revenue suppressed"))
-            else:
-                rows += [
-                    row("economic", "fare_revenue_pax_only",
-                        pax_fare, "EUR", "output_drt_legs pax-filter"),
-                    row("economic", "parcel_fare_revenue",
-                        parcel_fare, "EUR", "output_drt_legs pax-filter"),
-                ]
-
     rows += _rejection_rows(run_dir, prefix, pax_rides)
-    rows += _modal_share_rows(run_dir, prefix)
     rows += _district_rows(run_dir, prefix)
     return rows
 
@@ -314,113 +296,40 @@ def _rejection_rows(run_dir, prefix, pax_rides):
     return out
 
 
-def _modal_share_rows(run_dir, prefix):
-    """Pax-only modal shares from output_trips.
-
-    Parcel-persons are a full subpopulation whose single trip is always `drt`,
-    so they inflate `modal_share_drt` (modestats) and deflate every other mode.
-    The shares therefore have to be recomputed TOGETHER -- correcting drt alone
-    would leave the set not summing to 1. Measured against modestats on
-    parcel-free runs (b120rgs, d1d_f130_d30 s2337/s3337): the per-mode shares
-    differ by up to 3.7e-4 (car higher, drt 2.2e-4 .. 3.6e-4 lower in
-    output_trips; cause not established), against a contamination of 6.4e-3 on
-    the drt share that the filter removes."""
-    f = run_dir / (prefix + ".output_trips.csv.gz")
-    if not f.exists():
-        return []
-    trips = pd.read_csv(f, sep=";")
-    if "person" not in trips.columns or "main_mode" not in trips.columns:
-        return []
-    pax, _ = pax_only.split_parcels(trips, "person")
-    if not len(pax):
-        return []
-    shares = pax["main_mode"].value_counts(normalize=True)
-    return [row("system", "modal_share_" + str(mode) + "_pax_only", float(share),
-                "share", "output_trips pax-filter")
-            for mode, share in shares.items()]
-
-
 # --------------------------------------------------------------------------- Zustellquote (2026-08-26)
 #
-# Was hier repariert wird: der Handler meldete gleichzeitig `parcels_undelivered;0` und
-# `delivery_rate_total;0.9849`. Beides kann nicht stimmen. Die fehlenden 1,5 % sind die Pakete,
-# deren DRT-Anfrage nie gestellt wurde -- die aber trotzdem ankommen, weil MATSim auf ein
-# Walk-Leg zurueckfaellt (am f140-Lauf gemessen: 945 Paket-Personen per drt, 10 per walk, alle
-# 955 enden auf parcelDelivery, und in output_drt_rejections steht keine einzige Paketzeile).
-# `delivery_rate_total` misst also den DRT-getragenen ANTEIL, nicht die Zustellquote.
+# Was hier repariert wurde: der Handler meldete gleichzeitig `parcels_undelivered;0` und
+# `delivery_rate_total;0.9849`. Die fehlenden 1,5 % sind die Pakete, deren DRT-Anfrage nie
+# gestellt wurde -- die aber trotzdem ankommen, weil MATSim auf ein Walk-Leg zurueckfaellt (am
+# f140-Lauf gemessen: 945 Paket-Personen per drt, 10 per walk, alle 955 enden auf
+# parcelDelivery). Die zweite Haelfte liegt ausserhalb des Run-Verzeichnisses: Stopps am eigenen
+# Depot-Link werden im Preprocessing verworfen und stehen nur in der Provenance-Datei.
 #
-# Die zweite Haelfte liegt ausserhalb des Run-Verzeichnisses: Stopps, die am eigenen Depot-Link
-# haengen, werden im Preprocessing verworfen (from == to ist keine gueltige DVRP-Anfrage) und
-# existieren in KEINER Ausgabedatei. Ohne die Provenance-Datei laesst sich die Quote nur auf der
-# injizierten Basis bilden -- dort steht dann 100 %, ununterscheidbar von der Baseline, obwohl
-# 1c fuenfzehn Pakete weniger zustellt.
+# Seit Task A13 bildet parcel_counts die Quote selbst (Fussweg-Kanal `walk_legacy` dort, nach
+# derselben Bestaetigungsregel); hier bleibt die Zerlegung in DRT-getragen / zu Fuss /
+# Preprocessing-Verlust.
 
-PROVENANCE_SUFFIX = "_parcel_demand_provenance.csv"
-
-
-def _read_provenance(run_dir, prefix):
-    """Preprocessing-Verluste aus hagrid-output/<prefix>/ -- dieselbe Schwesterverzeichnis-
-    Konvention wie build_kpis.py (drt_fleet) und extract_modular.py (carriers). Fehlt die Datei
-    (jeder Lauf vor 2026-08-26), wird None zurueckgegeben und alles bleibt beim Alten.
-    Das Verzeichnis kommt zuerst aus run_metadata.json (run_paths, HAGRID_OUTPUT_ROOT)."""
-    f = run_paths.hagrid_output_dir(run_dir, prefix) / (prefix + PROVENANCE_SUFFIX)
-    try:
-        d = {}
-        for line in f.read_text(encoding="utf-8").splitlines():
-            parts = line.split(";", 1)
-            if len(parts) == 2 and parts[0] != "metric":
-                d[parts[0]] = int(parts[1].strip())
-        return d or None
-    except Exception:
-        return None
+#: Kept for callers of the old name; the definition lives in parcel_counts.
+PROVENANCE_SUFFIX = parcel_counts.PROVENANCE_SUFFIX
+_read_provenance = parcel_counts.read_provenance
 
 
-def _count_walked_parcel_persons(run_dir, prefix):
-    """Paket-Personen, die ihr Ziel zu Fuss erreicht haben, aus output_trips. Gemessen, nicht aus
-    `never_submitted` umbenannt: nur so laesst sich pruefen, ob die beiden Quellen dasselbe
-    meinen. None, wenn die Datei fehlt oder die Spalten nicht da sind -- dann wird nichts
-    behauptet."""
-    f = Path(run_dir) / (prefix + ".output_trips.csv.gz")
-    try:
-        df = pd.read_csv(f, sep=";", usecols=["person", "main_mode"])
-    except Exception:
-        return None
-    parcels = df[pax_only.parcel_mask(df["person"])]
-    return int(parcels[parcels["main_mode"] == "walk"]["person"].nunique())
-
-
-def _delivery_rate_rows(run_dir, prefix, stats):
-    """Die Zerlegung plus EINE Quote. Die Quote wird nur dann auf die volle Nachfragebasis
-    gehoben, wenn die Trips den Fussgaenger-Kanal bestaetigen."""
+def _delivery_rate_rows(run_dir, prefix, stats, streams=None):
+    """Die Zerlegung (DRT-getragen, zu Fuss, Preprocessing-Verlust) plus die gemeinsamen
+    parcel_counts-Zeilen (delivery_rate, parcels_delivered, parcels_late, ...)."""
     out = []
-    if "parcels_delivered" not in stats or "parcels_injected" not in stats:
-        # Vor-I1-CSV ohne Paketzaehler: nur die Alt-Quote, falls vorhanden.
-        if "delivery_rate_total" in stats:
-            out.append(row("freight", "delivery_rate", float(stats["delivery_rate_total"]),
-                           "share", "shareduse_channel_stats (= delivery_rate_total)"))
-        return out
-
-    drt_borne = int(stats["parcels_delivered"])
-    injected = int(stats["parcels_injected"])
-    walked_parcels = int(stats.get("parcels_never_submitted", 0))
-    walk_segments = int(stats.get("segments_never_submitted", 0))
-
-    def legacy_rate():
-        if "delivery_rate_total" in stats:
-            return row("freight", "delivery_rate", float(stats["delivery_rate_total"]),
-                       "share", "shareduse_channel_stats (= delivery_rate_total)")
+    pc = parcel_counts.parcel_counts(run_dir, prefix, "shareduse", streams=streams)
+    drt_borne, borne_src = _drt_borne(pc, stats)
+    if drt_borne is not None:
+        out.append(row("freight", "parcels_drt_borne", drt_borne, "parcels",
+                       borne_src + " -- parcels a DRT vehicle carried (dropped off, in or "
+                       "after the window; walked parcels excluded)"))
+        injected = int(stats.get("parcels_injected", 0))
         if injected:
-            return row("freight", "delivery_rate", drt_borne / injected, "share",
-                       "computed parcels_delivered/parcels_injected (legacy CSV)")
-        return None
-
-    out.append(row("freight", "parcels_drt_borne", drt_borne, "parcels",
-                   "shareduse_channel_stats parcels_delivered -- parcels a DRT vehicle carried"))
-    if injected:
-        out.append(row("freight", "drt_borne_share", drt_borne / injected, "share",
-                       "parcels_delivered/parcels_injected -- the DRT-carried share. This is the "
-                       "number that used to be published as delivery_rate; it is NOT a delivery "
-                       "rate, because the parcels outside it arrive on foot"))
+            out.append(row("freight", "drt_borne_share", drt_borne / injected, "share",
+                           "parcels_drt_borne/parcels_injected -- the DRT-carried share. This "
+                           "is NOT a delivery rate, because the parcels outside it arrive on "
+                           "foot"))
 
     prov = _read_provenance(run_dir, prefix)
     if prov is not None:
@@ -430,41 +339,60 @@ def _delivery_rate_rows(run_dir, prefix, stats):
                 name = "parcels_in_demand" if key == "parcels_offered" else key
                 out.append(row("freight", name, prov[key], "parcels",
                                "parcel_demand_provenance (preprocessing)"))
+        # B7 provenance (Teilplan B carry, C10a): the dropped / clipped STOPS behind the
+        # parcel counts above, and the yard-gate shifts of drtStops=virtual (door access) --
+        # those parcels ARE injected (no loss channel); the keys exist only with that switch.
+        for key, unit, note in (
+                ("stops_dropped_at_depot_link", "stops", "pooled stops on their own depot link, "
+                 "dropped (no agent)"),
+                ("stops_clipped_outside_area", "stops", "pooled stops outside the DRT area"),
+                ("parcels_shifted_from_depot_link", "parcels", "drtStops=virtual: yard-gate "
+                 "stops shifted to a neighbour link (<= 200 m), parcels injected"),
+                ("stops_shifted_from_depot_link", "stops", "drtStops=virtual: yard-gate stops "
+                 "shifted to a neighbour link (<= 200 m)")):
+            if key in prov:
+                out.append(row("freight", key, prov[key], unit,
+                               "parcel_demand_provenance (preprocessing): " + note))
 
-    walk_persons = _count_walked_parcel_persons(run_dir, prefix)
-    confirmed = walk_persons is not None and walk_persons == walk_segments
-
-    if not confirmed:
-        # Die beiden Quellen sind sich uneinig (oder die Trips fehlen). Dann wird der
-        # Fussgaenger-Kanal NICHT behauptet und die Quote bleibt auf der alten Basis -- der
-        # Widerspruch wird ausgewiesen, statt still eine Zahl zu heben.
-        seen = "no" if walk_persons is None else str(walk_persons)
+    walk_segments = int(stats.get("segments_never_submitted", 0))
+    walk = parcel_counts.walk_channel(run_dir, prefix, stats)
+    if walk is not None:
+        out.append(row("freight", "parcels_walked", walk[0], "parcels",
+                       "shareduse_channel_stats parcels_never_submitted, confirmed against "
+                       "output_trips (" + str(walk[2]) + " parcel persons with main_mode=walk) "
+                       "-- delivered, but not by the DRT fleet"))
+    elif walk_segments:
+        walk_persons = parcel_counts.walked_parcel_trips(run_dir, prefix)
+        seen = "no" if walk_persons is None else str(len(walk_persons))
         out.append(row("meta", "walk_channel_unconfirmed", 1, "flag",
                        "output_trips reports " + seen + " walking parcel persons, the handler "
                        "reports " + str(walk_segments) + " never-submitted segments -- "
-                       "parcels_walked withheld and delivery_rate left on the DRT-borne base"))
-        r = legacy_rate()
-        if r is not None:
-            out.append(r)
-        return out
+                       "parcels_walked withheld, parcel_counts leaves delivered unknown"))
 
-    out.append(row("freight", "parcels_walked", walked_parcels, "parcels",
-                   "shareduse_channel_stats parcels_never_submitted, confirmed against "
-                   "output_trips (" + str(walk_persons) + " parcel persons with main_mode=walk, "
-                   "all ending at parcelDelivery) -- delivered, but not by the DRT fleet"))
-
-    if prov is None or "parcels_offered" not in prov:
-        # Ohne Provenance ist die Nachfragebasis unbekannt; alte Laeufe behalten ihre Zahl.
-        r = legacy_rate()
-        if r is not None:
-            out.append(r)
-        return out
-
-    demand = prov["parcels_offered"]
-    if demand:
-        out.append(row("freight", "delivery_rate", (drt_borne + walked_parcels) / demand, "share",
-                       "(parcels_drt_borne + parcels_walked) / parcels_in_demand -- same "
-                       "convention as the Baseline (delivered/demand, no overlay subtracted, "
-                       "METHODS-LOG 2.21). The shortfall against 1.0 is the preprocessing "
-                       "yard-gate drop, a model artefact, not a delivery failure"))
+    out += parcel_counts.kpi_rows(
+        pc, "shareduse (provenance + parcel-person request/dropoff events + v1 walk channel)")
     return out
+
+
+def _drt_borne(pc, stats):
+    """(parcels a DRT vehicle carried, source) or (None, None) when unknown.
+
+    Final review: the handler's `parcels_delivered` counts only drop-offs INSIDE the
+    person's own window, so a late DRT-borne parcel fell out of the count (and out of the
+    emissions slot share, build_kpis._served_quantities). First choice is parcel_counts'
+    DRT channel (every dropped-off parcel person, from the drt event stream); without the
+    stream, the handler's in-window + after-window counters. A legacy CSV without the
+    late counter predates the split: its `parcels_delivered` included late drop-offs.
+    Unknown stays unknown (no row; parcel_counts flags the missing stream)."""
+    drt = (pc.by_channel or {}).get("drt") or {}
+    if drt.get("delivered") is not None:
+        return int(drt["delivered"]), "parcel_counts drt channel (dropoff events)"
+    if "parcels_delivered" not in stats:
+        return None, None
+    if "parcels_delivered_late" in stats:
+        return (int(stats["parcels_delivered"]) + int(stats["parcels_delivered_late"]),
+                "shareduse_channel_stats parcels_delivered + parcels_delivered_late "
+                "(in-window + after-window)")
+    return (int(stats["parcels_delivered"]),
+            "shareduse_channel_stats parcels_delivered (legacy CSV without the late split: "
+            "includes late drop-offs)")

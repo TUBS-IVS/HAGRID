@@ -18,7 +18,7 @@ class SharedUseConfigTest {
     /** Baseline composed exactly like {@code DrtConfigComposerTest} (fact F). */
     private static Config composedBaseline() {
         Config config = ConfigUtils.createConfig();
-        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml");
+        DrtConfigComposer.composeConfig(config, "a.shp", "f.xml", 12);
         return config;
     }
 

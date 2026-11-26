@@ -33,10 +33,11 @@ def test_build_writes_all_csvs(tmp_path):
     assert ";meta;cost_model_failed;" in long_txt
     assert "drt_tour_hours_total" in long_txt.split(";meta;cost_model_failed;")[1].splitlines()[0]
 
-    # FROZEN-SCHEMA REGRESSION: 1e long-CSV header must not change.
+    # FROZEN-SCHEMA REGRESSION: the 1e long-CSV columns stay in place; Lausitz v2 C10a
+    # APPENDS coverage + coverage_window after source (readers address columns by name).
     long_header = long_txt.splitlines()[0]
     assert long_header == ("run_id;study_area;scenario;operation_mode;"
-                            "kpi_group;kpi_name;value;unit;source")
+                            "kpi_group;kpi_name;value;unit;source;coverage;coverage_window")
 
     # v2 Plan A Task 8: new per-run CSVs alongside the frozen long/wide/timeseries ones.
     assert (out / "kpi_iterations.csv").exists()
@@ -88,6 +89,27 @@ def test_build_survives_missing_vehicle_types_xml(tmp_path):
     assert (out / "kpi_iterations.csv").exists()
     assert (out / "kpi_distributions.csv").exists()
     assert not (out / "kpis_provider.csv").exists()
+
+
+def test_build_aborts_on_a_missing_column_instead_of_skipping(tmp_path):
+    """H2 (handover point 3): an absent FILE still degrades (test above), but a file that
+    exists and lacks a column the reader keys on aborts the build. The provider block's
+    catch-all used to turn this into a "[build] provider KPIs skipped" print."""
+    import pytest
+    from parse_checks import MissingColumnError
+    d = tmp_path / "drtrun_copy"
+    shutil.copytree(FIX, d)
+    tsv = d / "analysis" / "freight" / "TimeDistance_perCarrier.tsv"
+    lines = tsv.read_text(encoding="utf-8").splitlines()
+    # travelTimes[h] is read by the provider block only (extract_freight never touches it)
+    k = lines[0].split("\t").index("travelTimes[h]")
+    tsv.write_text("\n".join("\t".join(c for i, c in enumerate(line.split("\t")) if i != k)
+                             for line in lines) + "\n", encoding="utf-8")
+
+    with pytest.raises(MissingColumnError) as exc:
+        build(d, no_events=True, out_dir=tmp_path / "out")
+    assert "'travelTimes[h]'" in str(exc.value)
+    assert "TimeDistance_perCarrier.tsv" in str(exc.value)
 
 
 def test_build_writes_kpi_vehicles_csv_with_freight(tmp_path):
@@ -186,8 +208,8 @@ def test_build_geometry_block_skips_gracefully_without_network(tmp_path, capsys)
 def test_drt_less_run_still_gets_lmd_link_geometry(tmp_path):
     """A run with NO drt_ events (LMD_BASELINE shape) must still load link_geo, so
     the LMD map layers survive. Pins the `drt_cache is not None` gate as the
-    events-present gate it actually is: ensure_caches returns both cache paths
-    unconditionally, so the DRT cache is an EMPTY FILE here, not None, and the
+    events-present gate it actually is: ensure_streams builds every stream
+    whenever the events file exists, so the DRT cache is an EMPTY FILE here, not None, and the
     geometry block runs with used=set() + freight_used. Retracts the BACKLOG
     finding that claimed LMD tours/stops/heat come back empty on such runs."""
     d = _make_mini_events_run(tmp_path)
@@ -457,3 +479,115 @@ def test_rebuild_drops_conditional_outputs_this_build_did_not_write(tmp_path):
     # ... but does have freight, so THIS build's provider file stays
     assert (out / "kpis_provider.csv").exists()
     assert "OLD_BUILD" not in (out / "kpi_dashboard.html").read_text(encoding="utf-8")
+
+
+def test_build_with_caches_but_without_the_events_file_still_has_event_kpis(tmp_path):
+    """A pruned run (output_events deleted, caches kept) must still deliver the
+    event-derived KPIs from the caches; the same build must not fall back to the
+    no-events shape (audit sec. 7.3)."""
+    d = _make_mini_events_run(tmp_path)
+    full = build(d, no_events=False, out_dir=tmp_path / "out_full")
+    assert (d / "MINI.drt_events_filtered.txt").exists()
+    (d / "MINI.output_events.xml.gz").unlink()
+
+    pruned = build(d, no_events=False, out_dir=tmp_path / "out_pruned")
+
+    def event_rows(out):
+        rows = [ln.split(";") for ln in
+                (out / "kpis_long.csv").read_text(encoding="utf-8").splitlines()[1:]]
+        return {(r[4], r[5]): r[6] for r in rows}
+    full_rows, pruned_rows = event_rows(full), event_rows(pruned)
+    assert ("drt", "drt_tour_distance") in full_rows or any(
+        k[1].startswith(("drt_", "parcels_")) for k in full_rows), full_rows
+    assert pruned_rows == full_rows
+    # the distribution series built from the event caches survive too
+    dist = lambda out: (out / "kpi_distributions.csv").read_text(encoding="utf-8")
+    assert dist(pruned) == dist(full)
+    assert ";meta;event_stream_missing;" not in (
+        (pruned / "kpis_long.csv").read_text(encoding="utf-8"))
+
+
+# --------------------------------------------------------------------- final review #2
+# drt_service_time.reconstruct falls back silently-ish (stdout only) when run_metadata.json
+# lacks homing_start_s / sim_end_s; the fallbacks change which bucket RELOCATE time lands
+# in and where open tasks are closed, so they must travel with the CSV as meta rows.
+
+def _fleet(**kw):
+    base = {"rebalance_s": 0.0, "homing_s": 0.0, "homing_start_s": None,
+            "open_tasks_closed": 0, "sim_end_source": "run_metadata"}
+    base.update(kw)
+    return {"fleet": base}
+
+
+def _meta_by_name(rows):
+    return {r["kpi_name"]: r for r in rows if r["kpi_group"] == "meta"}
+
+
+def test_recon_meta_rows_flag_each_fallback():
+    import build_kpis
+    k = _meta_by_name(build_kpis._recon_meta_rows(_fleet(
+        rebalance_s=600.0, sim_end_source="last_drt_event", open_tasks_closed=3)))
+    assert k["homing_split_unavailable"]["value"] == 1
+    assert k["sim_end_source"]["value"] == 1
+    assert k["sim_end_source"]["source"].startswith("last_drt_event")
+    assert k["open_tasks_closed"]["value"] == 3
+
+
+def test_recon_meta_rows_stay_quiet_on_the_normal_path():
+    import build_kpis
+    assert build_kpis._recon_meta_rows(None) == []
+    for src in ("run_metadata", "argument"):
+        assert build_kpis._recon_meta_rows(_fleet(sim_end_source=src)) == []
+    # no RELOCATE time at all: nothing was mis-booked, no flag
+    assert build_kpis._recon_meta_rows(_fleet(homing_start_s=None)) == []
+    # homing start known: the split is real
+    assert build_kpis._recon_meta_rows(_fleet(rebalance_s=600.0, homing_s=300.0,
+                                              homing_start_s=72000.0)) == []
+
+
+def _write_events(d, extra):
+    """Rewrite MINI.output_events.xml.gz with the fixture's events plus `extra` lines."""
+    src = gzip.open(MINI_EVENTS_FIX / "MINI.output_events.xml.gz", "rt",
+                    encoding="utf-8").read()
+    src = src.replace("</events>", "".join(e + "\n" for e in extra) + "</events>")
+    with gzip.open(d / "MINI.output_events.xml.gz", "wt", encoding="utf-8") as f:
+        f.write(src)
+
+
+_RELOCATE_AND_OPEN = [
+    '<event time="21000.0" type="dvrpTaskStarted" dvrpVehicle="drt_veh_1" taskType="RELOCATE"/>',
+    '<event time="22000.0" type="dvrpTaskEnded" dvrpVehicle="drt_veh_1" taskType="RELOCATE"/>',
+    '<event time="26000.0" type="dvrpTaskStarted" dvrpVehicle="drt_veh_1" taskType="STAY"/>',
+]
+
+
+def _meta_lines(out):
+    rows = [ln.split(";") for ln in
+            (out / "kpis_long.csv").read_text(encoding="utf-8").splitlines()[1:]]
+    return {r[5]: r for r in rows if r[4] == "meta"}
+
+
+def test_build_publishes_the_reconstruction_fallbacks_as_meta_rows(tmp_path):
+    d = _make_mini_events_run(tmp_path)
+    _write_events(d, _RELOCATE_AND_OPEN)
+
+    m = _meta_lines(build(d, no_events=False, out_dir=tmp_path / "out"))
+
+    assert m["homing_split_unavailable"][6] == "1", m.keys()
+    assert m["sim_end_source"][8].startswith("events_file"), m["sim_end_source"]
+    assert m["open_tasks_closed"][6] == "1"
+
+
+def test_build_has_no_fallback_rows_when_run_metadata_carries_both_times(tmp_path):
+    d = _make_mini_events_run(tmp_path)
+    _write_events(d, _RELOCATE_AND_OPEN)
+    meta = json.loads((d / "run_metadata.json").read_text(encoding="utf-8"))
+    meta.update({"homing_start_s": 72000, "sim_end_s": 30000})
+    (d / "run_metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+
+    m = _meta_lines(build(d, no_events=False, out_dir=tmp_path / "out"))
+
+    assert "homing_split_unavailable" not in m
+    assert "sim_end_source" not in m
+    # the open STAY task is still closed at the sim end: counted, from run_metadata's end
+    assert m["open_tasks_closed"][6] == "1"

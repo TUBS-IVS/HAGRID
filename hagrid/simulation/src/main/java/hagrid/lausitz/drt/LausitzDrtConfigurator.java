@@ -54,7 +54,7 @@ public final class LausitzDrtConfigurator {
     private static final double DRT_INTERMODAL_SEARCH_EXT_M = 1_000.0;
 
     /** Stop attribute set by {@code PrepareTransitSchedule.tagIntermodalStops}. */
-    static final String DRT_ACCESS_ATTR = "allowDrtAccessEgress";
+    public static final String DRT_ACCESS_ATTR = "allowDrtAccessEgress";
 
     private LausitzDrtConfigurator() {}
 
@@ -73,14 +73,15 @@ public final class LausitzDrtConfigurator {
      * @param outputDir        MATSim output directory
      * @param runId            run id
      * @param lastIteration    last MATSim iteration
+     * @param drtThreads       {@code DrtConfigGroup.numberOfThreads}
      * @return a {@link Config} ready for {@code ScenarioUtils.createScenario}
      */
     public static Config build(String baseConfigPath, String drtNetworkFile, String plansFile,
                                String serviceAreaShp, String fleetFile,
-                               String outputDir, String runId, int lastIteration) {
+                               String outputDir, String runId, int lastIteration, int drtThreads) {
         return build(baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile,
                 /*railScheduleFile*/ null, /*railTransitVehiclesFile*/ null, /*vehicleTypesFile*/ null,
-                outputDir, runId, lastIteration);
+                outputDir, runId, lastIteration, drtThreads);
     }
 
     /**
@@ -106,12 +107,34 @@ public final class LausitzDrtConfigurator {
      * @param outputDir              MATSim output directory
      * @param runId                  run id
      * @param lastIteration          last MATSim iteration
+     * @param drtThreads             {@code DrtConfigGroup.numberOfThreads}
      * @return a {@link Config} ready for {@code ScenarioUtils.createScenario}
      */
     public static Config build(String baseConfigPath, String drtNetworkFile, String plansFile,
                                String serviceAreaShp, String fleetFile,
                                String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
-                               String outputDir, String runId, int lastIteration) {
+                               String outputDir, String runId, int lastIteration, int drtThreads) {
+        return build(baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile, railScheduleFile,
+                railTransitVehiclesFile, vehicleTypesFile, outputDir, runId, lastIteration, drtThreads, false);
+    }
+
+    /**
+     * As the 12-arg overload, plus the runner key {@code drtOff} (spec 2026-11-17 section 4.11, Teilplan C task
+     * C9). On: step 7 composes only the non-DRT half ({@link DrtConfigComposer#composeConfigWithoutDrt}: no
+     * dvrp group, no DRT mode, drt not in mode choice; qsim and scoring as with DRT) and step 8 adds the walk
+     * intermodality without the DRT feeder. Everything else (IO, transit, fares, vehicles, activities, ride
+     * scoring) is the same code path as with DRT. Off: the 12-arg overload exactly.
+     *
+     * @param fleetFile must be null or blank with {@code drtOff}
+     */
+    public static Config build(String baseConfigPath, String drtNetworkFile, String plansFile,
+                               String serviceAreaShp, String fleetFile,
+                               String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
+                               String outputDir, String runId, int lastIteration, int drtThreads,
+                               boolean drtOff) {
+        if (drtOff && fleetFile != null && !fleetFile.isBlank()) {
+            throw new IllegalArgumentException("drtOff: a run without DRT takes no fleet file, got " + fleetFile);
+        }
 
         // 1) Load the native config. loadConfig only PARSES — it never fetches the
         //    remote SVN file refs (verified in the spike).
@@ -242,14 +265,19 @@ public final class LausitzDrtConfigurator {
         RideScoringParamsFromCarParams.setRideScoringParamsBasedOnCarParams(
                 config.scoring(), RIDE_SCORING_FACTOR);
 
-        // 7) Compose the full-DVRP DRT (full sim + fleet + serviceAreaBased + drt scoring/subtour/leg).
-        DrtConfigComposer.composeConfig(config, serviceAreaShp, fleetFile);
+        // 7) Compose the full-DVRP DRT (full sim + fleet + serviceAreaBased + drt scoring/subtour/leg); drtOff:
+        //    only its qsim and scoring half, no DRT.
+        if (drtOff) {
+            DrtConfigComposer.composeConfigWithoutDrt(config);
+        } else {
+            DrtConfigComposer.composeConfig(config, serviceAreaShp, fleetFile, drtThreads);
+        }
 
-        // 8) Intermodality: SwissRailRaptor walk + drt access/egress to rail stops (rail-on only).
+        // 8) Intermodality: SwissRailRaptor walk + drt access/egress to rail stops (rail-on only); drtOff: walk only.
         if (railEnabled) {
             // Must run AFTER DrtConfigComposer.composeConfig above: configureRailIntermodality reads
             // MultiModeDrtConfigGroup.getModalElements() to set maxWalkDistance on the DRT constraints set.
-            configureRailIntermodality(config);
+            configureRailIntermodality(config, !drtOff);
         }
 
         return config;
@@ -261,6 +289,16 @@ public final class LausitzDrtConfigurator {
     /** VVO Tarifzone 20 (Hoyerswerda) fare shapefile, relative to the config directory. */
     private static final String VVO_FARE_ZONE_SHP =
             "./vvo_tarifzone20/v2.0_vvo_tarifzone20_hoyerswerda_utm32n.shp";
+
+    /**
+     * Where the fare composition's VVO zone shapefile lies for a given base config: MATSim
+     * resolves the relative {@link #VVO_FARE_ZONE_SHP} against the config file's directory.
+     * Used by the start-up input check (DOC-02), so the check and the fare config cannot name
+     * two different files.
+     */
+    public static java.nio.file.Path fareZoneShapefile(java.nio.file.Path baseConfigPath) {
+        return baseConfigPath.toAbsolutePath().getParent().resolve(VVO_FARE_ZONE_SHP).normalize();
+    }
 
     /**
      * Replicates the native {@code LausitzScenario.prepareConfig} fare block: trips inside VVO
@@ -308,8 +346,11 @@ public final class LausitzDrtConfigurator {
      * couples DRT {@code maxWalkDistance} to the transit router search radius so DRT acts as a
      * proper rail feeder (mirrors {@code DrtAndIntermodalityOptions.configureDrtConfig} lines
      * 140–158 verbatim).</p>
+     *
+     * @param drtFeeder false ({@code drtOff}): the walk intermodality only - no drt access/egress set, no
+     *                  DRT constraint set to couple (the stops stay tagged, no mode reads the tag)
      */
-    private static void configureRailIntermodality(Config config) {
+    private static void configureRailIntermodality(Config config, boolean drtFeeder) {
         ch.sbb.matsim.config.SwissRailRaptorConfigGroup srr =
                 ConfigUtils.addOrGetModule(config, ch.sbb.matsim.config.SwissRailRaptorConfigGroup.class);
 
@@ -317,6 +358,9 @@ public final class LausitzDrtConfigurator {
         // + CalcLeastCostModePerStop + a walk access/egress param). Idempotent if already set.
         if (!srr.isUseIntermodalAccessEgress()) {
             org.matsim.run.scenarios.LausitzScenario.setExplicitIntermodalityParamsForWalkToPt(srr);
+        }
+        if (!drtFeeder) {
+            return;
         }
 
         // Add drt as an intermodal access/egress mode, gated to tagged stops.
@@ -334,7 +378,10 @@ public final class LausitzDrtConfigurator {
             srr.addIntermodalAccessEgress(drtParam);
         }
 
-        // Native couples DRT maxWalkDistance to the transit search radius (drt is a pt feeder).
+        // Native couples DRT maxWalkDistance to the transit search radius (drt is a pt feeder). That stays
+        // the drtStops=door state (today, passengers and parcels share this radius); with drtStops=virtual,
+        // DrtConfigComposer.applyDrtStops replaces it by drtPaxMaxWalkM afterwards (spec 4.3/4.7: the
+        // passenger radius is no longer the transit search radius, parcels have none at all).
         double searchRadius = ConfigUtils.addOrGetModule(
                 config, org.matsim.pt.config.TransitRouterConfigGroup.class).getSearchRadius();
         for (org.matsim.contrib.drt.run.DrtConfigGroup drt :

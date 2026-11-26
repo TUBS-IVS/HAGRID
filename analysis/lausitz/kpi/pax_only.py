@@ -99,6 +99,17 @@ UNCORRECTABLE = (
     # here so it is reported as still-mixed whenever that derivation's
     # groupSize-1 precondition does not hold on a given run.
     "drt_passengers",
+    # Lausitz v2 C10a: the operating-window split of the stock rejections
+    # (drt_service_window_stats counts every drt request, parcels included).
+    "drt_rejections_outside_window",
+    "drt_rejections_excl_window",
+    "drt_rejection_rate_excl_window",
+    # C10a fix round 1: final-iteration twins of the stock drt_customer_stats rows
+    "drt_rides_final_iteration",
+    "drt_rejections_final_iteration",
+    "drt_rejection_rate_final_iteration",
+    "wait_mean_final_iteration",
+    "wait_median_final_iteration",
 )
 
 #: Name of the meta provenance row `apply_overrides` appends when any pax-only
@@ -145,7 +156,12 @@ def _derive_drt_passengers(rows, first_by_name):
         "value": pax_rides["value"],
         "unit": stock_pax["unit"],
         "source": "derived: = drt_rides_pax_only (rides == rides_pax, groupSize 1)",
+        # the value is drt_rides_pax_only's (legs CSV of the last iteration), whatever name it
+        # ends up under (C10a: coverage travels with the value, not with the name)
+        "coverage": pax_rides.get("coverage") or "final_iteration",
     }
+    if pax_rides.get("coverage_window") is not None:
+        derived["coverage_window"] = pax_rides["coverage_window"]
     rows.append(derived)
     first_by_name[derived["kpi_name"]] = derived
 

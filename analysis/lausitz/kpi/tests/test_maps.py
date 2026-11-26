@@ -453,3 +453,111 @@ def test_lmd_stays_empty_dict_when_fev_not_supplied(tmp_path):
                                 carriers=carriers, excluded=set())
 
     assert data["lmd"] == {}
+
+
+# --- A17 (audit RND-02): metric Douglas-Peucker, turnarounds stay visible ---
+
+def _geo_from_metric(nodes):
+    """{link_id: LinkGeo} for a chain of EPSG:25832 node coordinates, built the
+    way load_link_geometry does it (WGS84, 5 decimals), plus the link-id path."""
+    link_geo, path = {}, []
+    for i in range(len(nodes) - 1):
+        (fx, fy), (tx, ty) = nodes[i], nodes[i + 1]
+        flon, flat = geometry.TF.transform(fx, fy)
+        tlon, tlat = geometry.TF.transform(tx, ty)
+        link_geo["k%d" % i] = geometry.LinkGeo(
+            round(flon, 5), round(flat, 5), round(tlon, 5), round(tlat, 5),
+            ((tx - fx) ** 2 + (ty - fy) ** 2) ** 0.5)
+        path.append(("k%d" % i, 0))
+    return link_geo, path
+
+
+def _metric_run(nodes):
+    link_geo, path = _geo_from_metric(nodes)
+    runs = maps._polyline_runs(path, link_geo)
+    assert len(runs) == 1
+    return runs[0]
+
+
+def test_map_line_out_and_back_keeps_the_turnaround():
+    """A dead-end spur driven there and back on the same street: both ends of
+    the polyline are the same point, so a naive collinearity drop collapses the
+    whole spur to a dot. The far point (the turnaround) must stay."""
+    x0, y0 = 460000.0, 5700000.0
+    nodes = [(x0, y0), (x0 + 400, y0), (x0 + 800, y0),
+             (x0 + 400, y0), (x0, y0)]
+    run = _metric_run(nodes)
+    far_lat, far_lon = (round(v, 5) for v in
+                        reversed(geometry.TF.transform(x0 + 800, y0)))
+    assert [far_lat, far_lon] in run
+    assert len(run) == 3                     # start, turnaround, back at start
+
+
+def test_map_line_keeps_a_right_angle_between_50_m_links():
+    x0, y0 = 460000.0, 5700000.0
+    run = _metric_run([(x0, y0), (x0 + 50, y0), (x0 + 50, y0 + 50)])
+    assert len(run) == 3
+
+
+def test_map_line_drops_a_sub_tolerance_wiggle_and_collinear_points():
+    x0, y0 = 460000.0, 5700000.0
+    nodes = [(x0 + 100 * i, y0 + (2.0 if i % 2 else 0.0)) for i in range(11)]
+    run = _metric_run(nodes)                 # 2 m wiggle < 5 m tolerance
+    assert len(run) == 2
+
+
+def test_map_simplification_keeps_boards_within_the_size_budget():
+    """A dense street polyline (a point every 20 m, 1 m lateral noise, 20 km)
+    must collapse to a small fraction; a regression to the old 1e-5-degree
+    (~1 m) tolerance keeps nearly every point."""
+    import random
+    rnd = random.Random(7)
+    x0, y0 = 460000.0, 5700000.0
+    nodes = [(x0 + 20.0 * i, y0 + rnd.uniform(-1.0, 1.0)) for i in range(1000)]
+    run = _metric_run(nodes)
+    assert len(run) < 50
+    assert len(json.dumps(run)) < 3000
+
+
+def test_simplify_latlon_m_rejects_swapped_lat_lon():
+    import pytest
+    pts = [(14.2, 51.4), (14.3, 51.5), (14.4, 51.4)]       # (lon, lat) by mistake
+    with pytest.raises(ValueError):
+        geometry.simplify_latlon_m(pts)
+
+
+def test_simplify_latlon_m_rejects_metric_coordinates():
+    import pytest
+    pts = [(5700000.0, 460000.0), (5700050.0, 460050.0), (5700100.0, 460000.0)]
+    with pytest.raises(ValueError):
+        geometry.simplify_latlon_m(pts)
+
+
+# ------------------------------------------------- H2: fail fast on a missing column
+
+def test_legs_csv_without_vehicle_id_names_column_and_file(tmp_path):
+    """Without vehicleId every vehicle silently lost its stop badges."""
+    import pytest
+    from parse_checks import MissingColumnError
+    header = LEGS_HEADER.replace("vehicleId;", "")
+    rows = [r.replace("drt_veh_1;", "") for r in LEGS_ROWS]
+    run = _make_run(tmp_path, legs_csv=header + "".join(rows))
+    with pytest.raises(MissingColumnError) as exc:
+        maps.build_map_data(run, "MINI")
+    assert "'vehicleId'" in str(exc.value)
+    assert "MINI.output_drt_legs_drt.csv" in str(exc.value)
+
+
+def test_depots_csv_without_x_names_column_and_file(tmp_path):
+    """A depots file without a coordinate column used to drop the layer with a print."""
+    import pytest
+    from parse_checks import MissingColumnError
+    run = tmp_path / "runs" / "hagrid-output" / "MINI_run"
+    run.mkdir(parents=True)
+    hubs_dir = run.parent.parent / "input" / "lausitz" / "hubs"
+    hubs_dir.mkdir(parents=True)
+    (hubs_dir / "lmd-depots.csv").write_text("provider;y\ndhl;5705000\n", encoding="utf-8")
+    with pytest.raises(MissingColumnError) as exc:
+        maps.build_map_data(run, "MINI")
+    assert "'x'" in str(exc.value)
+    assert "lmd-depots.csv" in str(exc.value)

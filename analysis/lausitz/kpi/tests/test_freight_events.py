@@ -167,3 +167,19 @@ def test_active_vehicles_sum_overlaps_on_one_absolute_grid():
     assert out[8.0] == 1                         # 08:00: b has not left yet
     assert max(out.values()) == 2
     assert all(abs(h * 12 - round(h * 12)) < 1e-4 for h in out)  # absolute grid only
+
+
+# ------------------------------------------------- H2: fail fast on a missing attribute
+
+def test_actstart_without_acttype_names_attribute_and_file(tmp_path):
+    """An activity line without actType used to fall through every branch: the service
+    start (and with it the parcel) vanished from the hourly series without a trace."""
+    import pytest
+    from parse_checks import MissingColumnError
+    cache = tmp_path / "broken.freight_events_filtered.txt"
+    cache.write_text('<event time="28800.0" type="actstart" person="freight_dhl_veh_v0_1" '
+                     'link="l1" />\n', encoding="utf-8")
+    with pytest.raises(MissingColumnError) as exc:
+        parse_freight_cache(cache)
+    assert "'actType'" in str(exc.value)
+    assert "broken.freight_events_filtered.txt" in str(exc.value)

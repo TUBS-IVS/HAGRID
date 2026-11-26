@@ -118,8 +118,14 @@ public final class DrtE2eFixtures {
     // -------------------------------------------------------------------------
 
     public static void writeSquareShapefile(Path shpPath, double size) throws Exception {
-        double[] xs = {0, size, size, 0, 0};
-        double[] ys = {0, 0, size, size, 0};
+        writeRectangleShapefile(shpPath, 0.0, 0.0, size, size);
+    }
+
+    /** One axis-parallel rectangle {@code [x0, x1] x [y0, y1]}; {@link #writeSquareShapefile} is the case at the origin. */
+    public static void writeRectangleShapefile(Path shpPath, double x0, double y0, double x1, double y1)
+            throws Exception {
+        double[] xs = {x0, x1, x1, x0, x0};
+        double[] ys = {y0, y0, y1, y1, y0};
         int numPoints = xs.length;
 
         int contentBytes = 4 + (4 * 8) + 4 + 4 + 4 + numPoints * 16;
@@ -133,18 +139,18 @@ public final class DrtE2eFixtures {
         shp.writeInt(fileLength16);
         writeIntLE(shp, 1000);
         writeIntLE(shp, 5);
-        writeDoubleLE(shp, 0.0);
-        writeDoubleLE(shp, 0.0);
-        writeDoubleLE(shp, size);
-        writeDoubleLE(shp, size);
+        writeDoubleLE(shp, x0);
+        writeDoubleLE(shp, y0);
+        writeDoubleLE(shp, x1);
+        writeDoubleLE(shp, y1);
         for (int i = 0; i < 4; i++) writeDoubleLE(shp, 0.0);
         shp.writeInt(1);
         shp.writeInt(recContentLen16);
         writeIntLE(shp, 5);
-        writeDoubleLE(shp, 0.0);
-        writeDoubleLE(shp, 0.0);
-        writeDoubleLE(shp, size);
-        writeDoubleLE(shp, size);
+        writeDoubleLE(shp, x0);
+        writeDoubleLE(shp, y0);
+        writeDoubleLE(shp, x1);
+        writeDoubleLE(shp, y1);
         writeIntLE(shp, 1);
         writeIntLE(shp, numPoints);
         writeIntLE(shp, 0);
@@ -164,8 +170,8 @@ public final class DrtE2eFixtures {
         shx.writeInt(shxFileLen16);
         writeIntLE(shx, 1000);
         writeIntLE(shx, 5);
-        writeDoubleLE(shx, 0.0); writeDoubleLE(shx, 0.0);
-        writeDoubleLE(shx, size); writeDoubleLE(shx, size);
+        writeDoubleLE(shx, x0); writeDoubleLE(shx, y0);
+        writeDoubleLE(shx, x1); writeDoubleLE(shx, y1);
         for (int i = 0; i < 4; i++) writeDoubleLE(shx, 0.0);
         shx.writeInt(offsetWords);
         shx.writeInt(recContentLen16);

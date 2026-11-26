@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.util.concurrent.TimeUnit;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,6 +14,10 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import hagrid.core.simulation.HAGRIDSimulationConfig;
+import hagrid.core.HagridPaths;
+import hagrid.lausitz.drt.DrtConfigComposer;
+import hagrid.lausitz.drt.ServiceWindow;
+import hagrid.lausitz.freight.JarFingerprint;
 import hagrid.lausitz.freight.JspritCacheResult;
 import hagrid.lausitz.modular.Modular;
 
@@ -55,6 +60,19 @@ public final class RunMetadataWriter {
      */
     public static Path write(HAGRIDSimulationConfig cfg, Path targetDir, JspritCacheResult jspritCache)
             throws IOException {
+        return write(cfg, targetDir, jspritCache, null, null);
+    }
+
+    /**
+     * As above, plus the run's own clock.
+     *
+     * @param startedAt when the run began (remembered by the runner before any work, written here at
+     *                  the end); {@code null} = unknown, serialized as JSON null
+     * @param simEndS   QSim clock at the end of the last iteration's mobsim ({@link SimEndRecorder});
+     *                  {@code null} when no recorder was installed (LMD baseline, Hannover)
+     */
+    public static Path write(HAGRIDSimulationConfig cfg, Path targetDir, JspritCacheResult jspritCache,
+                             LocalDateTime startedAt, Double simEndS) throws IOException {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("run_id", cfg.getRunId());
         m.put("run_dir_name", targetDir.getFileName().toString());
@@ -66,12 +84,70 @@ public final class RunMetadataWriter {
         m.put("matsim_iterations", cfg.getMaxIterations());
         m.put("jsprit_iterations", cfg.getJspritIterations());
         m.put("fleet_size", cfg.isDrtScenario() ? cfg.getFleetSize() : null);
+        // drtOff (spec 2026-11-17 section 4.11, Teilplan C task C9): the control run without DRT. Every key that
+        // describes the DRT fleet, its optimiser or its fares is null there (`drt` below), so a value never
+        // suggests an effect it did not have; fleet_size stays (0 is what the run had).
+        m.put("drt_off", cfg.isDrtScenario() ? cfg.isDrtOff() : null);
+        boolean drt = cfg.isDrtScenario() && !cfg.isDrtOff();
+        m.put("drt_threads", drt ? cfg.getDrtThreads() : null);
+        // Model-fidelity switches DRT-02/DRT-03/DRT-04 act on the passenger population of the DRT
+        // concepts only (parseScenario rejects them elsewhere); null on any other concept, so a
+        // programmatic config can never record "true" for a switch that had no effect. Plus the
+        // native reference income the run actually used (null when off or not computed).
+        m.put("income_dependent_money", cfg.isDrtScenario() ? cfg.isIncomeDependentMoney() : null);
+        m.put("income_reference", cfg.getIncomeReference());
+        m.put("ride_congested", cfg.isDrtScenario() ? cfg.isRideCongested() : null);
+        m.put("access_egress_native", cfg.isDrtScenario() ? cfg.isAccessEgressNative() : null);
+        m.put("pt_bus", cfg.isDrtScenario() ? cfg.isPtBus() : null);
+        // Lausitz v2 fares (spec 2026-11-17 section 4.2, KPI-04); the surcharge only where tariff B
+        // charged it, so a value never suggests an effect it did not have.
+        m.put("drt_fare", drt ? cfg.getDrtFare() : null);
+        m.put("drt_fare_b_surcharge_eur",
+                drt && cfg.getDrtFare().equals("B") ? cfg.getDrtFareBSurchargeEur() : null);
+        m.put("drt_asc_offset", drt ? cfg.getDrtAscOffset() : null);
+        m.put("parcel_fare_exempt", drt ? cfg.isParcelFareExempt() : null);
+        // passenger stop times (spec 2026-11-17 section 4.4): legacy = 60 s, harmann = 28/18 s
+        m.put("pax_stop_times", drt ? cfg.getPaxStopTimes() : null);
+        // passenger detour limit (spec 2026-11-17 section 4.12): 0 = off; parcels keep the default set
+        m.put("drt_max_detour_alpha", drt ? cfg.getDrtMaxDetourAlpha() : null);
+        m.put("drt_max_absolute_detour_s", drt ? cfg.getDrtMaxAbsoluteDetourS() : null);
+        // passenger pickup-delay bound: null when off (+Infinity, not valid JSON) or non-DRT
+        m.put("drt_max_pickup_delay_s", drt && Double.isFinite(cfg.getDrtMaxPickupDelayS())
+                ? cfg.getDrtMaxPickupDelayS() : null);
+        // stops (spec 2026-11-17 sections 4.3, 4.7): door (default) / virtual; the passenger router radius
+        // only with virtual (with door it is the native maxWalkDistance of today, null here)
+        m.put("drt_stops", drt ? cfg.getDrtStops() : null);
+        m.put("drt_pax_max_walk_m", drt && Double.isFinite(cfg.getDrtPaxMaxWalkM())
+                ? cfg.getDrtPaxMaxWalkM() : null);
+        // background traffic (spec 2026-11-17 section 4.10, Teilplan C task C3): the C2 output directory and
+        // what the run loaded from it (SHA-256 of the change-event file, bg_version); null when off or non-DRT
+        boolean bg = cfg.isDrtScenario() && cfg.isBackgroundTrafficOn();
+        m.put("background_traffic", bg
+                ? java.nio.file.Path.of(cfg.getBackgroundTraffic()).toAbsolutePath().normalize().toString() : null);
+        m.put("background_traffic_nce_sha256", bg ? cfg.getBackgroundTrafficNceSha256() : null);
+        m.put("background_traffic_bg_version", bg ? cfg.getBackgroundTrafficBgVersion() : null);
+        // QSim freeze links (Teilplan C task C10b): true/false on DRT, null elsewhere; with the switch on the rule the
+        // run checked its network against and the number of links the preparation lengthened (null when off)
+        m.put("fix_freeze_links", cfg.isDrtScenario() ? cfg.isFixFreezeLinks() : null);
+        boolean freeze = cfg.isDrtScenario() && cfg.isFixFreezeLinks();
+        m.put("freeze_links_rule", freeze ? cfg.getFreezeLinksRule() : null);
+        m.put("freeze_links_patched", freeze ? cfg.getFreezeLinksPatched() : null);
+        // Rebalancing zones for depots outside the service area (task B8b): true/false on a DRT run with a fleet,
+        // null elsewhere (LMD baseline, Hannover, drtOff)
+        m.put("rebalancing_depot_zones", drt ? cfg.isRebalancingDepotZones() : null);
+        // Ride-time cap for passengers already in the schedule (task DC): true/false on a DRT run with a fleet, null
+        // elsewhere (LMD baseline, Hannover, drtOff)
+        m.put("drt_enforce_ride_cap", drt ? cfg.isDrtEnforceRideCap() : null);
         m.put("drt_with_freight", cfg.isDrtWithFreight());
         // I2/M5: chiThreshold/noParcels define the DRT_SHAREDUSE sweep point but are NOT part
         // of the runId — persisting them here is the only machine-readable binding between a
         // finished run directory and its sweep coordinates (harmless defaults otherwise).
         m.put("chi_threshold", cfg.getChiThreshold());
         m.put("no_parcels", cfg.isNoParcels());
+        // 1c chi-gate form and depot loading (spec 2026-11-17 section 4.13 SU-01, SU-03): legs/parallel =
+        // the state before the keys; written for every scenario like chi_threshold (defaults elsewhere)
+        m.put("chi_gate_form", cfg.getChiGateForm());
+        m.put("depot_loading", cfg.getDepotLoading());
         // F3: the MATSim seed is a runner key (error-band replicates differ ONLY in it and
         // the tag) — persisting it lets sweep/error-band assembly bind replicates to seeds.
         m.put("matsim_seed", cfg.getSeed());
@@ -97,6 +173,9 @@ public final class RunMetadataWriter {
         m.put("budget_smoothing", cfg.getBudgetSmoothing());
         m.put("budget_headroom", cfg.getBudgetHeadroom());
         m.put("budget_urgency_lead_s", cfg.getBudgetUrgencyLeadS());
+        // 1d candidate and expiry rule (spec 2026-11-17 section 4.8/10, audit MOD-01, Teilplan B task
+        // B10): legacy = the state before the key; under v2 chain_ratio_* is core / core bound.
+        m.put("modular_dispatch", cfg.getModularDispatch());
         // Where this run's preprocessing artefacts and inputs live (spec 2026-11-03 section 3.2):
         // HAGRID_OUTPUT_ROOT moves only the MATSim tree, so the KPI layer's old sibling lookup
         // (<run_dir>/../../hagrid-output, <run_dir>/../../input) misses under an override root.
@@ -107,8 +186,63 @@ public final class RunMetadataWriter {
         m.put("jsprit_cache", jspritCache == null ? "not_applicable" : jspritCache.status().wireName());
         m.put("jsprit_cache_key", jspritCache == null ? null : jspritCache.key());
         m.put("jsprit_cache_source_run", jspritCache == null ? null : jspritCache.sourceRun());
-        m.put("created", LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
+        // Homing timing (spec 2026-11-17 section 4.9, audit DRT-10): the same constants the
+        // simulation setup uses (DrtConfigComposer), so the metadata cannot drift from the run.
+        // Only DRT runs install the return-to-depot rebalancing; null elsewhere.
+        // With the DRT operating window (spec 7.2) the run's window: off = ServiceWindow.OFF (the values
+        // above), on = rebuilt from the bounds the runner resolved (null if it never did).
+        ServiceWindow.Bounds bounds = drt && cfg.isServiceWindowOn() ? cfg.getServiceWindowBounds() : null;
+        ServiceWindow window = !drt ? null
+                : !cfg.isServiceWindowOn() ? ServiceWindow.OFF
+                : bounds == null ? null
+                : ServiceWindow.of(cfg, bounds.maxJourneyBoundS(), bounds.returnReserveS());
+        m.put("drt_request_open_s", drt ? cfg.getDrtRequestOpenS() : null);
+        m.put("drt_last_pickup_s", drt ? cfg.getDrtLastPickupS() : null);
+        m.put("drt_max_journey_bound_s", bounds == null ? null : bounds.maxJourneyBoundS());
+        m.put("drt_return_reserve_s", bounds == null ? null : bounds.returnReserveS());
+        m.put("homing_start_s", window == null ? null : window.homingStart());
+        m.put("service_end_s", window == null ? null : window.vehicleServiceEnd());
+        m.put("rebalancing_interval_s", drt ? DrtConfigComposer.REBALANCE_INTERVAL_S : null);
+        m.put("sim_end_s", simEndS);
+        m.put("code_commit", gitHead(new HagridPaths().getPipelineRoot()));
+        m.put("jar_sha256", JarFingerprint.ofRunningCode().orElse("none"));
+        String finishedAt = LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+        m.put("started_at", startedAt == null ? null : startedAt.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
+        m.put("finished_at", finishedAt);
+        m.put("created", finishedAt); // alias of finished_at: old readers keep working
         return writeMap(m, targetDir);
+    }
+
+    /**
+     * {@code git rev-parse HEAD} in {@code root}, or {@code "unknown"} on ANY failure (no git, not a
+     * repository, non-zero exit, timeout, odd output). Never throws: provenance must not abort a run.
+     */
+    static String gitHead(Path root) {
+        Process p = null;
+        try {
+            p = new ProcessBuilder("git", "rev-parse", "HEAD")
+                    .directory(root.toFile())
+                    .redirectErrorStream(true)
+                    .start();
+            p.getOutputStream().close();
+            // wait first, read after: the output is one line (far below the pipe buffer), and a
+            // blocking read before the wait would defeat the timeout on a hung git
+            if (!p.waitFor(10, TimeUnit.SECONDS)) {
+                return "unknown";
+            }
+            byte[] out = p.getInputStream().readNBytes(256);
+            String sha = new String(out, StandardCharsets.UTF_8).trim();
+            return p.exitValue() == 0 && sha.matches("[0-9a-f]{40}") ? sha : "unknown";
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return "unknown";
+        } finally {
+            if (p != null) {
+                p.destroyForcibly();
+            }
+        }
     }
 
     /**

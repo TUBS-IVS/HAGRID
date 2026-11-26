@@ -106,26 +106,49 @@ verteilt — einzeln gelesen wirkt jede harmloser als sie ist.
 
 ## C · SOS-Layer (Planetary Boundaries)
 
-### `[ ]` C-1 Grenzbudget beschaffen
+### `[x]` C-1 Grenzbudget beschaffen
 
-- **Daten fehlen:** globales Jahresbudget der Climate Boundary, zitierfähig. Literatur steht
-  in METHODS-LOG §4.4 (Richardson et al. 2023, Bjørn & Hauschild, Ryberg et al.), die **Zahl**
-  ist nicht im Modell.
+- **Belegt (2026-11-18):** globales Klima-SOS 2,51 Gt CO₂e/a (Petersen et al. 2022, 95 %
+  Wahrscheinlichkeit für 1,5 °C) ÷ Weltbevölkerung (UN WPP 2024) = **0,309 t CO₂e/Kopf/a**,
+  wie im CIRP-LCE-Preprint Sect. 2.4. Die Zahl steht nicht im Modell, sondern im
+  Auswertungspaket (`analysis/lausitz/paper-figures/emissions-sos/data/params.json`, Block
+  `pb`, gitignored).
 
-### `[ ]` C-2 Allokationsprinzip als BAND festlegen
+### `[~]` C-2 Allokationsprinzip als BAND festlegen
 
-- **Daten fehlen:** mindestens drei Prinzipien (pro Kopf / Grandfathering / Wertschöpfung).
-- ⚠️ **Kein Einzelwert.** Die Allokationswahl verschiebt das Ergebnis um Größenordnungen
-  (§4.4). Ein einzelner Wert wäre derselbe Fehler wie das verworfene 250-km-Einzelgate.
+- **Mechanik fertig (2026-11-18, Audit EMI-03):** `pb.principles` in `params.json` führt je
+  Stufe jedes Prinzip mit Eingabe und Quelle; `scripts/pb_band.py` rechnet das Band
+  [min, max] des zugewiesenen SOS-Anteils über alle Kombinationen mit belegter Eingabe
+  (`out/pb_band.csv`, eine Zeile je `pb_budget.csv`-Zeile); das Board zeigt Band, Punkt und
+  Katalog. Nicht belegte Prinzipien werden **nicht geschätzt**, sondern als „nicht belegt"
+  geführt.
+- **Belegt:** Stufe 1 pro Kopf (0,309 t/a) · Passagiere suffizientaristisch 15,61 %
+  (Liang et al. 2026) · Fracht Wertschöpfung 23,15/4.330 Mrd. € = 0,53 % (utilitaristisch,
+  Ryberg et al. 2018). Das ist genau der Preprint-Punkt.
+- **Daten fehlen (5 Eingaben):** Stufe 1 Grandfathering (Ist-Anteil DE/Region an den
+  globalen THG-Emissionen) · Passagiere Wertschöpfung (BWS-Anteil Bus/ÖPNV) · Passagiere
+  Grandfathering (Anteil Bus-THG an DE-THG) · Fracht Grandfathering (Anteil KEP-Last-Mile-THG
+  an DE-THG) · Fracht suffizientaristisch (Liang et al. 2026 deckt nur Personenmobilität).
+- ⚠️ **Das Band ist heute ein Punkt** (eine belegte Kombination). Die Allokationswahl
+  verschiebt das Ergebnis um Größenordnungen (§4.4); die Bandbreite ist erst bekannt, wenn die
+  fehlenden Eingaben mit Quelle vorliegen. Kein Einzelwert als Ergebnis über Prinzipien hinweg.
 
-### `[ ]` C-3 Tagestyp-Hochrechnung entscheiden
+### `[x]` C-3 Tagestyp-Hochrechnung entscheiden
 
-- **Was:** der Lauf ist **ein** Werktag (13.05.2025). ×365 wäre falsch.
-- **Daten fehlen:** Werktag/Wochenende-Faktor für Pax und Paketaufkommen, oder die
-  Entscheidung, alles als „Werktagsäquivalent" zu etikettieren.
+- **Entschieden (Spec EMI-03, 2026-11-18):** keine Hochrechnung ×365; der Vergleich heißt
+  ausdrücklich **„simulierter Werktag gegen Jahresbudget/365"**, mit der Einschränkung
+  „Jahr/365 ist ein Kalendertag, kein Werktagsäquivalent" auf Board und in `params.json`.
+  Der Maßstab ist damit streng (ein Werktag trägt mehr Verkehr als der Kalendertagsmittelwert).
+- **Alternative offen (Spec §7.5):** Werktag/Wochenende-Faktor für Pax und Pakete, falls
+  später ein Tagestypfaktor gewünscht ist.
 
-### `[ ]` C-4 Layer rechnen
+### `[~]` C-4 Layer rechnen
 
+- **Gerechnet (2026-11-18):** `pb_budget.csv` (Punkt, Preprint-Prinzipien) und
+  `pb_band.csv` (Band) für alle Arme, Flottengrößen und Antriebe — System WTW und CtG, je Funktion
+  (WTW) und Zurechnungsregel; Board-Abschnitt „Allokations-Band". Iso-Punkte WTW Diesel: Baseline f120
+  2,47 · 1c f140 2,50 · 1d f130 2,43 (= Fig. 3 des Preprints). Offen bleibt nur die Breite
+  des Bandes (→ C-2).
 - **Vorhanden:** 100-%-Stichprobe (`flowCapacityFactor` = `storageCapacityFactor` = 1,0,
   geprüft — **keine Hochskalierung nötig**) · 41.874 Personen im Szenario · absolute
   Tageswerte je Arm · fertiger BEV-Arm · dokumentierte WTW-Systemgrenze (§1.4).

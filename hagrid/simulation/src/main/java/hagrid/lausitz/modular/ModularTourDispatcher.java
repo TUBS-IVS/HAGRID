@@ -3,6 +3,7 @@ package hagrid.lausitz.modular;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.matsim.api.core.v01.Coord;
+import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.network.Link;
 import org.matsim.api.core.v01.network.Network;
 import org.matsim.contrib.drt.scheduler.DrtScheduleInquiry;
@@ -15,9 +16,11 @@ import org.matsim.core.utils.geometry.CoordUtils;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -75,6 +78,18 @@ import java.util.stream.Collectors;
  * arithmetic, {@link #urgencyOffset} for how an approaching deadline unlocks the reserve, and
  * {@link PassengerLoadProfile} for why the profile is read from the run's own previous iteration
  * rather than from the passenger-only Baseline arm.
+ *
+ * <p><b>{@code modularDispatch=v2} (Teilplan B task B10, spec 2026-11-17 4.8/10, audit MOD-01).</b>
+ * Everything above describes {@link ModularDispatchMode#LEGACY}, the default. Under
+ * {@link ModularDispatchMode#V2} the approach of the candidate is carried separately from the
+ * chain core: candidates are all idle vehicles in order of ROUTED approach, offered to the splicer
+ * one after the other until one fits (fallback vehicle, {@link #dispatchV2}); budget span, booking
+ * and urgency use {@code approach of the candidate + core estimate}; {@link FreightChainProfile}
+ * learns the core from every fully routed result, refusals included; and step 2's expiry uses the
+ * depot lower bound {@link ModularTourScheduler#minimumChainDurationS} instead of
+ * {@link #chainDuration} - the estimate serves the budget only. The legacy "expiry passed, the
+ * splicer refused anyway" gap therefore no longer ends in an expiry while a vehicle at the depot
+ * could still make it; a tick whose candidates all fail leaves the tour pending.
  *
  * <p>The morning surge is accepted, not fixed: with the full delivery-day window every tour's
  * submissionTime falls at ~07:16, the fleet is still fully idle at that hour, and this gate's
@@ -149,16 +164,30 @@ public class ModularTourDispatcher {
     private final int[] projectedFreight = new int[PassengerLoadProfile.BIN_COUNT];
 
     /**
-     * The budget's two dispatch counters ({@code budget_blocked_dispatches} /
-     * {@code budget_overrides_expiry}, Task 6). NEVER null: when the caller supplies none - the
+     * The budget's dispatch counters ({@code budget_blocked_dispatches} per blocked ATTEMPT,
+     * {@code budget_overrides_expiry} and {@code budget_urgency_admits} per successful DISPATCH -
+     * counted only after the splicer accepted, audit MOD-02). The chain-ratio statistic does NOT
+     * live here any more: it sits in {@link ModularChainRatioStats}, bound independently of the
+     * budget (audit MOD-07). NEVER null: when the caller supplies none - the
      * older constructors, i.e. every budget-OFF path - this class allocates a private one, so the
-     * two getters below always have somewhere to read from and the increment sites need no null
+     * getters below always have somewhere to read from and the increment sites need no null
      * check. Storage lives HERE and nowhere else: when the module supplies the controller-scoped
      * singleton, that object IS this field, so the published CSV numbers and the numbers this
      * class's own tests assert cannot be two copies that drift apart. See
      * {@link ModularBudgetStats} for why the crossing works this way at all.
      */
     private final ModularBudgetStats budgetStats;
+
+    /**
+     * Where each dispatch's routed/free-flow-bound chain ratio goes (audit MOD-07). NEVER null,
+     * same convention as {@link #budgetStats}: the older constructors get a private, unpublished
+     * one. Bound in EVERY arm by {@link ModularDispatchModule} - the ratio is not a budget
+     * feature - and only recorded into, never read by a dispatch decision.
+     */
+    private final ModularChainRatioStats chainRatioStats;
+
+    /** Candidate and expiry rule ({@code modularDispatch}), see {@link ModularDispatchMode}. */
+    private final ModularDispatchMode dispatchMode;
 
     /**
      * Simulation time of the previous {@link #dispatch(double)} tick, or NaN before the first.
@@ -270,7 +299,52 @@ public class ModularTourDispatcher {
                                  Fleet fleet, DrtScheduleInquiry scheduleInquiry,
                                  ModularTourScheduler scheduler, Network network,
                                  EventsManager events) {
+        this(mode, tours, idleThreshold, maxConcurrentFreight, windows, profile, headroomShare,
+                budgetStats, null, chainProfile, urgencyLeadS,
+                fleet, scheduleInquiry, scheduler, network, events);
+    }
+
+    /**
+     * The production form: as above, plus the shared chain-ratio statistic the KPI handler
+     * publishes from (audit MOD-07).
+     *
+     * @param chainRatioStats the controller-scoped chain-ratio statistic, or {@code null} for a
+     *                        private, unpublished one.
+     */
+    public ModularTourDispatcher(String mode, List<ModularFreightTour> tours, double idleThreshold,
+                                 int maxConcurrentFreight, List<Modular.DispatchWindow> windows,
+                                 PassengerLoadProfile profile, double headroomShare,
+                                 ModularBudgetStats budgetStats,
+                                 ModularChainRatioStats chainRatioStats,
+                                 FreightChainProfile chainProfile, double urgencyLeadS,
+                                 Fleet fleet, DrtScheduleInquiry scheduleInquiry,
+                                 ModularTourScheduler scheduler, Network network,
+                                 EventsManager events) {
+        this(mode, tours, idleThreshold, maxConcurrentFreight, windows, profile, headroomShare,
+                budgetStats, chainRatioStats, chainProfile, urgencyLeadS, ModularDispatchMode.LEGACY,
+                fleet, scheduleInquiry, scheduler, network, events);
+    }
+
+    /**
+     * The production form since Teilplan B task B10: as above, plus the candidate/expiry rule
+     * ({@code modularDispatch}, see {@link ModularDispatchMode}).
+     *
+     * @param dispatchMode {@link ModularDispatchMode#LEGACY} (the state before the key) or
+     *                     {@link ModularDispatchMode#V2}
+     */
+    public ModularTourDispatcher(String mode, List<ModularFreightTour> tours, double idleThreshold,
+                                 int maxConcurrentFreight, List<Modular.DispatchWindow> windows,
+                                 PassengerLoadProfile profile, double headroomShare,
+                                 ModularBudgetStats budgetStats,
+                                 ModularChainRatioStats chainRatioStats,
+                                 FreightChainProfile chainProfile, double urgencyLeadS,
+                                 ModularDispatchMode dispatchMode,
+                                 Fleet fleet, DrtScheduleInquiry scheduleInquiry,
+                                 ModularTourScheduler scheduler, Network network,
+                                 EventsManager events) {
+        this.dispatchMode = java.util.Objects.requireNonNull(dispatchMode, "dispatchMode");
         this.budgetStats = budgetStats != null ? budgetStats : new ModularBudgetStats();
+        this.chainRatioStats = chainRatioStats != null ? chainRatioStats : new ModularChainRatioStats();
         this.chainProfile = chainProfile;
         if (!(urgencyLeadS > 0.0) || Double.isInfinite(urgencyLeadS)) {
             // Zero would divide by zero in the ramp and, worse, would silently restore the binary
@@ -335,14 +409,19 @@ public class ModularTourDispatcher {
         // C4 envelope: even an immediate dispatch could not finish anymore. Uses the HONEST chain
         // duration and the HONEST cap (plan 2026-09-05) - see chainDuration/deadlineCap for what
         // the previous "2*RETOOLING_S + plannedDuration > latestEnd" left out and what that cost.
+        // modularDispatch=v2 (Teilplan B task B10, spec 4.8/10): the GLOBAL lower bound instead -
+        // the chain from the depot without any approach (minimumChainDurationS). A tour dies only
+        // when even a vehicle standing at the depot right now could not finish it; a tick in which
+        // every current candidate fails merely leaves it pending (a near vehicle can free up next).
+        // The conservative estimate (chainDuration, the learned maximum) feeds the budget only.
         pending.removeIf(t -> {
-            if (now + chainDuration(t) > deadlineCap(t)) {
+            if (now + expiryChain(t) > deadlineCap(t)) {
                 // review Finding 1: `mode` earns its place in the log line here - a multi-mode
                 // DRT run would otherwise emit expiry warnings with no indication of which mode
                 // they came from.
                 LOG.warn("Modular tour {} (mode {}) expired pending at {} (chain {} s, cap {} s,"
                                 + " latestEnd {}).",
-                        t.tourId(), mode, now, chainDuration(t), deadlineCap(t), t.latestEnd());
+                        t.tourId(), mode, now, expiryChain(t), deadlineCap(t), t.latestEnd());
                 events.processEvent(ModularTourEvent.expired(now, t.tourId(), t.totalParcels()));
                 return true;
             }
@@ -371,11 +450,18 @@ public class ModularTourDispatcher {
                 .filter(v -> Modular.hasUnperformedFreightTask(v.getSchedule()))
                 .count();
 
+        if (dispatchMode == ModularDispatchMode.V2) {
+            dispatchV2(now, idle, fleetSize, committed);
+            return;
+        }
+
         Iterator<ModularFreightTour> it = pending.iterator();
         while (it.hasNext() && !idle.isEmpty()
                 && (maxConcurrentFreight <= 0 || committed < maxConcurrentFreight)
                 && (double) idle.size() / fleetSize > idleThreshold) {
             ModularFreightTour tour = it.next();
+            boolean carriedByExpiryOverride = false;
+            boolean carriedByUrgencyRamp = false;
 
             if (profile != null) {
                 double urgency = urgencyOffset(tour, now, fleetSize);
@@ -389,23 +475,13 @@ public class ModularTourDispatcher {
                     budgetStats.recordBlockedDispatch();
                     continue;
                 }
-                // Admitted. Which of the three regimes carried it is what makes the arm
-                // interpretable, so both non-trivial ones are counted (plan §3): a run where
-                // urgencyAdmits is 0 never exercised the ramp, and a run where expiryOverrides is
-                // large is the old theta gate wearing a new name.
+                // Admitted. Which regime carried it is decided HERE (the budget state is the one
+                // the verdict was taken on) but COUNTED only after the splicer accepted (audit
+                // MOD-02): a tour the splicer refuses stays pending and would be counted again on
+                // every tick otherwise.
                 if (urgency > 0.0 && !budgetAdmitsSpan(tour, now, fleetSize, 0.0)) {
-                    if (Double.isInfinite(urgency)) {
-                        budgetStats.recordExpiryOverride();
-                        LOG.warn("Modular tour {} (mode {}) dispatched at {} AGAINST the capacity"
-                                + " budget: its honest deadline ({} s, chain {} s) has passed, so"
-                                + " there is no later opportunity. Expiry beats the budget - an"
-                                + " arm that drops parcels answers no question. Counted in"
-                                + " budget_overrides_expiry.",
-                                tour.tourId(), mode, now, dispatchDeadline(tour),
-                                chainDuration(tour));
-                    } else {
-                        budgetStats.recordUrgencyAdmit();
-                    }
+                    carriedByExpiryOverride = Double.isInfinite(urgency);
+                    carriedByUrgencyRamp = !carriedByExpiryOverride;
                 }
             }
 
@@ -416,6 +492,20 @@ public class ModularTourDispatcher {
                 idle.remove(vehicle);
                 it.remove();
                 committed++;
+                // Counted only now that the splicer accepted (audit MOD-02): both counters are
+                // numbers of DISPATCHES, so tours_dispatched bounds them.
+                if (carriedByExpiryOverride) {
+                    budgetStats.recordExpiryOverride();
+                    LOG.warn("Modular tour {} (mode {}) dispatched at {} AGAINST the capacity"
+                            + " budget: its honest deadline ({} s, chain {} s) has passed, so"
+                            + " there is no later opportunity. Expiry beats the budget - an"
+                            + " arm that drops parcels answers no question. Counted in"
+                            + " budget_overrides_expiry.",
+                            tour.tourId(), mode, now, dispatchDeadline(tour),
+                            chainDuration(tour));
+                } else if (carriedByUrgencyRamp) {
+                    budgetStats.recordUrgencyAdmit();
+                }
                 // Booked AFTER the splicer accepted, never before: a tour the splicer refuses is
                 // not occupying anything, and pre-booking it would let a rejected candidate crowd
                 // out the tours behind it for the rest of the day.
@@ -430,7 +520,7 @@ public class ModularTourDispatcher {
                 if (chainProfile != null) {
                     chainProfile.observe(tour.tourId(), excursion.get().routedDurationS());
                 }
-                budgetStats.recordChainRatio(
+                chainRatioStats.recordChainRatio(
                         excursion.get().routedDurationS() / scheduler.minimumChainDurationS(tour));
                 events.processEvent(ModularTourEvent.dispatched(now, tour.tourId(),
                         vehicle.getId(), tour.totalParcels(),
@@ -457,6 +547,179 @@ public class ModularTourDispatcher {
             }
             // infeasible for the nearest vehicle -> stays pending; expiry (above) is the exit
         }
+    }
+
+    // ------------------------------------------- modularDispatch=v2 (Teilplan B task B10, MOD-01)
+
+    /**
+     * Chain length the expiry sweep holds against {@link #deadlineCap}: under legacy the estimate
+     * {@link #chainDuration}; under {@code modularDispatch=v2} the depot lower bound
+     * {@link ModularTourScheduler#minimumChainDurationS} - the chain from the depot without any
+     * approach, at free flow, which no vehicle can beat.
+     */
+    private double expiryChain(ModularFreightTour tour) {
+        return dispatchMode == ModularDispatchMode.V2
+                ? scheduler.minimumChainDurationS(tour)
+                : chainDuration(tour);
+    }
+
+    /** One idle vehicle, its routed approach to the tour's depot and its own envelope. */
+    private record Candidate(DvrpVehicle vehicle, ModularTourScheduler.Approach approach,
+                             ApproachKey key, double envelope) {}
+
+    /** The approach depends on nothing else: (current link, depot link, departure). */
+    private record ApproachKey(Id<Link> from, Id<Link> depot, double departure) {}
+
+    /**
+     * The gate loop under {@code modularDispatch=v2}. Same while-condition, pending order and
+     * one-SPLICE_REJECTED-per-tour rule as the legacy loop; per tour:
+     * <ol>
+     *   <li>Candidates = every idle vehicle, ordered by ROUTED approach time to the depot link
+     *       (ties: smallest id). The approach is routed once per (link, depot, departure) and tick
+     *       and handed to the splicer, which splices exactly that path.</li>
+     *   <li>Per candidate, in that order: budget on {@code approach_c + core estimate} (span,
+     *       urgency); then {@link ModularTourScheduler#trySchedule}. The first acceptance is
+     *       dispatched in this tick (fallback vehicle); a refusal moves on to the next candidate.
+     *       Every routed result - acceptance or {@link ModularTourScheduler.Rejection#ROUTED} -
+     *       teaches {@link FreightChainProfile} the chain CORE; an early-bound refusal teaches
+     *       nothing.</li>
+     *   <li>Dominance: once a candidate was refused AFTER routing, a later candidate whose own
+     *       envelope is not later is not offered. It reaches the depot no earlier (the list is
+     *       ordered by arrival), so with FIFO travel times its completion is no earlier either -
+     *       exact for an identical arrival (same link), an approximation under DVRP's binned,
+     *       not strictly FIFO travel times. A skipped candidate may be skipped for as long as the
+     *       constellation persists (the tour stays pending, expiry is the depot lower bound); the
+     *       skip is exact under FIFO travel times only. Without it a tour inside its "bound passes, routing fails" window would route its
+     *       whole chain once per idle vehicle and simstep.</li>
+     * </ol>
+     * <p>Counters stay numbers of dispatches (audit MOD-02): override / ramp are counted once, for
+     * the candidate actually dispatched, with the regime that admitted THAT candidate. A
+     * budget-blocked attempt is counted once per tour and tick, and only when the budget refused
+     * every candidate. Candidates refused by the splicer before a fallback succeeded are counted
+     * nowhere; SPLICE_REJECTED fires only when no candidate of the tick fitted, naming the first
+     * one offered.
+     */
+    private void dispatchV2(double now, List<DvrpVehicle> idle, int fleetSize, long committed) {
+        Map<ApproachKey, ModularTourScheduler.Approach> approaches = new HashMap<>();
+        Iterator<ModularFreightTour> it = pending.iterator();
+        while (it.hasNext() && !idle.isEmpty()
+                && (maxConcurrentFreight <= 0 || committed < maxConcurrentFreight)
+                && (double) idle.size() / fleetSize > idleThreshold) {
+            ModularFreightTour tour = it.next();
+            // The conservative core estimate (learned max or bootstrap) - budget only.
+            double core = chainDuration(tour);
+            List<Candidate> candidates = rankByRoutedApproach(idle, tour, now, approaches);
+            boolean budgetAdmittedAny = profile == null;
+            double refusedEnvelope = Double.NEGATIVE_INFINITY;
+            DvrpVehicle firstOffered = null;
+            boolean dispatched = false;
+            for (Candidate c : candidates) {
+                double spanEnd = now + c.approach().approachS() + core;
+                boolean carriedByExpiryOverride = false;
+                boolean carriedByUrgencyRamp = false;
+                if (profile != null) {
+                    double urgency = urgencyForSlack(deadlineCap(tour) - spanEnd, fleetSize);
+                    if (!budgetAdmitsBins(now, spanEnd, fleetSize, urgency)) {
+                        continue;
+                    }
+                    if (urgency > 0.0 && !budgetAdmitsBins(now, spanEnd, fleetSize, 0.0)) {
+                        carriedByExpiryOverride = Double.isInfinite(urgency);
+                        carriedByUrgencyRamp = !carriedByExpiryOverride;
+                    }
+                }
+                budgetAdmittedAny = true;
+                if (c.envelope() <= refusedEnvelope) {
+                    continue;   // dominated by a routed refusal, see the javadoc
+                }
+                if (firstOffered == null) {
+                    firstOffered = c.vehicle();
+                }
+                ModularTourScheduler.Attempt attempt =
+                        scheduler.trySchedule(c.vehicle(), tour, now, c.approach());
+                if (attempt.routedChainS().isPresent() && chainProfile != null) {
+                    chainProfile.observe(tour.tourId(), attempt.routedChainS().getAsDouble());
+                }
+                if (!attempt.accepted()) {
+                    if (attempt.rejection() == ModularTourScheduler.Rejection.ROUTED) {
+                        refusedEnvelope = Math.max(refusedEnvelope, c.envelope());
+                    }
+                    continue;
+                }
+
+                ModularTourScheduler.ScheduledExcursion excursion = attempt.excursion();
+                DvrpVehicle vehicle = c.vehicle();
+                idle.remove(vehicle);
+                it.remove();
+                committed++;
+                // This approach path now belongs to the vehicle's drive task: never splice the
+                // same object into a second schedule.
+                approaches.remove(c.key());
+                if (carriedByExpiryOverride) {
+                    budgetStats.recordExpiryOverride();
+                    LOG.warn("Modular tour {} (mode {}) dispatched at {} on {} AGAINST the capacity"
+                            + " budget: its estimated deadline ({} s, approach {} s + chain {} s)"
+                            + " has passed. Counted in budget_overrides_expiry.",
+                            tour.tourId(), mode, now, vehicle.getId(), deadlineCap(tour)
+                                    - c.approach().approachS() - core,
+                            c.approach().approachS(), core);
+                } else if (carriedByUrgencyRamp) {
+                    budgetStats.recordUrgencyAdmit();
+                }
+                if (profile != null) {
+                    bookProjectedFreightBins(now, spanEnd);
+                }
+                // Like with like: routed core against the free-flow core bound (both without the
+                // approach), so the ratio speaks about CHAIN_BOOTSTRAP_FACTOR, which scales that
+                // bound to estimate the core.
+                chainRatioStats.recordChainRatio(attempt.routedChainS().getAsDouble()
+                        / scheduler.minimumChainDurationS(tour));
+                events.processEvent(ModularTourEvent.dispatched(now, tour.tourId(),
+                        vehicle.getId(), tour.totalParcels(),
+                        excursion.deadheadMeters(), excursion.serviceMeters(),
+                        tour.plannedDuration(), excursion.routedDurationS()));
+                dispatched = true;
+                break;
+            }
+            if (dispatched) {
+                continue;
+            }
+            if (!budgetAdmittedAny && !candidates.isEmpty()) {
+                budgetStats.recordBlockedDispatch();
+            } else if (firstOffered != null && spliceRejected.add(tour.tourId())) {
+                LOG.warn("Modular tour {} (mode {}) rejected by the splicer at {} on every current"
+                        + " candidate (first offered: {}): no idle vehicle completes it before"
+                        + " min(latestEnd {}, its service end). Tour stays pending; it expires only"
+                        + " when the chain from the depot misses the deadline.",
+                        tour.tourId(), mode, now, firstOffered.getId(), tour.latestEnd());
+                events.processEvent(ModularTourEvent.spliceRejected(now, tour.tourId(),
+                        firstOffered.getId(), tour.totalParcels()));
+            }
+        }
+    }
+
+    /**
+     * Every idle vehicle with its routed approach to {@code tour}'s depot, ordered by
+     * {@link ModularTourScheduler.Approach#approachS()} and then by id. The cast to
+     * {@link StayTask} is safe for the reason {@link #nearestToDepot} gives.
+     */
+    private List<Candidate> rankByRoutedApproach(List<DvrpVehicle> idle, ModularFreightTour tour,
+                                                 double now,
+                                                 Map<ApproachKey, ModularTourScheduler.Approach> cache) {
+        List<Candidate> out = new ArrayList<>(idle.size());
+        for (DvrpVehicle v : idle) {
+            StayTask stay = (StayTask) v.getSchedule().getCurrentTask();
+            ApproachKey key = new ApproachKey(stay.getLink().getId(), tour.depotLink(),
+                    Math.max(stay.getBeginTime(), now));
+            ModularTourScheduler.Approach a = cache.get(key);
+            if (a == null || a.from() != stay.getLink()) {
+                a = scheduler.approach(v, tour, now);
+                cache.put(key, a);
+            }
+            out.add(new Candidate(v, a, key, Math.min(tour.latestEnd(), v.getServiceEndTime())));
+        }
+        out.sort(Comparator.comparingDouble((Candidate c) -> c.approach().approachS())
+                .thenComparing(c -> c.vehicle().getId().toString()));
+        return out;
     }
 
     // ------------------------------------------------------------------ capacity budget (Task 3)
@@ -518,8 +781,17 @@ public class ModularTourDispatcher {
      */
     private boolean budgetAdmitsSpan(ModularFreightTour tour, double now, int fleetSize,
                                      double urgency) {
+        return budgetAdmitsBins(now, spanEnd(tour, now), fleetSize, urgency);
+    }
+
+    /**
+     * The budget inequality over the bins {@code binOf(now) .. binOf(spanEnd)}. {@code spanEnd} is
+     * {@link #spanEnd} under legacy and {@code now + approach of the candidate + core estimate}
+     * under {@code modularDispatch=v2}.
+     */
+    private boolean budgetAdmitsBins(double now, double spanEnd, int fleetSize, double urgency) {
         int firstBin = PassengerLoadProfile.binOf(now);
-        int lastBin = PassengerLoadProfile.binOf(spanEnd(tour, now));
+        int lastBin = PassengerLoadProfile.binOf(spanEnd);
         for (int bin = firstBin; bin <= lastBin; bin++) {
             if (projectedFreight[bin] + 1
                     > profile.budget(bin, fleetSize, headroomShare) + urgency) {
@@ -531,8 +803,13 @@ public class ModularTourDispatcher {
 
     /** Books one vehicle in every bin the dispatched tour spans. Same span as the gate checked. */
     private void bookProjectedFreight(ModularFreightTour tour, double now) {
+        bookProjectedFreightBins(now, spanEnd(tour, now));
+    }
+
+    /** Books one vehicle in every bin {@code binOf(now) .. binOf(spanEnd)}. */
+    private void bookProjectedFreightBins(double now, double spanEnd) {
         int firstBin = PassengerLoadProfile.binOf(now);
-        int lastBin = PassengerLoadProfile.binOf(spanEnd(tour, now));
+        int lastBin = PassengerLoadProfile.binOf(spanEnd);
         for (int bin = firstBin; bin <= lastBin; bin++) {
             projectedFreight[bin]++;
         }
@@ -580,6 +857,11 @@ public class ModularTourDispatcher {
      * dispatches all 46 tours at ~07:16 against a 21:00 {@code latestEnd}, i.e. ~10 h of slack
      * against a ~3.8 h chain, and expires zero - which is an assumption pinned by test, not a
      * re-measured fact.
+     *
+     * <p><b>Under {@code modularDispatch=v2}</b> the same expression is the CORE estimate (the
+     * profile learns the core there, see {@link FreightChainProfile#observe}); it feeds only the
+     * budget span, booking and urgency, each together with the candidate's routed approach, and no
+     * longer the expiry ({@link #expiryChain}).
      */
     private double chainDuration(ModularFreightTour tour) {
         double learned = chainProfile == null ? Double.NaN : chainProfile.estimate(tour.tourId());
@@ -643,13 +925,26 @@ public class ModularTourDispatcher {
      * unbiased.
      */
     private double urgencyOffset(ModularFreightTour tour, double now, int fleetSize) {
-        double slack = dispatchDeadline(tour) - now;
+        return urgencyForSlack(dispatchDeadline(tour) - now, fleetSize);
+    }
+
+    /**
+     * The ramp of {@link #urgencyOffset} for a given slack. Under {@code modularDispatch=v2} the
+     * slack is per candidate: {@code deadlineCap - (approach of the candidate + core estimate) -
+     * now}.
+     */
+    private double urgencyForSlack(double slack, int fleetSize) {
         if (slack >= urgencyLeadS) {
             return 0.0;
         }
-        // THE LAST-TICK TEST, not the last-instant test (restored 2026-09-06). This simstep is the
-        // tour's final opportunity exactly when the NEXT tick would find it already expired, i.e.
-        // when the remaining slack no longer covers one tick. Writing `slack <= 0` instead - which
+        // THE LAST-TICK TEST, not the last-instant test (restored 2026-09-06). Under
+        // modularDispatch=legacy the expiry sweep uses the same estimate deadline, so this simstep
+        // is the tour's final opportunity exactly when the NEXT tick would find it already expired,
+        // i.e. when the remaining slack no longer covers one tick. Under modularDispatch=v2 the
+        // expiry is the depot lower bound (expiryChain), which normally lies later than the
+        // per-candidate estimate deadline: the tour stays pending past that deadline, and the
+        // override stays active on every tick between it and the depot-bound expiry (slack <= 0
+        // there), not on one last tick only. Writing `slack <= 0` instead - which
         // is what the 2026-09-05 version did - makes the branch UNREACHABLE in practice: the
         // deadline is latestEnd minus a learned floating-point chain duration, so it lands
         // between two integer-second ticks. At the tick before, slack is a positive fraction and

@@ -93,7 +93,7 @@ HAGRID/
 │   └── lausitz/{drt-headline,kpi}/
 ├── runs/
 │   ├── hannover/           run_demand_year.bat, run_demand_decade.bat, run_analysis.bat, run_hagrid_sim*.bat, run_step*.bat, run_chain_v2dev.bat
-│   └── lausitz/            track_sweep.ps1 and all other .bat/.ps1; one-off scripts under campaigns/
+│   └── lausitz/            all .bat/.ps1 start scripts; one-off scripts under campaigns/
 ├── external/
 │   ├── matsim-libs/        submodule (patched matsim-libs fork)
 │   ├── freight/            POM shim

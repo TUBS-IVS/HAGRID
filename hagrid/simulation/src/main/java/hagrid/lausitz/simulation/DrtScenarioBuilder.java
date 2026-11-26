@@ -50,19 +50,107 @@ public final class DrtScenarioBuilder {
      * @return the loaded MATSim scenario
      */
     public static Scenario build(HAGRIDSimulationConfig cfg) {
-        return build(
+        String backgroundTraffic = cfg.getBackgroundTraffic();
+        boolean drtOff = cfg.isDrtOff();
+        return build(cfg, (base, net, plans, area, fleet, rail, railVeh, vehTypes, out, runId, lastIt, seed, threads) ->
+                build(base, net, plans, area, fleet, rail, railVeh, vehTypes, out, runId, lastIt, seed, threads,
+                        backgroundTraffic, drtOff));
+    }
+
+    /** The seed- and thread-aware path-based overload, as a seam for {@link #build(HAGRIDSimulationConfig, PathBuild)}. */
+    @FunctionalInterface
+    interface PathBuild {
+        Scenario build(String baseConfigPath, String drtNetworkFile, String plansFile,
+                       String serviceAreaShp, String fleetFile,
+                       String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
+                       String outputDir, String runId, int lastIteration, long seed, int drtThreads);
+    }
+
+    /**
+     * Resolves every input from {@code cfg} and hands it to {@code pathBuild}, then applies the
+     * model-fidelity switch DRT-04 ({@link AccessEgressNative}) to the composed config: before
+     * {@code new Controler(scenario)}, which is where the routing config is read (loading network
+     * and plans does not depend on it). Package-private so a test can capture what the production
+     * path passes (a real run needs the whole input tree).
+     */
+    static Scenario build(HAGRIDSimulationConfig cfg, PathBuild pathBuild) {
+        Scenario scenario = pathBuild.build(
                 cfg.getLausitzBaseConfig(),
                 cfg.getDrtNetworkClipped(),
                 cfg.getPassengerPlansClipped(),
                 cfg.getDrtServiceAreaShapefile(),
-                cfg.getDrtFleetFile(),
+                cfg.isDrtOff() ? null : cfg.getDrtFleetFile(),   // drtOff: no fleet file
                 cfg.getRailScheduleFiltered(),
                 cfg.getRailTransitVehiclesFiltered(),
                 cfg.getLausitzVehicleTypes(),
                 cfg.getOutputDirectoryAsString(),
                 cfg.getRunId(),
                 cfg.getMaxIterations(),
-                cfg.getSeed());
+                cfg.getSeed(),
+                cfg.getDrtThreads());
+        // backgroundTraffic: the production pathBuild loaded the change events (BackgroundTraffic.apply before
+        // the scenario was created); record what was loaded for run_metadata.json. Off: nothing recorded.
+        if (cfg.isBackgroundTrafficOn()) {
+            BackgroundTraffic.Provenance bg = BackgroundTraffic.provenance(java.nio.file.Path.of(cfg.getBackgroundTraffic()));
+            cfg.setBackgroundTrafficProvenance(bg.nceSha256(), bg.bgVersion());
+        }
+        if (cfg.isFixFreezeLinks()) {
+            checkFreezeLinks(cfg, scenario);
+        }
+        AccessEgressNative.apply(scenario.getConfig(), cfg);
+        // drtAscOffset: drt ASC = pt ASC + offset; 0 (default) leaves the config untouched
+        hagrid.lausitz.drt.DrtConfigComposer.applyDrtAscOffset(scenario.getConfig(), cfg.getDrtAscOffset());
+        // paxStopTimes: harmann sets the configured stop duration to the 28 s boarding time; legacy
+        // (default) leaves the config untouched
+        hagrid.lausitz.drt.DrtConfigComposer.applyPaxStopTimes(scenario.getConfig(),
+                hagrid.lausitz.drt.PaxStopTimes.fromKey(cfg.getPaxStopTimes()));
+        // drtStops / drtPaxMaxWalkM: virtual sets the stop file and the passenger radius (replacing the
+        // transit search radius the configurator coupled maxWalkDistance to); door (default) leaves the
+        // config untouched. Before the detour limit: its passenger set copies the default set.
+        hagrid.lausitz.drt.DrtConfigComposer.applyDrtStops(scenario.getConfig(),
+                hagrid.lausitz.drt.stops.DrtStops.fromKey(cfg.getDrtStops()), cfg.getDrtStopsFile(),
+                cfg.getDrtPaxMaxWalkM());
+        // drtMaxDetourAlpha / drtMaxAbsoluteDetourS: on adds the 'passenger' constraint set (a copy
+        // of the default set, which is final by now, plus the detour limit); 0/0 (default) leaves
+        // the config untouched. drtMaxPickupDelayS (default off) goes into that set only. The runner
+        // binds the chooser (installPassengerDetourLimit).
+        hagrid.lausitz.drt.DrtConfigComposer.applyPassengerDetourLimit(scenario.getConfig(),
+                cfg.getDrtMaxDetourAlpha(), cfg.getDrtMaxAbsoluteDetourS(), cfg.getDrtMaxPickupDelayS());
+        // ptBus: the coordinate-only intermodal tagging inside pathBuild tagged every stop in the
+        // service area, bus stops included; DRT keeps feeding rail stops only.
+        if (cfg.isPtBus()) {
+            hagrid.lausitz.drt.RailScheduleFilter.untagNonRailStops(
+                    scenario.getTransitSchedule(), hagrid.lausitz.drt.LausitzDrtConfigurator.DRT_ACCESS_ATTR);
+        }
+        return scenario;
+    }
+
+    /**
+     * {@code fixFreezeLinks} (Teilplan C task C10b): PrepareLausitzDrtInputs lengthened the freeze links of the network
+     * the QSim reads. Checks, under the run's own composed qsim config, that no car link of the loaded network still
+     * meets the freeze condition (a network prepared without the switch, or under other qsim settings, fails here)
+     * and records the rule and the number of lengthened links of the prepared list for run_metadata.json.
+     */
+    static void checkFreezeLinks(HAGRIDSimulationConfig cfg, Scenario scenario) {
+        FreezeLinks.Rule rule = FreezeLinks.Rule.of(scenario.getConfig().qsim());
+        if (!rule.applies()) {
+            org.apache.logging.log4j.LogManager.getLogger(DrtScenarioBuilder.class).info(
+                    "fixFreezeLinks: the run's qsim config does not use the kinematic-waves inflow accumulator ({})",
+                    rule.whyNot());
+        }
+        java.util.List<org.matsim.api.core.v01.network.Link> left =
+                FreezeLinks.frozenLinks(scenario.getNetwork(), rule);
+        if (!left.isEmpty()) {
+            throw new IllegalStateException("fixFreezeLinks=true, but " + left.size() + " links of the network "
+                    + cfg.getDrtNetworkClipped() + " still meet the QSim freeze condition under the run's qsim config"
+                    + " (e.g. " + left.get(0).getId() + ", " + left.get(0).getLength() + " m). Re-run"
+                    + " PrepareLausitzDrtInputs with fixFreezeLinks=true for '" + cfg.getRunId() + "'.");
+        }
+        int patched = FreezeLinks.countRows(java.nio.file.Path.of(cfg.getFreezeLinksCsv()));
+        cfg.setFreezeLinksProvenance(rule.key(), patched < 0 ? null : patched);
+        org.apache.logging.log4j.LogManager.getLogger(DrtScenarioBuilder.class).info(
+                "fixFreezeLinks: no freeze link left in the run network; {} links lengthened by the preparation ({})",
+                patched < 0 ? "unknown (list missing)" : patched, cfg.getFreezeLinksCsv());
     }
 
     // ===================================================================
@@ -88,10 +176,10 @@ public final class DrtScenarioBuilder {
      */
     public static Scenario build(String baseConfigPath, String drtNetworkFile, String plansFile,
                                  String serviceAreaShp, String fleetFile,
-                                 String outputDir, String runId, int lastIteration) {
+                                 String outputDir, String runId, int lastIteration, int drtThreads) {
         return build(baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile,
                 /*railScheduleFile*/ null, /*railTransitVehiclesFile*/ null, /*vehicleTypesFile*/ null,
-                outputDir, runId, lastIteration);
+                outputDir, runId, lastIteration, drtThreads);
     }
 
     /**
@@ -114,18 +202,19 @@ public final class DrtScenarioBuilder {
      * @param outputDir               MATSim output directory
      * @param runId                   run identifier
      * @param lastIteration           last MATSim iteration
+     * @param drtThreads              {@code DrtConfigGroup.numberOfThreads}
      * @return the loaded MATSim scenario ready for a {@link org.matsim.core.controler.Controler}
      */
     public static Scenario build(String baseConfigPath, String drtNetworkFile, String plansFile,
                                  String serviceAreaShp, String fleetFile,
                                  String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
-                                 String outputDir, String runId, int lastIteration) {
+                                 String outputDir, String runId, int lastIteration, int drtThreads) {
 
         // 1. Compose the full-DVRP DRT config from the native Lausitz base config.
         Config config = LausitzDrtConfigurator.build(
                 baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile,
                 railScheduleFile, railTransitVehiclesFile, vehicleTypesFile,
-                outputDir, runId, lastIteration);
+                outputDir, runId, lastIteration, drtThreads);
 
         return loadScenarioFromConfig(config, serviceAreaShp, railScheduleFile);
     }
@@ -139,17 +228,54 @@ public final class DrtScenarioBuilder {
      * {@code AbstractController} resets {@code MatsimRandom} from it every iteration.
      *
      * @param seed MATSim global random seed; vary for error-band replicate runs
+     * @param drtThreads {@code DrtConfigGroup.numberOfThreads} (the {@code drtThreads} runner key)
      */
     public static Scenario build(String baseConfigPath, String drtNetworkFile, String plansFile,
                                  String serviceAreaShp, String fleetFile,
                                  String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
-                                 String outputDir, String runId, int lastIteration, long seed) {
+                                 String outputDir, String runId, int lastIteration, long seed,
+                                 int drtThreads) {
+        return build(baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile, railScheduleFile,
+                railTransitVehiclesFile, vehicleTypesFile, outputDir, runId, lastIteration, seed, drtThreads, "");
+    }
+
+    /**
+     * As the seed-aware overload, plus the switch {@code backgroundTraffic} (Teilplan C task C3): on, the
+     * composed config gets the time-variant network and the C2 change-event file ({@link BackgroundTraffic#apply})
+     * BEFORE the scenario is created, so the network has time-variant links and the change events are read with
+     * it. Empty (off): the config is not touched - the seed-aware overload exactly.
+     *
+     * @param backgroundTraffic the C2 output directory, or empty for off
+     */
+    public static Scenario build(String baseConfigPath, String drtNetworkFile, String plansFile,
+                                 String serviceAreaShp, String fleetFile,
+                                 String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
+                                 String outputDir, String runId, int lastIteration, long seed,
+                                 int drtThreads, String backgroundTraffic) {
+        return build(baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile, railScheduleFile,
+                railTransitVehiclesFile, vehicleTypesFile, outputDir, runId, lastIteration, seed, drtThreads,
+                backgroundTraffic, false);
+    }
+
+    /**
+     * As the {@code backgroundTraffic} overload, plus the switch {@code drtOff} (spec 2026-11-17 section 4.11,
+     * Teilplan C task C9): on, the config is composed without DRT ({@link LausitzDrtConfigurator#build} with
+     * drtOff; {@code fleetFile} must be null) - network, plans, transit schedule (rail stops still tagged for DRT
+     * access, which no mode reads then), seed and background traffic exactly as with DRT. Off: the
+     * {@code backgroundTraffic} overload exactly.
+     */
+    public static Scenario build(String baseConfigPath, String drtNetworkFile, String plansFile,
+                                 String serviceAreaShp, String fleetFile,
+                                 String railScheduleFile, String railTransitVehiclesFile, String vehicleTypesFile,
+                                 String outputDir, String runId, int lastIteration, long seed,
+                                 int drtThreads, String backgroundTraffic, boolean drtOff) {
 
         Config config = LausitzDrtConfigurator.build(
                 baseConfigPath, drtNetworkFile, plansFile, serviceAreaShp, fleetFile,
                 railScheduleFile, railTransitVehiclesFile, vehicleTypesFile,
-                outputDir, runId, lastIteration);
+                outputDir, runId, lastIteration, drtThreads, drtOff);
         config.global().setRandomSeed(seed);
+        BackgroundTraffic.apply(config, backgroundTraffic);
 
         return loadScenarioFromConfig(config, serviceAreaShp, railScheduleFile);
     }

@@ -83,10 +83,10 @@ class KpiDashboardTriggerTest {
     }
 
     @Test
-    @DisplayName("runWithRetry does not retry a timeout, a build that cannot start or an interrupted wait")
+    @DisplayName("runWithRetry does not retry a timeout, a failed start, an interrupted wait or a failure after the start")
     void timeoutAndNotStartedAreNotRetried() {
         for (int code : new int[] {KpiDashboardTrigger.TIMED_OUT, KpiDashboardTrigger.NOT_STARTED,
-                KpiDashboardTrigger.INTERRUPTED}) {
+                KpiDashboardTrigger.INTERRUPTED, KpiDashboardTrigger.FAILED_AFTER_START}) {
             AtomicInteger calls = new AtomicInteger();
             assertThat(KpiDashboardTrigger.runWithRetry(() -> { calls.incrementAndGet(); return code; }, 2)).isFalse();
             assertThat(calls).hasValue(1);
@@ -136,6 +136,55 @@ class KpiDashboardTriggerTest {
                 h.destroyForcibly();   // do not leave a 10-minute sleeper behind a failing test
             }
             assertThat(h.isAlive()).as("build process %s must be terminated", h.pid()).isFalse();
+        }
+    }
+
+    /**
+     * Audit 2026-11-17 §7.3: the catch-all after {@code pb.start()} reported every failure as
+     * "Could not start the KPI dashboard build" - also one that happened AFTER the process was up
+     * - and left that process running unobserved. Here the build starts (a child JVM that sleeps
+     * for ten minutes) and the very next step, creating the log reader, fails. The message must
+     * say the build failed after its start, and the build must be terminated.
+     */
+    @Test
+    @DisplayName("runOnce: a failure after the process started is reported as such and the build is terminated")
+    void runOnceExitsAfterLateFailure(@org.junit.jupiter.api.io.TempDir Path tmp) throws Exception {
+        Path src = tmp.resolve("Sleeper.java");
+        java.nio.file.Files.writeString(src, "public class Sleeper { public static void main(String[] a)"
+                + " throws Exception { Thread.sleep(600000); } }");
+        java.util.Set<Long> childrenBefore = ProcessHandle.current().children()
+                .map(ProcessHandle::pid).collect(java.util.stream.Collectors.toSet());
+
+        int code;
+        List<ProcessHandle> build;
+        try (hagrid.core.util.LogCapture log = hagrid.core.util.LogCapture.of(KpiDashboardTrigger.class)) {
+            java.util.concurrent.atomic.AtomicReference<List<ProcessHandle>> seen =
+                    new java.util.concurrent.atomic.AtomicReference<>(List.of());
+            code = KpiDashboardTrigger.runOnce(List.of(javaBin(), src.toString()), null, 5, line -> { },
+                    body -> {
+                        // The process is up at this point: remember it, then fail.
+                        seen.set(ProcessHandle.current().children()
+                                .filter(h -> !childrenBefore.contains(h.pid())).toList());
+                        throw new IllegalStateException("simulated failure after the start");
+                    });
+            build = seen.get();
+            assertThat(log.warnings())
+                    .as("a late failure must not be reported as a failed start")
+                    .noneMatch(m -> m.contains("Could not start"))
+                    .anyMatch(m -> m.contains("after it started") && m.contains("simulated failure"));
+        }
+        assertThat(code).isEqualTo(KpiDashboardTrigger.FAILED_AFTER_START);
+        assertThat(build).as("the build was a running child process when the failure hit").isNotEmpty();
+        for (ProcessHandle h : build) {
+            boolean terminated;
+            try {
+                h.onExit().get(30, java.util.concurrent.TimeUnit.SECONDS);
+                terminated = true;
+            } catch (java.util.concurrent.TimeoutException e) {
+                terminated = false;
+                h.destroyForcibly();   // do not leave a 10-minute sleeper behind a failing test
+            }
+            assertThat(terminated).as("build process %s must be terminated by runOnce", h.pid()).isTrue();
         }
     }
 

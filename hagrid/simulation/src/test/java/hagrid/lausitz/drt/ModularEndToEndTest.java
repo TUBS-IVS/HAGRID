@@ -156,7 +156,7 @@ class ModularEndToEndTest {
         Scenario scenario = DrtScenarioBuilder.build(staging.cfgUrl.toString(),
                 staging.drtNetFile.toString(), staging.clippedPlans.toString(),
                 staging.shpFile.toString(), staging.fleetFile.toString(),
-                matsimOut.toString(), RUN_ID, /*lastIteration*/ 1);
+                matsimOut.toString(), RUN_ID, /*lastIteration*/ 1, hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
 
         List<ModularFreightTour> tours = staging.tours;
         // EXACTLY one tour, not merely "at least one" (Task 10 review, Item 4): the excursion-window
@@ -415,6 +415,27 @@ class ModularEndToEndTest {
                         excursionVehicle[0], excursionEnd[0],
                         relocateTimesByVehicle.get(excursionVehicle[0]))
                 .isNotEmpty();
+
+        // Task B8: the rebalancing tick recorder wraps the strategy ModularOptimizer really uses - every
+        // RELOCATE of the last iteration is a RELOCATION row of that iteration's ticks file (same vehicle,
+        // same tick).
+        Path ticks = matsimOut.resolve("ITERS").resolve("it.1")
+                .resolve(RUN_ID + ".1." + RebalancingTickRecorder.FILE_NAME);
+        List<String> tickLines = Files.readAllLines(ticks, StandardCharsets.UTF_8);
+        assertThat(tickLines.get(0)).isEqualTo(RebalancingTickRecorder.HEADER);
+        Set<String> recorded = new LinkedHashSet<>();
+        for (String l : tickLines) {
+            String[] f = l.split(";", -1);
+            if (f[0].equals("RELOCATION")) {
+                recorded.add(f[9] + "@" + (long) Double.parseDouble(f[1]));
+            }
+        }
+        List<String> executed = new ArrayList<>();
+        relocateTimesByVehicle.forEach((v, times) -> times.forEach(
+                t -> executed.add(v + "@" + (long) (Math.floor(t / DrtConfigComposer.REBALANCE_INTERVAL_S)
+                        * DrtConfigComposer.REBALANCE_INTERVAL_S))));
+        assertThat(executed).as("1d: every RELOCATE is a recorded RELOCATION").isNotEmpty();
+        assertThat(recorded).as("1d: every RELOCATE is a recorded RELOCATION").containsAll(executed);
 
         // Passenger primacy: withdrawing a vehicle for freight must not break pax service.
         assertThat(paxBoarded.get())

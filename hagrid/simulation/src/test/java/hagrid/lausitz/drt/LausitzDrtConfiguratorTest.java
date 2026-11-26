@@ -33,7 +33,7 @@ class LausitzDrtConfiguratorTest {
         java.util.function.Supplier<Config> build = () -> LausitzDrtConfigurator.build(
                 baseConfig, tmp.resolve("net.xml.gz").toString(), tmp.resolve("plans.xml.gz").toString(),
                 tmp.resolve("area.shp").toString(), tmp.resolve("fleet.xml.gz").toString(),
-                tmp.resolve("matsim").toString(), "DRT_TEST", 0);
+                tmp.resolve("matsim").toString(), "DRT_TEST", 0, hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
 
         Config cfg = build.get();
         var fare = org.matsim.core.config.ConfigUtils.addOrGetModule(cfg,
@@ -76,7 +76,7 @@ class LausitzDrtConfiguratorTest {
         String outDir = tmp.resolve("matsim").toString();
 
         Config cfg = LausitzDrtConfigurator.build(
-                baseConfig, drtNet, plans, serviceShp, fleet, outDir, "DRT_TEST", 0);
+                baseConfig, drtNet, plans, serviceShp, fleet, outDir, "DRT_TEST", 0, hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
         // network/plans redirected
         assertThat(cfg.network().getInputFile()).isEqualTo(drtNet);
         assertThat(cfg.plans().getInputFile()).isEqualTo(plans);
@@ -129,7 +129,7 @@ class LausitzDrtConfiguratorTest {
                 baseConfig,
                 "drt_network_rel.xml.gz",            // relative
                 "drt_plans_rel.xml.gz",              // relative
-                serviceShp, relativeFleet, outDir, "DRT_TEST_ABS", 0);
+                serviceShp, relativeFleet, outDir, "DRT_TEST_ABS", 0, hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
         assertThat(Path.of(cfgRel.network().getInputFile()).isAbsolute())
                 .as("build() must absolutise the drtNetworkFile path (was relative)")
                 .isTrue();
@@ -161,7 +161,7 @@ class LausitzDrtConfiguratorTest {
                 tmp.resolve("service-area.shp").toString(),
                 tmp.resolve("fleet.xml.gz").toString(),
                 railSchedule, railVehicles, vehicleTypes,
-                tmp.resolve("matsim").toString(), "DRT_RAIL_TEST", 0);
+                tmp.resolve("matsim").toString(), "DRT_RAIL_TEST", 0, hagrid.core.simulation.HAGRIDSimulationConfig.DEFAULT_DRT_THREADS);
 
         // transit on, pointing at the rail-filtered artifacts
         assertThat(cfg.transit().isUseTransit()).isTrue();

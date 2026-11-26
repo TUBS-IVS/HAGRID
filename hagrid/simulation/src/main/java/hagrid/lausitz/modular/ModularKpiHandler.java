@@ -4,6 +4,9 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.network.Link;
+import org.matsim.contrib.dvrp.fleet.DvrpVehicle;
+import org.matsim.contrib.dvrp.vrpagent.TaskStartedEvent;
+import org.matsim.contrib.dvrp.vrpagent.TaskStartedEventHandler;
 import org.matsim.core.controler.OutputDirectoryHierarchy;
 import org.matsim.core.controler.events.ShutdownEvent;
 import org.matsim.core.controler.listener.ShutdownListener;
@@ -15,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -85,10 +89,15 @@ import java.util.function.ToIntFunction;
  * silently wiping out every other tour's real contribution, not just the offending one. The
  * deadhead/service sums use the same {@code dispatched} filter for the same reason.</p>
  *
- * <p><b>C8 late convention.</b> "Late" always means: event time (dwell END for {@code
- * STOP_SERVED}, swap-back end for {@code COMPLETED}) strictly after {@code
- * Modular.DELIVERY_DAY_END_S} (21:00) - the same convention for both {@code
- * tours_completed_late} and {@code parcels_served_late} below.</p>
+ * <p><b>C8 late convention.</b> "Late" means strictly after {@code Modular.DELIVERY_DAY_END_S}
+ * (21:00). For {@code parcels_served_late} the time judged is the STOP START (audit EMI-05/KPI-05,
+ * Task A13, 2026-11-18): the start of the vehicle's {@code MODULAR_FREIGHT_STOP} task, taken from
+ * its {@link TaskStartedEvent}, the same instant the Baseline (service-start event) and 1c
+ * (dropoff) judge, so a stop running 20:59-21:01 is on time in all three arms. {@code STOP_SERVED}
+ * itself still fires at the dwell END and its timestamp is unchanged; only which time is judged
+ * moved. A {@code STOP_SERVED} with no recorded stop start (never in a real run; the bare
+ * handler tests) falls back to its own time. {@code tours_completed_late} keeps the swap-back
+ * end of {@code COMPLETED}.</p>
  *
  * <p><b>⚠ The km metrics and {@code freight_vehicle_hours} are over DIFFERENT TOUR SETS</b>
  * (review Minor 6). {@code deadhead_km_planned} / {@code service_km_planned} filter on
@@ -134,8 +143,9 @@ import java.util.function.ToIntFunction;
  * as uninterpretable as the pre-Finding-3 CSV was, and METHODS-LOG 2.18 records what that cost the
  * last time. {@link #notifyShutdown} therefore writes {@code budget_active} on EVERY run
  * (1 = the budget ran, 0 = {@code budgetMode=off}) and — only when it ran —
- * {@code budget_blocked_dispatches}, {@code budget_overrides_expiry}, {@code budget_urgency_admits}
- * (since 2026-09-05) and the {@code chain_ratio_*} rows. The flag is what keeps
+ * {@code budget_blocked_dispatches}, {@code budget_overrides_expiry} and
+ * {@code budget_urgency_admits} (since 2026-09-05). The {@code chain_ratio_*} rows are written on
+ * every run since 2026-11-18 (audit MOD-07, {@link ModularChainRatioStats}). The flag is what keeps
  * "the budget was off" distinguishable from "the budget was on and never bound"; the counters'
  * exact semantics, including that the first counts ATTEMPTS and not tours, are stated at their
  * emission site. {@link ModularBudgetStats} explains how they cross the QSim/controler
@@ -186,7 +196,8 @@ import java.util.function.ToIntFunction;
  * systemic regression cannot flood the log for the rest of the run), drops the event, and lets the
  * shutdown-time conservation check make the resulting imbalance loud instead.</p>
  */
-public final class ModularKpiHandler implements ModularTourEventHandler, ShutdownListener {
+public final class ModularKpiHandler implements ModularTourEventHandler, TaskStartedEventHandler,
+        ShutdownListener {
 
     private static final Logger LOG = LogManager.getLogger(ModularKpiHandler.class);
 
@@ -201,7 +212,7 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
         boolean completed;
         boolean completedLate;      // C8: COMPLETED arrived after Modular.DELIVERY_DAY_END_S
         int parcelsServed;
-        int parcelsServedLate;      // C8: sum of STOP_SERVED parcels arriving after the threshold
+        int parcelsServedLate;      // C8: STOP_SERVED parcels whose stop STARTED after the threshold (A13)
         int swaps;
         double deadheadMeters;
         double serviceMeters;
@@ -239,18 +250,34 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
      * disagree about which tour ids are "unknown". CLEARED on {@link #reset(int)}.
      */
     private final Set<String> unknownSiteTourIdsLogged = new LinkedHashSet<>();
+    /**
+     * Task A13: start time of the {@code MODULAR_FREIGHT_STOP} task each vehicle is currently in,
+     * from its task-start event; consumed by the vehicle's next {@code STOP_SERVED}, which fires at
+     * the dwell end. A vehicle performs one task at a time, so one entry per vehicle suffices.
+     * CLEARED on {@link #reset(int)}.
+     */
+    private final Map<Id<DvrpVehicle>, Double> freightStopStartByVehicle = new HashMap<>();
+    /** Task A13: the dwell-end fallback is WARNed once per iteration, not per stop. */
+    private boolean stopStartFallbackLogged;
     private final Path outputCsv;
     /** Task 1: plan-time accounting (demand/unassigned/missed/max-load/depot-by-tour), computed
      *  once by {@link ModularTourConverter#planStats} right after {@code convert} and handed in by
      *  {@link ModularDispatchModule} - this handler never touches a {@code Carriers} object. */
     private final ModularPlanStats planStats;
     /**
-     * Task 6 (plan 2026-09-04): the look-ahead capacity budget's two dispatch counters, or
+     * Task 6 (plan 2026-09-04): the look-ahead capacity budget's dispatch counters (three since
+     * 2026-09-05), or
      * {@code null} when {@code budgetMode=off}. The NULLNESS is the published on/off flag - see
      * {@link #notifyShutdown} for the {@code budget_active} convention and
      * {@link ModularBudgetStats} for why the counters travel in an object rather than in events.
      */
     private final ModularBudgetStats budgetStats;
+    /**
+     * The measured chain ratios behind the {@code chain_ratio_*} rows, written on every run (audit
+     * MOD-07). In production the SAME object the dispatcher records into, bound by
+     * {@link ModularDispatchModule} independently of the budget.
+     */
+    private final ModularChainRatioStats chainRatioStats;
 
     /** Budget OFF: writes {@code budget_active;0} and no counter rows. */
     public ModularKpiHandler(OutputDirectoryHierarchy controlerIO, ModularPlanStats planStats) {
@@ -264,9 +291,21 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
      */
     public ModularKpiHandler(OutputDirectoryHierarchy controlerIO, ModularPlanStats planStats,
                              ModularBudgetStats budgetStats) {
+        this(controlerIO, planStats, budgetStats, new ModularChainRatioStats());
+    }
+
+    /**
+     * The production form ({@link ModularDispatchModule}): the shorter ones hand in an EMPTY
+     * chain-ratio statistic of their own, i.e. publish {@code chain_ratio_samples;0}.
+     *
+     * @param chainRatioStats the chain-ratio statistic the dispatcher records into; never null.
+     */
+    public ModularKpiHandler(OutputDirectoryHierarchy controlerIO, ModularPlanStats planStats,
+                             ModularBudgetStats budgetStats, ModularChainRatioStats chainRatioStats) {
         this.outputCsv = Path.of(controlerIO.getOutputFilename(FILE_NAME));
         this.planStats = planStats;
         this.budgetStats = budgetStats;
+        this.chainRatioStats = java.util.Objects.requireNonNull(chainRatioStats, "chainRatioStats");
     }
 
     @Override
@@ -275,6 +314,16 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
         unknownTourIdsLogged.clear();
         unknownDepotTourIdsLogged.clear();
         unknownSiteTourIdsLogged.clear();
+        freightStopStartByVehicle.clear();
+        stopStartFallbackLogged = false;
+    }
+
+    /** Task A13: remembers when a vehicle's freight stop STARTS; every other task is ignored. */
+    @Override
+    public void handleEvent(TaskStartedEvent event) {
+        if (Modular.FREIGHT_STOP_TASK_TYPE.equals(event.getTaskType())) {
+            freightStopStartByVehicle.put(event.getDvrpVehicleId(), event.getTime());
+        }
     }
 
     @Override
@@ -331,7 +380,18 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
             }
             case STOP_SERVED -> {
                 s.parcelsServed += event.getParcels();
-                if (event.getTime() > Modular.DELIVERY_DAY_END_S) {
+                // A13: judged at the stop START (see class javadoc); the dwell-end time only when
+                // no start was recorded for this vehicle.
+                Double stopStart = freightStopStartByVehicle.remove(event.getVehicleId());
+                double judged = stopStart != null ? stopStart : event.getTime();
+                if (stopStart == null && !stopStartFallbackLogged) {
+                    stopStartFallbackLogged = true;
+                    LOG.warn("STOP_SERVED for tour '{}' on vehicle {} has no recorded"
+                            + " MODULAR_FREIGHT_STOP task start - judging lateness at the dwell"
+                            + " end ({}) instead of the stop start (logged once per iteration).",
+                            event.getTourId(), event.getVehicleId(), event.getTime());
+                }
+                if (judged > Modular.DELIVERY_DAY_END_S) {
                     s.parcelsServedLate += event.getParcels();   // C8: strictly AFTER 21:00
                 }
             }
@@ -388,9 +448,21 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
         long parcelsServedLate = sum(s -> true, s -> s.parcelsServedLate);
         long toursRejectedAtSplice = count(s -> s.rejectedAtSplice);
 
-        logConservationViolationIfAny(toursPlanned, toursExpired, toursDispatched, toursCompleted,
-                toursIncomplete, toursPendingEod, parcelsPlanned, parcelsExpired, parcelsDispatched,
-                parcelsServed, parcelsUnserved, parcelsPendingEod, deltaParcels);
+        logConservationViolationIfAny(ConservationCounters.builder()
+                .toursPlanned(toursPlanned)
+                .toursExpired(toursExpired)
+                .toursDispatched(toursDispatched)
+                .toursCompleted(toursCompleted)
+                .toursIncomplete(toursIncomplete)
+                .toursPendingEod(toursPendingEod)
+                .parcelsPlanned(parcelsPlanned)
+                .parcelsExpired(parcelsExpired)
+                .parcelsDispatched(parcelsDispatched)
+                .parcelsServed(parcelsServed)
+                .parcelsUnserved(parcelsUnserved)
+                .parcelsPendingEod(parcelsPendingEod)
+                .deltaParcels(deltaParcels)
+                .build());
 
         List<String> lines = new ArrayList<>(List.of("metric;value",
                 "tours_planned;" + toursPlanned,
@@ -430,18 +502,23 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
         //
         // THE CONVENTION, stated once, here (the extractor mirrors it, it does not redefine it):
         // budget_active is written on EVERY run - 1 when the budget was on, 0 when budgetMode=off -
-        // and the two counter rows exist ONLY when it was on. A reader holding the CSV can
+        // and the three counter rows (budget_blocked_dispatches, budget_overrides_expiry,
+        // budget_urgency_admits) exist ONLY when it was on. A reader holding the CSV can
         // therefore always separate the two cases that would otherwise look identical:
         //
         //   budget off              -> budget_active;0                and NO counter rows
         //   on, but never binding   -> budget_active;1                budget_blocked_dispatches;0
         //                                                             budget_overrides_expiry;0
+        //                                                             budget_urgency_admits;0
+        //
+        // The chain_ratio_* rows are NOT part of the budget block (audit MOD-07): they follow it
+        // on every run, see below.
         //
         // Emitting zeros in the OFF case with no flag was the alternative and is rejected: those
         // two runs answer different questions, and a zero that means "the feature was not running"
         // is exactly the kind of number that gets quoted as "the budget never bound".
         //
-        // WHY BOTH COUNTERS ARE NEEDED, not just the first: budget_blocked_dispatches is the THIRD
+        // WHY THE FIRST TWO COUNTERS ARE BOTH NEEDED: budget_blocked_dispatches is the THIRD
         // reason a tour does not go out, alongside tours_rejected_at_splice ("the tour never fit")
         // and tours_expired_pending ("the gate was too tight") - see this class's javadoc and
         // METHODS-LOG 2.18 for what conflating those two cost. budget_overrides_expiry is the
@@ -463,22 +540,24 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
             // which the ramp never bound indistinguishable from one in which it carried every
             // marginal tour - and the first of those tested nothing, while looking healthy.
             lines.add("budget_urgency_admits;" + budgetStats.urgencyAdmits());
-            // The measured routed-vs-free-flow-bound ratio, i.e. what Modular.CHAIN_BOOTSTRAP_FACTOR
-            // is guessing at. It is the only invented constant in the honest-envelope fix, and it
-            // can only be retired by measurement if the measurement leaves the run.
-            //
-            // ABSENCE, not an empty cell and not NaN, is how "nothing was dispatched" is said -
-            // the same convention the budget rows themselves use one level up (budget_active;0
-            // with no counter rows). Every value in this file is a number that a reader parses as
-            // one; an empty cell throws in the reader, and the literal NaN is worse, because it
-            // parses and then propagates silently through any mean taken downstream.
-            // chain_ratio_samples is always written, so "no dispatches" is still stated
-            // explicitly rather than left to the absence of the other two rows.
-            lines.add("chain_ratio_samples;" + budgetStats.chainRatioSamples());
-            if (budgetStats.chainRatioSamples() > 0) {
-                lines.add("chain_ratio_p90;" + budgetStats.chainRatioP90());
-                lines.add("chain_ratio_max;" + budgetStats.chainRatioMax());
-            }
+        }
+        // The measured routed-vs-free-flow-bound ratio, i.e. what Modular.CHAIN_BOOTSTRAP_FACTOR
+        // is guessing at. It is the only invented constant in the honest-envelope fix, and it can
+        // only be retired by measurement if the measurement leaves the run. Written on EVERY run
+        // since 2026-11-18 (audit MOD-07): the ratio is measured in every arm, and before it was
+        // published only when the budget ran. Same position as before for budget runs (right
+        // after the counters); on budget-off runs it now follows budget_active;0.
+        //
+        // ABSENCE, not an empty cell and not NaN, is how "nothing was dispatched" is said for the
+        // p90/max pair. Every value in this file is a number that a reader parses as one; an empty
+        // cell throws in the reader, and the literal NaN is worse, because it parses and then
+        // propagates silently through any mean taken downstream. chain_ratio_samples is always
+        // written, so "no dispatches" is still stated explicitly rather than left to the absence
+        // of the other two rows.
+        lines.add("chain_ratio_samples;" + chainRatioStats.chainRatioSamples());
+        if (chainRatioStats.chainRatioSamples() > 0) {
+            lines.add("chain_ratio_p90;" + chainRatioStats.chainRatioP90());
+            lines.add("chain_ratio_max;" + chainRatioStats.chainRatioMax());
         }
         // Task 10 (spec 2026-08-17, "make the idealisations measurable"): one MORE row per site
         // that ever recorded a swap, APPENDED after the twenty-six names above - same append-only
@@ -489,6 +568,13 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
         // global figure cannot regress; see ModularKpiHandlerTest for the pinning assertion.
         peakConcurrentSwapsBySite().forEach((site, peak) ->
                 lines.add("peak_concurrent_swaps_" + site + ";" + peak));
+        // Audit MOD-08: MATSim also shuts down - and calls this method - when the run dies. The
+        // CSV then holds a half iteration under the same names as a finished one, so it says so.
+        // Written only on abort and appended LAST: a finished run's CSV is unchanged and no row
+        // position moves. The extractor turns it into a meta flag row.
+        if (event != null && event.isUnexpected()) {
+            lines.add("run_aborted;1");
+        }
         try {
             Path parent = outputCsv.getParent();
             if (parent != null) {
@@ -504,38 +590,93 @@ public final class ModularKpiHandler implements ModularTourEventHandler, Shutdow
     }
 
     /**
+     * The 13 counters the shutdown-time conservation check reads (code-hygiene wave 2026-11-25,
+     * METHODS-LOG 2.80). Built only through {@link #builder()} with one named setter per field, so
+     * the call site cannot swap two counters the way 13 positional {@code long} parameters could:
+     * such a swap would corrupt the only safeguard of the freight bookkeeping, and for the
+     * symmetric identities (e.g. served vs. unserved) it would not even flip a flag.
+     * {@link #toString()} names every field with its value; the violation log uses it.
+     */
+    record ConservationCounters(long toursPlanned, long toursExpired, long toursDispatched,
+            long toursCompleted, long toursIncomplete, long toursPendingEod,
+            long parcelsPlanned, long parcelsExpired, long parcelsDispatched, long parcelsServed,
+            long parcelsUnserved, long parcelsPendingEod, long deltaParcels) {
+
+        static Builder builder() {
+            return new Builder();
+        }
+
+        /** Named setters; {@link #build()} fails if any counter was left unset. */
+        static final class Builder {
+            private Long toursPlanned, toursExpired, toursDispatched, toursCompleted, toursIncomplete,
+                    toursPendingEod, parcelsPlanned, parcelsExpired, parcelsDispatched, parcelsServed,
+                    parcelsUnserved, parcelsPendingEod, deltaParcels;
+
+            Builder toursPlanned(long v) { toursPlanned = v; return this; }
+            Builder toursExpired(long v) { toursExpired = v; return this; }
+            Builder toursDispatched(long v) { toursDispatched = v; return this; }
+            Builder toursCompleted(long v) { toursCompleted = v; return this; }
+            Builder toursIncomplete(long v) { toursIncomplete = v; return this; }
+            Builder toursPendingEod(long v) { toursPendingEod = v; return this; }
+            Builder parcelsPlanned(long v) { parcelsPlanned = v; return this; }
+            Builder parcelsExpired(long v) { parcelsExpired = v; return this; }
+            Builder parcelsDispatched(long v) { parcelsDispatched = v; return this; }
+            Builder parcelsServed(long v) { parcelsServed = v; return this; }
+            Builder parcelsUnserved(long v) { parcelsUnserved = v; return this; }
+            Builder parcelsPendingEod(long v) { parcelsPendingEod = v; return this; }
+            Builder deltaParcels(long v) { deltaParcels = v; return this; }
+
+            ConservationCounters build() {
+                return new ConservationCounters(
+                        req(toursPlanned, "toursPlanned"), req(toursExpired, "toursExpired"),
+                        req(toursDispatched, "toursDispatched"), req(toursCompleted, "toursCompleted"),
+                        req(toursIncomplete, "toursIncomplete"), req(toursPendingEod, "toursPendingEod"),
+                        req(parcelsPlanned, "parcelsPlanned"), req(parcelsExpired, "parcelsExpired"),
+                        req(parcelsDispatched, "parcelsDispatched"), req(parcelsServed, "parcelsServed"),
+                        req(parcelsUnserved, "parcelsUnserved"), req(parcelsPendingEod, "parcelsPendingEod"),
+                        req(deltaParcels, "deltaParcels"));
+            }
+
+            private static long req(Long v, String name) {
+                if (v == null) {
+                    throw new IllegalStateException("ConservationCounters: " + name + " not set");
+                }
+                return v;
+            }
+        }
+    }
+
+    /**
      * Loud but NON-FATAL (design mandate): logs an error and returns, never throws. A run that
      * already spent hours computing must still write its CSV even if the accounting looks
      * suspect - see class javadoc for which of the five identities can actually fail vs. which
      * are tautological by construction.
      */
-    private void logConservationViolationIfAny(long toursPlanned, long toursExpired,
-            long toursDispatched, long toursCompleted, long toursIncomplete, long toursPendingEod,
-            long parcelsPlanned, long parcelsExpired, long parcelsDispatched, long parcelsServed,
-            long parcelsUnserved, long parcelsPendingEod, long deltaParcels) {
-        boolean toursConserve = toursPlanned == toursExpired + toursDispatched + toursPendingEod;
-        boolean toursDispatchConserves = toursDispatched == toursCompleted + toursIncomplete;
-        boolean parcelsConserve = parcelsPlanned == parcelsExpired + parcelsDispatched + parcelsPendingEod;
-        boolean parcelsDispatchConserves = parcelsDispatched == parcelsServed + parcelsUnserved;
-        boolean deltaConserves = deltaParcels == parcelsPlanned - parcelsServed;
+    private void logConservationViolationIfAny(ConservationCounters c) {
+        boolean toursConserve = c.toursPlanned() == c.toursExpired() + c.toursDispatched() + c.toursPendingEod();
+        boolean toursDispatchConserves = c.toursDispatched() == c.toursCompleted() + c.toursIncomplete();
+        boolean parcelsConserve = c.parcelsPlanned()
+                == c.parcelsExpired() + c.parcelsDispatched() + c.parcelsPendingEod();
+        boolean parcelsDispatchConserves = c.parcelsDispatched() == c.parcelsServed() + c.parcelsUnserved();
+        boolean deltaConserves = c.deltaParcels() == c.parcelsPlanned() - c.parcelsServed();
         if (!toursConserve || !toursDispatchConserves || !parcelsConserve
                 || !parcelsDispatchConserves || !deltaConserves) {
             LOG.error("Modular KPI conservation identity VIOLATED - CSV is suspect. "
                     + "toursConserve={} toursDispatchConserves={} parcelsConserve={} "
-                    + "parcelsDispatchConserves={} deltaConserves={}",
+                    + "parcelsDispatchConserves={} deltaConserves={} counters={}",
                     toursConserve, toursDispatchConserves, parcelsConserve,
-                    parcelsDispatchConserves, deltaConserves);
+                    parcelsDispatchConserves, deltaConserves, c);
         }
         // Minor 2 (Task 9 review): identities 1/3 above are tautological by construction (see
         // class javadoc) - a tour double-counted into more than one bucket (e.g. both EXPIRED and
         // DISPATCHED) would silently drive a *_pending_eod residual NEGATIVE without tripping any
         // of the five identities. This is the one hole the identity set structurally cannot see,
         // so it gets its own explicit, independent check.
-        if (toursPendingEod < 0 || parcelsPendingEod < 0) {
+        if (c.toursPendingEod() < 0 || c.parcelsPendingEod() < 0) {
             LOG.error("Modular KPI pending_eod residual is NEGATIVE - some tour (or its parcels)"
                     + " was counted in more than one mutually-exclusive bucket (e.g. both expired"
                     + " and dispatched). toursPendingEod={} parcelsPendingEod={}",
-                    toursPendingEod, parcelsPendingEod);
+                    c.toursPendingEod(), c.parcelsPendingEod());
         }
     }
 

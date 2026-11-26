@@ -13,6 +13,7 @@ Run-tag substrings and machine-specific path prefixes are normalised away, so on
 parameter differences remain. Exit code 1 if any substantive difference is found.
 """
 import argparse
+import gzip
 import re
 import sys
 
@@ -30,13 +31,21 @@ NODE_RE = re.compile(
     r'|</(?:module|parameterset)>'
     r'|<param name="([^"]+)" value="([^"]*)"')
 
+# Hannover sweep runs carry their one sweep parameter (the legacy vehicle capacity) only in
+# the run tag -- BASECASE_<date>_<cap>[v<series>]..., e.g. 170v2, 50v2_l. TAG_RE normalises the
+# tag away, so it is read from the raw runId first and shown as a pseudo parameter.
+SWEEP_CAP_RE = re.compile(r'^BASECASE_\d+_(\d+)(?:v\d+)?(?:_|$)')
+SWEEP_KEY = 'run name/sweep_capacity'
+
 # differences in these paths are bookkeeping, not model behaviour
 COSMETIC = ('controller/outputDirectory',)
 
 
 def params(path):
-    """Map 'module/parameterset/param' -> list of normalised values."""
-    with open(path, encoding='utf-8', errors='replace') as fh:
+    """Map 'module/parameterset/param' -> list of normalised values. A path ending in .gz is
+    read gzip-compressed."""
+    opener = gzip.open if str(path).endswith('.gz') else open
+    with opener(path, 'rt', encoding='utf-8', errors='replace') as fh:
         text = fh.read()
     out, stack = {}, []
     for m in NODE_RE.finditer(text):
@@ -48,6 +57,10 @@ def params(path):
         else:
             key = "/".join(stack) + "/" + m.group(3)
             val = m.group(4).replace(BS, '/')
+            if key == 'controller/runId':
+                sweep = SWEEP_CAP_RE.match(val)
+                if sweep:
+                    out.setdefault(SWEEP_KEY, []).append(sweep.group(1))
             val = TAG_RE.sub('<RUN>', val)
             val = REPO_RE.sub('<REPO>/', val)
             val = HOME_RE.sub('<HOME>', val)

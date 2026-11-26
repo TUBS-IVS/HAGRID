@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import gzip
 import sys
 from pathlib import Path
 
@@ -72,3 +73,64 @@ def test_a_different_scenario_is_still_a_difference(tmp_path):
                  .replace("/carriers/", "/carriers_alt/"), encoding="utf-8")
     assert [k for k, _, _ in config_diff.diff(a, b)["real"]] == [
         "freightCarriers/carriersFile"]
+
+
+@pytest.mark.parametrize("tag_a,tag_b,expect", [
+    ("170v2", "300v2", [("run name/sweep_capacity", ["170"], ["300"])]),
+    ("50v2_l", "300v2", [("run name/sweep_capacity", ["50"], ["300"])]),
+    ("170v2", "170v3", []),            # replicate series, same capacity
+])
+def test_hannover_sweep_capacity_shows_although_the_run_tag_is_normalised(
+        tmp_path, tag_a, tag_b, expect):
+    """The Hannover sweep parameter (legacy vehicle capacity) is not in the MATSim
+    config; it only lives in the run tag, which TAG_RE normalises away. Two runs 170
+    parcels apart used to compare IDENTICAL."""
+    a = tmp_path / "a.xml"
+    b = tmp_path / "b.xml"
+    a.write_text(_RUN_CFG.format(run="BASECASE_13052025_%s_iter150_jsprit1000" % tag_a,
+                                 suffix="_x"), encoding="utf-8")
+    b.write_text(_RUN_CFG.format(run="BASECASE_13052025_%s_iter150_jsprit1000" % tag_b,
+                                 suffix="_x"), encoding="utf-8")
+    assert config_diff.diff(a, b)["real"] == expect
+
+
+def test_a_tag_without_a_capacity_adds_no_sweep_row(tmp_path):
+    a = tmp_path / "a.xml"
+    a.write_text(_RUN_CFG.format(run="BASECASE_13052025_poc", suffix="_x"),
+                 encoding="utf-8")
+    assert "run name/sweep_capacity" not in config_diff.params(a)
+
+
+# drtOff control arm (Lausitz v2, Teilplan C task C9): the output configs of one mini scenario run
+# with DRT and with drtOff=true, written by DrtOffTest.configDiffOnlyDrtSections (which also fails
+# when they drift from the Java composition).
+_DRT_OFF = Path(__file__).resolve().parent / "fixtures" / "drt_off"
+#: where "same scenario, no DRT" may differ: the DRT groups, the DRT feeder of the rail
+#: intermodality, and the mode-choice set
+_DRT_SECTIONS = ("dvrp/", "multiModeDrt/", "swissRailRaptor/intermodalAccessEgress/",
+                 "subtourModeChoice/modes")
+
+
+def test_drt_off_config_differs_from_the_drt_config_only_in_the_drt_sections():
+    real = config_diff.diff(_DRT_OFF / "drt_on.output_config.xml.gz",
+                            _DRT_OFF / "drt_off.output_config.xml.gz")["real"]
+    keys = [k for k, _, _ in real]
+    assert [k for k in keys if not k.startswith(_DRT_SECTIONS)] == []
+    # positive control: the control arm really lacks the DRT parts
+    assert any(k.startswith("multiModeDrt/") for k in keys)
+    assert any(k.startswith("dvrp/") for k in keys)
+    assert "subtourModeChoice/modes" in keys
+    modes = dict((k, (a, b)) for k, a, b in real)["swissRailRaptor/intermodalAccessEgress/mode"]
+    assert sorted(modes[0]) == ["drt", "walk"] and modes[1] == ["walk"]
+
+
+def test_drt_off_fixture_diff_is_not_blind_to_a_scoring_change(tmp_path):
+    """The prefix filter above must not hide a change outside the DRT sections."""
+    off = gzip.decompress((_DRT_OFF / "drt_off.output_config.xml.gz").read_bytes()).decode("utf-8")
+    money = 'name="marginalUtilityOfMoney" value="1.0"'
+    assert money in off
+    changed = tmp_path / "changed.xml"
+    changed.write_text(off.replace(money, 'name="marginalUtilityOfMoney" value="2.0"'), encoding="utf-8")
+    keys = [k for k, _, _ in config_diff.diff(_DRT_OFF / "drt_on.output_config.xml.gz", changed)["real"]]
+    assert [k for k in keys if not k.startswith(_DRT_SECTIONS)] == [
+        "scoring/scoringParameters/marginalUtilityOfMoney"]

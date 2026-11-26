@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   <li>Aus {@code hagrid.core} zeigen nur die Schaltzentralen-Klassen in die Studienpakete.</li>
  * </ol>
  * Gescannt wird der gesamte Quelltext ohne Kommentare, nicht nur {@code import}-Zeilen,
- * damit voll qualifizierte Referenzen (z. B. in {@code HagridPaths}) mitzählen.
+ * damit voll qualifizierte Referenzen (wie früher in {@code HagridPaths}) mitzählen.
  */
 @DisplayName("Architecture rules: core / hannover / lausitz")
 class ArchitectureRulesTest {
@@ -31,7 +31,6 @@ class ArchitectureRulesTest {
     // two classes in different packages may share a name, and a name-keyed allowlist
     // would wave both of them through.
     private static final Set<String> CORE_SWITCHBOARD = Set.of(
-            "core/HagridPaths.java",
             "core/simulation/HAGRIDScenarioBuilder.java",
             "core/simulation/HAGRIDSimulationConfig.java",
             "core/simulation/SimulationRunnerUtils.java");

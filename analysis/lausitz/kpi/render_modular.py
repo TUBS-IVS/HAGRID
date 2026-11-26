@@ -75,17 +75,22 @@ def _tiles(data):
 
     v = _kpi(k, "delivery_rate")
     if v is not None:
-        t.append(_tile(_fmt_pct(v), "Zustellquote (operativ)",
-                       tip="Zugestellt / Nachfrage, Not-at-home-Overlay NICHT abgezogen "
+        t.append(_tile(_fmt_pct(v), "Zustellquote (fristgerecht)",
+                       tip="Fristgerecht zugestellt / angeboten (parcel_counts, in allen drei "
+                           "Armen gleich definiert): fristgerecht = Beginn des "
+                           "MODULAR_FREIGHT_STOP-Tasks <= 21:00, nicht das Ende der Standzeit. "
+                           "Not-at-home-Overlay NICHT abgezogen "
                            "(armübergreifende Konvention, METHODS-LOG §2.21). Das gewürfelte "
                            "Overlay steht als parcels_missed_overlay in der KPI-Tabelle; eine "
                            "Netto-Quote weist 1d nicht aus."))
 
-    served, planned = _kpi(k, "parcels_served"), _kpi(k, "parcels_planned")
-    if served is not None:
+    delivered, planned = _kpi(k, "parcels_delivered"), _kpi(k, "parcels_planned")
+    if delivered is not None:
         sub = (_fmt_de(planned) + " geplant") if planned is not None else ""
-        t.append(_tile(_fmt_de(served), "Pakete zugestellt", sub,
-                       tip="parcels_served: tatsächlich zugestellte Pakete."))
+        t.append(_tile(_fmt_de(delivered), "Pakete zugestellt", sub,
+                       tip="parcels_delivered (parcel_counts): Pakete aus STOP_SERVED, deren "
+                           "Stopp tatsächlich begonnen hat -- dieselbe Zählung wie in den "
+                           "anderen Armen."))
 
     v = _kpi(k, "delta_parcels")
     if v is not None:
@@ -131,14 +136,14 @@ def _tiles(data):
                        tip="deadhead_km_planned / (deadhead + service). GEPLANTE Werte aus dem "
                            "jsprit-Tourenplan, nicht aus dem Mobsim."))
 
-    late = _kpi(k, "parcels_served_late")
+    late = _kpi(k, "parcels_late")
     if late is not None:
         sub = ""
-        if served is not None and served > 0:
-            sub = _fmt_pct(late / served) + " der zugestellten"
+        if delivered is not None and delivered > 0:
+            sub = _fmt_pct(late / delivered) + " der zugestellten"
         t.append(_tile(_fmt_de(late), "Pakete verspätet", sub,
-                       tip="parcels_served_late (C8): zugestellt, aber nach dem zugesagten "
-                           "Zeitfenster."))
+                       tip="parcels_late (parcel_counts): zugestellt, aber der Stopp begann "
+                           "nach 21:00."))
 
     return "".join(t)
 

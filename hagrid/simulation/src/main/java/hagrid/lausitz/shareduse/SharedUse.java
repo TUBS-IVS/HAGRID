@@ -17,6 +17,14 @@ public final class SharedUse {
     public static final String ACT_DELIVERY = "parcelDelivery";
     public static final double DEPOT_LOAD_PER_PARCEL_S = 30.0;  // bulk depot loading (faster than the 2 min/parcel door delivery)
     public static final double MAX_PICKUP_DURATION_S = 600.0;   // cap depot load time
+    /**
+     * The one parcel stop floor (spec 2026-11-17 section 4.4): no stop that serves a parcel is
+     * shorter than this. Read by BOTH the 1c stop-time calculator (as the minimum stop duration)
+     * and the χ-gate (as the floor of the request's own dwell it nets out), so the gate can never
+     * subtract a dwell the schedule does not contain. Was {@code drtCfg.getStopDuration()} (60 s)
+     * in both places until {@code paxStopTimes} made that value a passenger time.
+     */
+    public static final double PARCEL_STOP_FLOOR_S = 60.0;
     public static final int DURATION_PER_PARCEL_MIN = 2;    // parity: LmdCarrierBuilder (door delivery)
     public static final int MAX_DURATION_PER_STOP_MIN = 15; // parity: LmdCarrierBuilder
     /** 07:30 earliest delivery/submission (rev. 2026-07-20), = the shared delivery-day start. */

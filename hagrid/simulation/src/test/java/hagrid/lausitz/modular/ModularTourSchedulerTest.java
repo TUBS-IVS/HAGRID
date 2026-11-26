@@ -31,6 +31,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
 
 @DisplayName("ModularTourScheduler")
 class ModularTourSchedulerTest {
@@ -471,6 +472,111 @@ class ModularTourSchedulerTest {
         // NOTE: that the repeat is served from the per-tour cache rather than recomputed is not
         // observable at this seam (the bound's router is internal by design). Its cost effect is
         // what reOfferedHopelessTourIsNotReRouted pins.
+    }
+
+    // --- B10: approach() / trySchedule() (modularDispatch=v2) ---
+
+    @Test
+    @DisplayName("trySchedule: accepted chain reports approach and core, which add up to routedDurationS")
+    void tryScheduleSplitsApproachAndCore() {
+        ModularFreightTour tour = tour(depotLink, 21 * 3600.0,
+                stop(stopLink1, 240.0, 2), stop(stopLink2, 360.0, 3));
+        double now = 8 * 3600.0;
+        ModularTourScheduler.Approach a = scheduler.approach(vehicle, tour, now);
+        ModularTourScheduler.Attempt r = scheduler.trySchedule(vehicle, tour, now, a);
+
+        assertThat(r.accepted()).isTrue();
+        assertThat(r.rejection()).isNull();
+        assertThat(r.approachS().getAsDouble()).isEqualTo(a.approachS()).isPositive();
+        assertThat(r.approachS().getAsDouble() + r.routedChainS().getAsDouble())
+                .isCloseTo(r.excursion().routedDurationS(), within(1e-9));
+        Task swapOut = vehicle.getSchedule().getTasks().get(2);
+        assertThat(swapOut).isInstanceOf(ModularCapacityChangeTask.class);
+        assertThat(swapOut.getBeginTime()).as("the core starts where the approach ends").isEqualTo(a.arrival());
+        assertThat(r.routedChainS().getAsDouble())
+                .isEqualTo(r.excursion().plannedCompletion() - swapOut.getBeginTime());
+    }
+
+    @Test
+    @DisplayName("trySchedule: a ROUTED refusal carries the measured core and approach, schedule untouched")
+    void tryScheduleRoutedRejectionCarriesMeasurements() {
+        TravelTime slowTt = (link, time, person, veh) -> 2.0 * link.getLength() / link.getFreespeed();
+        ModularTourScheduler slow = new ModularTourScheduler(network, slowTt,
+                new TimeAsTravelDisutility(slowTt), new DrtTaskFactoryImpl(), loadType);
+        double now = 8 * 3600.0;
+        ModularFreightTour generous = tour(depotLink, 21 * 3600.0, stop(stopLink1, 240.0, 2));
+        DvrpVehicle twin = fixtureVehicle(network.getLinks().get(Id.createLinkId("start")), "drt_t");
+        double core = slow.trySchedule(twin, generous, now, slow.approach(twin, generous, now))
+                .routedChainS().getAsDouble();
+        double bound = slow.minimumChainDurationS(generous);
+        assertThat(core).as("fixture: congested core above the free-flow bound").isGreaterThan(bound + 10.0);
+
+        ModularTourScheduler.Approach a = slow.approach(vehicle, generous, now);
+        ModularFreightTour tight = tour(depotLink, a.arrival() + (bound + core) / 2.0, stop(stopLink1, 240.0, 2));
+        int before = vehicle.getSchedule().getTaskCount();
+        ModularTourScheduler.Attempt r = slow.trySchedule(vehicle, tight, now, slow.approach(vehicle, tight, now));
+
+        assertThat(r.accepted()).isFalse();
+        assertThat(r.rejection()).isEqualTo(ModularTourScheduler.Rejection.ROUTED);
+        assertThat(r.routedChainS().getAsDouble()).isEqualTo(core);
+        assertThat(r.approachS().getAsDouble()).isEqualTo(a.approachS());
+        assertThat(vehicle.getSchedule().getTaskCount()).isEqualTo(before);
+        assertThat(vehicle.getSchedule().getTasks().get(0).getEndTime()).isEqualTo(vehicle.getServiceEndTime());
+    }
+
+    @Test
+    @DisplayName("trySchedule: the early bound uses the known approach, refuses without routing the chain")
+    void tryScheduleEarlyBoundUsesTheKnownApproach() {
+        CountingTravelTime counting = new CountingTravelTime();
+        ModularTourScheduler counted = schedulerWith(counting);
+        double now = 8 * 3600.0;
+        ModularFreightTour probe = tour(depotLink, 21 * 3600.0, stop(stopLink1, 240.0, 2));
+        ModularTourScheduler.Approach a = counted.approach(vehicle, probe, now);
+        double bound = counted.minimumChainDurationS(probe);
+        // departure + bound fits, arrival + bound does not
+        ModularFreightTour t = tour(depotLink, now + bound + a.approachS() / 2.0, stop(stopLink1, 240.0, 2));
+        ModularTourScheduler.Approach forT = counted.approach(vehicle, t, now);
+        counting.lookups = 0;
+
+        ModularTourScheduler.Attempt r = counted.trySchedule(vehicle, t, now, forT);
+
+        assertThat(r.rejection()).isEqualTo(ModularTourScheduler.Rejection.EARLY_LOWER_BOUND);
+        assertThat(r.routedChainS()).isEmpty();
+        assertThat(r.approachS()).isEmpty();
+        assertThat(counting.lookups).as("no chain routing").isZero();
+        assertThat(vehicle.getSchedule().getTaskCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("trySchedule: an approach computed for another link is refused before any mutation")
+    void staleApproachIsRefused() {
+        ModularFreightTour tour = tour(depotLink, 21 * 3600.0, stop(stopLink1, 240.0, 2));
+        DvrpVehicle atDepot = fixtureVehicle(network.getLinks().get(depotLink), "drt_dep");
+        ModularTourScheduler.Approach fromStart = scheduler.approach(vehicle, tour, 8 * 3600.0);
+
+        assertThatThrownBy(() -> scheduler.trySchedule(atDepot, tour, 8 * 3600.0, fromStart))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("drt_dep");
+        assertThat(atDepot.getSchedule().getTaskCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("schedule() and trySchedule(own approach) agree on verdict and completion (legacy path unchanged)")
+    void scheduleAgreesWithTrySchedule() {
+        double now = 8 * 3600.0;
+        DvrpVehicle probe = fixtureVehicle(network.getLinks().get(Id.createLinkId("start")), "drt_p");
+        double completion = scheduler.schedule(probe,
+                tour(depotLink, 21 * 3600.0, stop(stopLink1, 240.0, 2)), now).orElseThrow().plannedCompletion();
+        for (int offset = -1500; offset <= 200; offset += 25) {
+            ModularFreightTour t = tour(depotLink, completion + offset, stop(stopLink1, 240.0, 2));
+            DvrpVehicle v1 = fixtureVehicle(network.getLinks().get(Id.createLinkId("start")), "drt_l" + offset);
+            DvrpVehicle v2 = fixtureVehicle(network.getLinks().get(Id.createLinkId("start")), "drt_v" + offset);
+            Optional<ModularTourScheduler.ScheduledExcursion> legacy = scheduler.schedule(v1, t, now);
+            ModularTourScheduler.Attempt v2r = scheduler.trySchedule(v2, t, now, scheduler.approach(v2, t, now));
+            assertThat(v2r.accepted()).as("offset %s", offset).isEqualTo(legacy.isPresent());
+            legacy.ifPresent(e -> assertThat(v2r.excursion()).isEqualTo(e));
+            assertThat(v2.getSchedule().getTaskCount()).isEqualTo(v1.getSchedule().getTaskCount());
+        }
     }
 
     // --- fixture helpers ---

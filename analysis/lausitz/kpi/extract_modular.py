@@ -75,7 +75,8 @@ Task 6 (self-referential capacity budget, plan 2026-09-04) added a tenth thing:
     `budget_blocked_dispatches` counts ATTEMPTS, not tours -- when the budget is tight every
     pending tour is re-checked every simstep, so one tour held all morning contributes
     thousands. It is a pressure measure and must never be read against tours_planned; the unit
-    string says "attempts" for exactly that reason. `budget_overrides_expiry` is the honesty
+    string says "attempts" for exactly that reason. `budget_overrides_expiry` (a DISPATCH count,
+    see item 11) is the honesty
     check on the arm: a high count means the budget was overridden into decoration and the run
     is really the old theta gate wearing a new name. Together with tours_rejected_at_splice
     ("the tour never fit") and tours_expired_pending ("the gate was too tight") they are the
@@ -95,11 +96,12 @@ The honest-envelope plan (2026-09-05, METHODS-LOG 2.58) added an eleventh:
     budget_overrides_expiry, which is now the terminal branch (deadline already passed) -- the
     two must not be summed, since a large override count still means the budget was decorative.
 
-    Both counters are incremented per ATTEMPT, when the budget admits the tour and BEFORE the
-    splicer gives its verdict. A tour the splicer then refuses stays pending and is counted
-    again on every dispatch tick until it leaves or expires, so neither number is a count of
-    dispatches and neither may be read against tours_dispatched; the unit string says
-    "attempts", as for budget_blocked_dispatches.
+    Both counters are incremented per DISPATCH since audit MOD-02 (2026-11-18): the budget
+    verdict is taken first, but the count is booked only after the splicer accepted the tour.
+    Before that fix they were booked at admission, so a tour the splicer refused was counted
+    again on every dispatch tick and neither number could be read against tours_dispatched.
+    Both are now bounded by tours_dispatched and carry the unit "dispatches". Only
+    budget_blocked_dispatches stays per ATTEMPT (unit "attempts").
 
     `chain_ratio_p90` / `chain_ratio_max` are the observed routedDurationS divided by the
     scheduler's free-flow lower bound, i.e. the measurement that retires
@@ -108,6 +110,13 @@ The honest-envelope plan (2026-09-05, METHODS-LOG 2.58) added an eleventh:
     ABSENCE rather than NaN is how "nothing was dispatched" is stated, matching the
     budget_active convention one level up. Same silent backward-compat: absent on every CSV
     written before 2026-09-05, no flag row for it.
+
+The audit fixes of 2026-11-18 (MOD-07/08) changed the schema twice more; both variants read:
+12. The chain-ratio rows are written on EVERY run since then, not only with the budget, so
+    they are read independently of budget_active (older CSVs: only on budget runs).
+13. A run that died writes `run_aborted;1` as its last row; it becomes the flag row
+    ("meta", "modular_run_aborted"). Finished runs and older CSVs have no such row and emit
+    nothing.
 
 Unreadable-CSV policy (review M1): a MISSING modular_tour_stats.csv is a different case --
 `has_modular_stats` gates every call into `extract`, so that stays silent
@@ -122,7 +131,9 @@ from pathlib import Path
 
 import pandas as pd
 
+import parcel_counts
 from common import row
+from parse_checks import MissingColumnError
 
 
 def has_modular_stats(run_dir, meta):
@@ -154,7 +165,9 @@ _REQUIRED_FIELDS = (
 )
 
 
-def extract(run_dir, prefix):
+def extract(run_dir, prefix, streams=None):
+    """`streams`: the events_cache.CacheStreams build_kpis holds (None resolves
+    them in parcel_counts)."""
     csv_path = Path(run_dir) / (prefix + ".modular_tour_stats.csv")
     try:
         # Review Important 1: the try/except below must cover ONLY the CSV read and the
@@ -179,7 +192,7 @@ def extract(run_dir, prefix):
         return [row("meta", "modular_stats_unreadable", 1, "flag",
                      "modular_tour_stats.csv unreadable (" + type(exc).__name__ + ": "
                      + reason + ") - no modular KPI rows emitted, review M1")]
-    return _rows_from_stats(stats, core, run_dir, prefix)
+    return _rows_from_stats(stats, core, run_dir, prefix, streams)
 
 
 def _district_rows(run_dir, prefix):
@@ -221,6 +234,8 @@ def _district_rows(run_dir, prefix):
         try:
             carriers = carriers_parse.parse_carriers(cand)
             break
+        except MissingColumnError:  # a broken input aborts, it is not an absent source
+            raise
         except Exception as e:
             misses.append(cand.name + " (" + str(e) + ")")
     if carriers is None:
@@ -242,7 +257,7 @@ def _district_rows(run_dir, prefix):
     return rows
 
 
-def _rows_from_stats(stats, core, run_dir, prefix):
+def _rows_from_stats(stats, core, run_dir, prefix, streams=None):
     # All counts, not measurements -- ints throughout (ambiguity resolution: identity checks
     # compare ints exactly, including identity 5's delta_parcels). Pulled from `core` (already
     # int-cast inside extract()'s try/except, review Important 1) rather than re-looked-up
@@ -389,7 +404,7 @@ def _rows_from_stats(stats, core, run_dir, prefix):
                             int(stats["budget_blocked_dispatches"]), "attempts",
                             "modular_tour_stats (per ATTEMPT, not per tour - see module docstring)"))
             rows.append(row("modular", "budget_overrides_expiry",
-                            int(stats["budget_overrides_expiry"]), "attempts",
+                            int(stats["budget_overrides_expiry"]), "dispatches",
                             "modular_tour_stats (high = the budget was decorative)"))
             # 2026-09-05 (METHODS-LOG 2.58). .get() with a None default here and NOT stats[...]
             # -- unlike the two counters above, because a budget_active;1 CSV written between
@@ -398,37 +413,48 @@ def _rows_from_stats(stats, core, run_dir, prefix):
             # like the pre-Task-6 CSVs the block above tolerates.
             if stats.get("budget_urgency_admits") is not None:
                 rows.append(row("modular", "budget_urgency_admits",
-                                int(stats["budget_urgency_admits"]), "attempts",
+                                int(stats["budget_urgency_admits"]), "dispatches",
                                 "modular_tour_stats (0 = the urgency ramp never bound)"))
-            # The ratio pair is present only when something was dispatched; chain_ratio_samples
-            # carries that fact, so it is emitted whenever it exists and the pair follows it.
-            if stats.get("chain_ratio_samples") is not None:
-                samples = int(stats["chain_ratio_samples"])
-                rows.append(row("modular", "chain_ratio_samples", samples, "dispatches",
-                                "modular_tour_stats (routed/free-flow-bound sample count)"))
-                if samples:
-                    rows.append(row("modular", "chain_ratio_p90",
-                                    float(stats["chain_ratio_p90"]), "ratio",
-                                    "modular_tour_stats (routedDurationS / minimumChainDurationS;"
-                                    " checks CHAIN_BOOTSTRAP_FACTOR, 1.15 since 2026-09-06)"))
-                    rows.append(row("modular", "chain_ratio_max",
-                                    float(stats["chain_ratio_max"]), "ratio",
-                                    "modular_tour_stats (worst observed routed/bound ratio)"))
 
-    # Zustellquoten-Konvention (2026-08-10, METHODS-LOG 2.21): dieser Arm hatte gar keine
-    # Quote -- nur delta_share_*, das die NICHT-Zustellung nach Ursache aufteilt. Der
-    # Drei-Arm-Vergleich braucht EINEN Namen auf EINER Basis: zugestellt / Nachfrage, das
-    # Not-at-home-Overlay NICHT abgezogen. parcels_served ist hier schon brutto --
-    # parcels_missed_overlay wird ausgewiesen, aber nirgends subtrahiert (nachgerechnet an
-    # m1d010: die Fehlmenge von 126 Paketen liegt UNTER dem Overlay von 393, das Overlay kann
-    # darin also nicht enthalten sein).
-    # Nenner ist parcels_demand, wo vorhanden: jsprit-unzugeordnete Pakete sind ein echter
-    # Zustellausfall und gehören in die Quote. Auf alten CSVs ohne den Task-1-Block bleibt
-    # parcels_planned der Nenner, dann fehlen sie -- dokumentierte Degradation, kein Fehler.
-    rate_denominator = parcels_demand if has_plan_stats else parcels_planned
-    if rate_denominator:
-        rows.append(row("freight", "delivery_rate", parcels_served / rate_denominator,
-                        "share", "modular_tour_stats (operational: overlay NOT deducted)"))
+    # The ratio pair is present only when something was dispatched; chain_ratio_samples carries
+    # that fact, so it is emitted whenever it exists and the pair follows it. NOT nested under
+    # budget_active any more (audit MOD-07, 2026-11-18): Java writes these rows on every run
+    # since then, budget or not. Both CSV variants read correctly: before 2026-11-18 the rows
+    # exist only on budget runs, and where they are absent nothing is emitted.
+    if stats.get("chain_ratio_samples") is not None:
+        samples = int(stats["chain_ratio_samples"])
+        defn = _chain_ratio_definition(run_dir)
+        rows.append(row("modular", "chain_ratio_samples", samples, "dispatches",
+                        "modular_tour_stats (routed/free-flow-bound sample count) -- " + defn))
+        if samples:
+            rows.append(row("modular", "chain_ratio_p90",
+                            float(stats["chain_ratio_p90"]), "ratio",
+                            "modular_tour_stats (checks CHAIN_BOOTSTRAP_FACTOR, 1.15 since "
+                            "2026-09-06) -- " + defn))
+            rows.append(row("modular", "chain_ratio_max",
+                            float(stats["chain_ratio_max"]), "ratio",
+                            "modular_tour_stats (worst observed routed/bound ratio) -- " + defn))
+
+    # Audit MOD-08 (2026-11-18): Java appends run_aborted;1 when MATSim shut down because the
+    # run died -- the counters then describe a half iteration under the same names as a
+    # finished one. Surfaced as a meta flag; absent on finished runs and on every older CSV
+    # (which could not say either way), so nothing is emitted there.
+    if stats.get("run_aborted") is not None and int(stats["run_aborted"]):
+        rows.append(row("meta", "modular_run_aborted", 1, "flag",
+                        "modular_tour_stats (run_aborted;1 - MATSim shut down unexpectedly,"
+                        " counters cover a partial iteration)"))
+
+    # Zustellquote (Task A13, audit EMI-05/KPI-05): aus parcel_counts, EINE Definition in
+    # allen drei Armen -- fristgerecht zugestellt / angeboten, fristgerecht = Stoppbeginn
+    # <= 21:00. Der Stoppbeginn ist der dvrpTaskStarted des MODULAR_FREIGHT_STOP-Tasks, den
+    # STOP_SERVED (Ende der Standzeit) schliesst; angeboten = parcels_demand (jsprit-
+    # unzugeordnete Pakete sind ein echter Ausfall). Das Not-at-home-Overlay wird weiterhin
+    # nirgends abgezogen (parcels_missed_overlay steht nur da). Alte CSVs ohne parcels_demand
+    # haben keinen Nenner mehr: Quote fehlt (meta parcel_counts_incomplete), statt still
+    # auf parcels_planned auszuweichen.
+    rows += parcel_counts.kpi_rows(
+        parcel_counts.parcel_counts(run_dir, prefix, "modular", streams=streams),
+        "modular (modular_tour_stats + MODULAR_FREIGHT_STOP task starts + STOP_SERVED)")
 
     rows.append(_identity_violation_row(
         tours_planned, tours_expired_pending, tours_dispatched, tours_completed,
@@ -441,6 +467,24 @@ def _rows_from_stats(stats, core, run_dir, prefix):
     # last, additively, so it can never disturb the metric set/order above.
     rows += _district_rows(run_dir, prefix)
     return [r for r in rows if r is not None]
+
+
+def _chain_ratio_definition(run_dir):
+    """Which chain ratio this run's chain_ratio_* rows measure (Teilplan B ruling B10 M4):
+    v1 (legacy dispatch) = routed duration INCLUDING the approach leg / free-flow core bound,
+    v2 (modularDispatch=v2) = routed CORE without the approach / the same bound. The two are
+    not comparable, so every row says which one it is."""
+    from run_meta import read_metadata_json
+    try:
+        mode = (read_metadata_json(run_dir) or {}).get("modular_dispatch")
+    except Exception:  # noqa: BLE001 - a label must not abort the build
+        mode = None
+    common = "chain_ratio_* is defined differently in v1 and v2, not comparable between v1 and v2"
+    if str(mode).lower() == "v2":
+        return ("v2 definition: routed core (without the approach) / free-flow core bound; "
+                + common)
+    return ("v1 definition (modular_dispatch=" + str(mode) + "): routed duration incl. the "
+            "approach / free-flow core bound; " + common)
 
 
 def _identity_violation_row(tours_planned, tours_expired_pending, tours_dispatched,

@@ -171,6 +171,33 @@ class ModularDispatchModuleTest {
         assertThat(budgetStatsBindings(elementsFor(Modular.BudgetMode.SELFREF, 5))).isOne();
     }
 
+    /**
+     * Audit MOD-07: the chain-ratio statistic is bound in BOTH budget modes - exactly once, with
+     * the controler-listener multibinding LINKED to that key (the link is the per-iteration
+     * reset). Static half; that dispatcher and handler really share the object in a live run is
+     * {@code ModularBudgetWiringTest#chainRatioWrittenWithoutBudget}.
+     */
+    @Test
+    @DisplayName("MOD-07: ONE ModularChainRatioStats in both budget modes, listener LINKED to it")
+    void chainRatioStatsBoundOnceRegardlessOfBudget() {
+        for (Modular.BudgetMode mode : Modular.BudgetMode.values()) {
+            List<Element> elements = elementsFor(mode, 5);
+            long bindings = elements.stream()
+                    .filter(e -> e instanceof Binding)
+                    .map(e -> (Binding<?>) e)
+                    .filter(b -> b.getKey().equals(Key.get(ModularChainRatioStats.class)))
+                    .count();
+            long listenerLinks = elements.stream()
+                    .filter(e -> e instanceof LinkedKeyBinding)
+                    .map(e -> (LinkedKeyBinding<?>) e)
+                    .filter(b -> b.getKey().getTypeLiteral().getRawType() == ControlerListener.class)
+                    .filter(b -> b.getLinkedKey().equals(Key.get(ModularChainRatioStats.class)))
+                    .count();
+            assertThat(bindings).as("chain-ratio statistic bindings under budgetMode=%s", mode).isOne();
+            assertThat(listenerLinks).as("listener links under budgetMode=%s", mode).isOne();
+        }
+    }
+
     @Test
     @DisplayName("the budget-off constructor overloads really default to off")
     void shorterModuleConstructorsDefaultToOff() {

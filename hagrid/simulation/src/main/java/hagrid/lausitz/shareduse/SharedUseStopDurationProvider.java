@@ -11,9 +11,10 @@ import java.util.Map;
 /**
  * Per-request stop-duration provider for Shared-Use (cargo hitching).
  *
- * <p>Passengers keep the native DRT stop timing (pickup = drt stopDuration,
- * dropoff = 0), mirroring {@code StaticPassengerStopDurationProvider.of(stopDuration, 0)}.
- * Parcel requests instead get:
+ * <p>Passengers get fixed pickup/dropoff times: under {@code paxStopTimes=legacy} the native DRT
+ * stop timing (pickup = drt stopDuration, dropoff = 0), mirroring
+ * {@code StaticPassengerStopDurationProvider.of(stopDuration, 0)}; under {@code harmann} 28 s / 18 s
+ * (spec 2026-11-17 section 4.4). Parcel requests instead get:
  * <ul>
  *   <li><b>pickup</b> = the depot bulk-load time, which SCALES with the parcel
  *       count via {@link SharedUse#depotPickupSeconds(int)} (M4: the flat
@@ -30,14 +31,23 @@ import java.util.Map;
  */
 public final class SharedUseStopDurationProvider implements PassengerStopDurationProvider {
 
-    private final double paxStopDuration;
+    private final double paxPickupDuration;
+    private final double paxDropoffDuration;
     private final Map<Id<Person>, Integer> parcelLoadById;
     private final Map<Id<Person>, Double> parcelDwellById;
 
+    /** {@code paxStopTimes=legacy}: passenger pickup {@code paxStopDuration}, passenger dropoff 0 s. */
     public SharedUseStopDurationProvider(double paxStopDuration,
                                          Map<Id<Person>, Integer> parcelLoadById,
                                          Map<Id<Person>, Double> parcelDwellById) {
-        this.paxStopDuration = paxStopDuration;
+        this(paxStopDuration, 0.0, parcelLoadById, parcelDwellById);
+    }
+
+    public SharedUseStopDurationProvider(double paxPickupDuration, double paxDropoffDuration,
+                                         Map<Id<Person>, Integer> parcelLoadById,
+                                         Map<Id<Person>, Double> parcelDwellById) {
+        this.paxPickupDuration = paxPickupDuration;
+        this.paxDropoffDuration = paxDropoffDuration;
         this.parcelLoadById = Map.copyOf(parcelLoadById);
         this.parcelDwellById = Map.copyOf(parcelDwellById);
     }
@@ -46,14 +56,14 @@ public final class SharedUseStopDurationProvider implements PassengerStopDuratio
         if (SharedUse.isParcelPerson(personId.toString())) {
             return SharedUse.depotPickupSeconds(require(parcelLoadById, personId, "load"));
         }
-        return paxStopDuration;
+        return paxPickupDuration;
     }
 
     double dropoffDurationFor(Id<Person> personId) {
         if (SharedUse.isParcelPerson(personId.toString())) {
             return require(parcelDwellById, personId, "dwell");
         }
-        return 0.0;
+        return paxDropoffDuration;
     }
 
     /**
@@ -82,11 +92,12 @@ public final class SharedUseStopDurationProvider implements PassengerStopDuratio
     @Override
     public double calcPickupDuration(DvrpVehicle vehicle, DrtRequest request) {
         return request.getPassengerIds().stream().mapToDouble(this::pickupDurationFor).max()
-                .orElse(paxStopDuration);
+                .orElse(paxPickupDuration);
     }
 
     @Override
     public double calcDropoffDuration(DvrpVehicle vehicle, DrtRequest request) {
-        return request.getPassengerIds().stream().mapToDouble(this::dropoffDurationFor).max().orElse(0.0);
+        return request.getPassengerIds().stream().mapToDouble(this::dropoffDurationFor).max()
+                .orElse(paxDropoffDuration);
     }
 }

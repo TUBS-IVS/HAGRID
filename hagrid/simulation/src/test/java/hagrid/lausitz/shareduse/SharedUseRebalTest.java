@@ -3,13 +3,15 @@ package hagrid.lausitz.shareduse;
 import com.google.inject.Key;
 import hagrid.lausitz.drt.DrtConfigComposer;
 import hagrid.lausitz.drt.DrtFleetGenerator;
-import hagrid.lausitz.drt.DrtNetworkPreparer;
+import hagrid.lausitz.drt.DrtE2eFixtures;
+import hagrid.lausitz.drt.RebalancingTickRecorder;
+import hagrid.lausitz.drt.stops.DrtStops;
+import hagrid.lausitz.drt.stops.VirtualStopGenerator;
+import hagrid.core.util.GeoUtils;
+import org.matsim.core.utils.gis.GeoFileReader;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
-import org.locationtech.jts.geom.Coordinate;
-import org.locationtech.jts.geom.Geometry;
-import org.locationtech.jts.geom.GeometryFactory;
 import org.matsim.api.core.v01.Coord;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.Scenario;
@@ -35,6 +37,7 @@ import org.matsim.core.config.groups.ReplanningConfigGroup;
 import org.matsim.core.config.groups.ScoringConfigGroup;
 import org.matsim.core.controler.Controler;
 import org.matsim.core.controler.OutputDirectoryHierarchy;
+import org.matsim.run.prepare.PrepareNetwork;
 import org.matsim.core.network.NetworkUtils;
 import org.matsim.core.network.io.NetworkWriter;
 import org.matsim.core.scenario.ScenarioUtils;
@@ -57,8 +60,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * counting every passenger departure.
  *
  * <p>This is the coverage gap that hid C2: no prior test exercised rebalancing + parcels
- * together. Modelled on {@code SharedUseDispatchTest}'s light inline fixture (door2door, no
- * shapefiles) so the native {@code DrtZonalWaitTimesAnalyzer} geopackage write stays on a short
+ * together. Modelled on {@code SharedUseDispatchTest}'s light inline fixture, on the production
+ * scheme since B7 (serviceAreaBased over a fixture shapefile, {@code drtStops=virtual}; it used to
+ * be door2door), so the native {@code DrtZonalWaitTimesAnalyzer} geopackage write stays on a short
  * path (SQLITE_CANTOPEN guard); a SHORT run id is implied by the short output dir.</p>
  */
 @DisplayName("DRT_SHAREDUSE pax-only rebalancing demand (M7, 1c final-review C2/I2)")
@@ -71,10 +75,74 @@ class SharedUseRebalTest {
     @DisplayName("pax-only estimator counts passenger drt departures and excludes parcel phantom departures")
     void excludesParcelDepartures() throws Exception {
         Path dir = Path.of(utils.getOutputDirectory());
+        AtomicInteger spyPaxDrt = new AtomicInteger();
+        AtomicInteger spyParcelDrt = new AtomicInteger();
+        Controler controler = runFixture(dir, false, spyPaxDrt, spyParcelDrt);
+        assertParcelsExcluded(dir, controler, spyPaxDrt, spyParcelDrt);
+    }
 
+    /**
+     * Task B8b, 1c wiring: with {@code rebalancingDepotZones=true} every consumer of the rebalancing zones - the
+     * pax-only estimator of this module, the native estimator and target-link selector rebound by
+     * {@code ReturnToDepotRebalancingModule} - holds the one extended zone system, and the M7 behaviour is unchanged.
+     * Off (the other test): no extended entry exists.
+     */
+    @Test
+    @DisplayName("rebalancingDepotZones (1c): every rebalancing-zone consumer holds the extended zone system")
+    void depotZonesReachEveryZoneConsumer() throws Exception {
+        Path dir = Path.of(utils.getOutputDirectory());
+        AtomicInteger spyPaxDrt = new AtomicInteger();
+        AtomicInteger spyParcelDrt = new AtomicInteger();
+        Controler controler = runFixture(dir, true, spyPaxDrt, spyParcelDrt);
+        assertParcelsExcluded(dir, controler, spyPaxDrt, spyParcelDrt);
+
+        com.google.inject.Injector injector = controler.getInjector();
+        java.util.Map<String, com.google.inject.Provider<org.matsim.contrib.common.zones.ZoneSystem>> zoneSystems =
+                injector.getInstance(Key.get(new com.google.inject.TypeLiteral<java.util.Map<String,
+                        com.google.inject.Provider<org.matsim.contrib.common.zones.ZoneSystem>>>() {},
+                        DvrpModes.mode(TransportMode.drt)));
+        org.matsim.contrib.common.zones.ZoneSystem depotZones =
+                zoneSystems.get(hagrid.lausitz.drt.RebalancingDepotZones.ZONE_SYSTEM).get();
+        org.matsim.contrib.common.zones.ZoneSystem nativeZones = zoneSystems
+                .get(org.matsim.contrib.drt.optimizer.rebalancing.RebalancingModule.REBALANCING_ZONE_SYSTEM).get();
+        assertThat(depotZones).as("an instance of its own").isNotSameAs(nativeZones);
+
+        Object paxOnly = injector.getInstance(Key.get(ZonalDemandEstimator.class, DvrpModes.mode(TransportMode.drt)));
+        Object nativeEstimator = injector.getInstance(Key.get(
+                org.matsim.contrib.drt.optimizer.rebalancing.demandestimator.PreviousIterationDrtDemandEstimator.class,
+                DvrpModes.mode(TransportMode.drt)));
+        Object selector = injector.getInstance(Key.get(
+                org.matsim.contrib.drt.analysis.zonal.DrtZoneTargetLinkSelector.class, DvrpModes.mode(TransportMode.drt)));
+        assertThat(field(paxOnly, "zonalSystem")).as("1c pax-only estimator").isSameAs(depotZones);
+        assertThat(field(nativeEstimator, "zonalSystem")).as("native estimator").isSameAs(depotZones);
+        // MostCentralDrtZoneTargetLinkSelector keeps only a Map<Zone, Link>: its keys are the extended zones (identity)
+        @SuppressWarnings("unchecked")
+        java.util.Set<Object> selectorZones = ((java.util.Map<Object, ?>) field(selector, "targetLinks")).keySet();
+        assertThat(selectorZones).as("target-link selector zones")
+                .usingElementComparator((a, b) -> a == b ? 0 : 1)
+                .containsExactlyInAnyOrderElementsOf(depotZones.getZones().values());
+    }
+
+    /** The first field named {@code name} on the class chain of {@code o} (MATSim keeps these private). */
+    private static Object field(Object o, String name) throws ReflectiveOperationException {
+        for (Class<?> c = o.getClass(); c != null; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                if (f.getName().equals(name)) {
+                    f.setAccessible(true);
+                    return f.get(o);
+                }
+            }
+        }
+        throw new NoSuchFieldException(o.getClass() + "." + name);
+    }
+
+    private Controler runFixture(Path dir, boolean depotZones, AtomicInteger spyPaxDrt, AtomicInteger spyParcelDrt)
+            throws Exception {
         Network net = grid();
-        Geometry area = square(2000);
-        Network drtNet = DrtNetworkPreparer.prepare(net, area);
+        Path serviceAreaShp = dir.resolve("service_area.shp");
+        DrtE2eFixtures.writeSquareShapefile(serviceAreaShp, 2000);
+        PrepareNetwork.prepareDrtNetwork(net, serviceAreaShp.toString());
+        Network drtNet = net;
         Path netFile = dir.resolve("net.xml.gz");
         new NetworkWriter(drtNet).write(netFile.toString());
 
@@ -91,10 +159,15 @@ class SharedUseRebalTest {
 
         // Composed baseline (adds MinCostFlow rebalancing with PreviousIterationDemand -> a stock
         // ZonalDemandEstimator binding exists to override) + Shared-Use additions.
-        DrtConfigComposer.composeConfig(config, "UNUSED_for_door2door.shp", fleet.toString());
+        // Production scheme (B7, audit SU-04): serviceAreaBased over the service-area shapefile - which
+        // also filters the rebalancing zones by the area, as in every Lausitz run - plus drtStops=virtual
+        // (passengers at the generated virtual stops, parcels door to door).
+        DrtConfigComposer.composeConfig(config, serviceAreaShp.toString(), fleet.toString(), 12);
         DrtConfigGroup drtCfg = MultiModeDrtConfigGroup.get(config).getModalElements().iterator().next();
-        drtCfg.setOperationalScheme(DrtConfigGroup.OperationalScheme.door2door);
-        drtCfg.setDrtServiceAreaShapeFile(null);
+        Path stops = dir.resolve("drt-stops.xml");
+        VirtualStopGenerator.write(VirtualStopGenerator.generate(drtNet, GeoUtils.getBoundaryGeometry(
+                GeoFileReader.getAllFeatures(serviceAreaShp.toString())), null, DrtStops.MAX_SPACING_M), stops);
+        DrtConfigComposer.applyDrtStops(config, DrtStops.VIRTUAL, stops.toString(), 1000.0);
         DrtConfigComposer.composeSharedUse(config);
 
         // Passenger subpopulation needs a replanning strategy (composeSharedUse only adds the
@@ -129,15 +202,21 @@ class SharedUseRebalTest {
         // FULL production dispatch incl. ReturnToDepotRebalancingModule. demandEstimationPeriod MUST
         // equal the config's demand-estimation period (== the pax-only estimator's timeBinSize), else
         // ZonalDemandEstimator#getExpectedDemand's estimationPeriod==timeBinSize precondition fails.
-        DrtConfigComposer.installModules(controler,
-                List.of(new Coord(500, 500)), /*returnStart*/ 18 * 3600.0,
-                /*perDepotCapacity*/ 4, /*demandEstimationPeriod*/ 1800.0);
+        if (depotZones) {
+            DrtConfigComposer.installModulesWithDepotZones(controler,
+                    List.of(new Coord(500, 500)), /*returnStart*/ 18 * 3600.0,
+                    /*perDepotCapacity*/ 4, /*demandEstimationPeriod*/ 1800.0,
+                    hagrid.lausitz.drt.fare.DrtFareSettings.NATIVE, hagrid.lausitz.drt.ServiceWindow.OFF, true);
+        } else {
+            DrtConfigComposer.installModules(controler,
+                    List.of(new Coord(500, 500)), /*returnStart*/ 18 * 3600.0,
+                    /*perDepotCapacity*/ 4, /*demandEstimationPeriod*/ 1800.0);
+        }
+        DrtConfigComposer.installDrtStops(config, controler::addOverridingModule, DrtStops.VIRTUAL);
         // LAST overriding module: overrides the stock ZonalDemandEstimator with the pax-only one.
         controler.addOverridingModule(new SharedUseModule(drtCfg, 999_999.0));
 
         // Spy: independently count drt departures, split pax vs parcel, over iteration 0.
-        AtomicInteger spyPaxDrt = new AtomicInteger();
-        AtomicInteger spyParcelDrt = new AtomicInteger();
         controler.getEvents().addHandler((PersonDepartureEventHandler) event -> {
             if (!TransportMode.drt.equals(event.getLegMode())) {
                 return;
@@ -150,7 +229,11 @@ class SharedUseRebalTest {
         });
 
         controler.run();
+        return controler;
+    }
 
+    private static void assertParcelsExcluded(Path dir, Controler controler, AtomicInteger spyPaxDrt,
+                                              AtomicInteger spyParcelDrt) throws Exception {
         // The pax-only estimator is THE bound rebalancing demand estimator (the override won).
         Object bound = controler.getInjector()
                 .getInstance(Key.get(ZonalDemandEstimator.class, DvrpModes.mode(TransportMode.drt)));
@@ -170,6 +253,13 @@ class SharedUseRebalTest {
         assertThat(estimator.acceptedDepartures())
                 .as("every passenger drt departure was counted as rebalancing demand")
                 .isEqualTo(spyPaxDrt.get());
+
+        // Task B8: the rebalancing tick recorder is installed in the 1c composition too.
+        Path ticks = dir.resolve("matsim").resolve("ITERS").resolve("it.0")
+                .resolve("0." + RebalancingTickRecorder.FILE_NAME);
+        List<String> tickLines = java.nio.file.Files.readAllLines(ticks);
+        assertThat(tickLines.get(0)).isEqualTo(RebalancingTickRecorder.HEADER);
+        assertThat(tickLines).as("1c: one TICK row per rebalancing tick").anyMatch(l -> l.startsWith("TICK;0;"));
     }
 
     // --- fixture helpers (mirror SharedUseDispatchTest) ---
@@ -208,13 +298,6 @@ class SharedUseRebalTest {
         p.addPlan(plan);
         p.setSelectedPlan(plan);
         scenario.getPopulation().addPerson(p);
-    }
-
-    private Geometry square(double size) {
-        GeometryFactory gf = new GeometryFactory();
-        return gf.createPolygon(new Coordinate[]{
-                new Coordinate(0, 0), new Coordinate(size, 0),
-                new Coordinate(size, size), new Coordinate(0, size), new Coordinate(0, 0)});
     }
 
     private Network grid() {
