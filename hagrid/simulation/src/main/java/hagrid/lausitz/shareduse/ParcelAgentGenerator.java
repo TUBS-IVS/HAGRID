@@ -114,11 +114,24 @@ public final class ParcelAgentGenerator {
      * {@code ChiGateInsertionCostCalculator#detourOnlySeconds}).
      */
     static List<Integer> splitLoad(int amount) {
+        return splitLoad(amount, SharedUse.PARCEL_SLOTS);
+    }
+
+    /**
+     * As {@link #splitLoad(int)} with a sub-load limit of {@code cap} parcels instead of
+     * {@link SharedUse#PARCEL_SLOTS} (probe {@link Probe#SEGMENT_CAP_PROPERTY}). A smaller cap adds
+     * requests and door visits; the door dwell saturates at 8 parcels
+     * ({@link SharedUse#segmentDwellSeconds}), so splitting a stop above that size also adds dwell.
+     */
+    static List<Integer> splitLoad(int amount, int cap) {
+        if (cap < 1 || cap > SharedUse.PARCEL_SLOTS) {
+            throw new IllegalArgumentException("segment cap must be in 1.." + SharedUse.PARCEL_SLOTS + ": " + cap);
+        }
         List<Integer> subLoads = new java.util.ArrayList<>();
         if (amount <= 0) {
             return subLoads;
         }
-        int chunks = (amount + SharedUse.PARCEL_SLOTS - 1) / SharedUse.PARCEL_SLOTS;
+        int chunks = (amount + cap - 1) / cap;
         int base = amount / chunks;
         int remainder = amount % chunks;
         for (int i = 0; i < chunks; i++) {
@@ -152,6 +165,89 @@ public final class ParcelAgentGenerator {
     public static Result generate(List<DeliveryDistrictBuilder.District> districts,
                                   Geometry serviceArea, Network drtNetwork,
                                   Population population, long seed, boolean doorAccess) {
+        return generate(districts, serviceArea, drtNetwork, population, seed, doorAccess,
+                Probe.fromSystemProperties());
+    }
+
+    /**
+     * Short-test switches (BACKLOG 2026-11-26, "Reihenfolge der Paketanfragen"), read from system
+     * properties of the PREPARE step. They are NOT runner keys: neither the inputs fingerprint nor
+     * run_metadata.json records them, so every probe arm needs its own {@code tag}.
+     *
+     * @param submitOrder {@code random} (default): submit time uniform in the submit window per
+     *                    sub-load, as before. {@code sweep}: per district the sub-loads are ordered
+     *                    by the angle of their stop around the depot and spread evenly over the same
+     *                    window - the marginal distribution of submit times stays uniform, only
+     *                    which stop gets which time changes.
+     * @param segmentCap  largest sub-load in parcels, 1..{@link SharedUse#PARCEL_SLOTS} (default)
+     */
+    public record Probe(String submitOrder, int segmentCap) {
+        public static final String SUBMIT_ORDER_PROPERTY = "hagrid.probe.parcelSubmitOrder";
+        public static final String SEGMENT_CAP_PROPERTY = "hagrid.probe.parcelSegmentCap";
+        public static final String RANDOM = "random";
+        public static final String SWEEP = "sweep";
+        public static final Probe OFF = new Probe(RANDOM, SharedUse.PARCEL_SLOTS);
+
+        public Probe {
+            if (!RANDOM.equals(submitOrder) && !SWEEP.equals(submitOrder)) {
+                throw new IllegalArgumentException("Invalid " + SUBMIT_ORDER_PROPERTY + ": '" + submitOrder
+                        + "' (allowed: " + RANDOM + ", " + SWEEP + ")");
+            }
+            if (segmentCap < 1 || segmentCap > SharedUse.PARCEL_SLOTS) {
+                throw new IllegalArgumentException("Invalid " + SEGMENT_CAP_PROPERTY + ": " + segmentCap
+                        + " (allowed: 1.." + SharedUse.PARCEL_SLOTS + ")");
+            }
+        }
+
+        public boolean isOff() {
+            return equals(OFF);
+        }
+
+        public static Probe fromSystemProperties() {
+            String order = System.getProperty(SUBMIT_ORDER_PROPERTY, RANDOM).trim().toLowerCase(java.util.Locale.ROOT);
+            String cap = System.getProperty(SEGMENT_CAP_PROPERTY);
+            return new Probe(order, cap == null ? SharedUse.PARCEL_SLOTS : Integer.parseInt(cap.trim()));
+        }
+    }
+
+    /** A written sub-load, kept only under {@code sweep} to re-time it after the loop. */
+    record Written(String district, org.matsim.api.core.v01.Coord depot,
+                   org.matsim.api.core.v01.Coord stop, int index, int part, Activity depotActivity) {
+        double angle() {
+            return Math.atan2(stop.getY() - depot.getY(), stop.getX() - depot.getX());
+        }
+    }
+
+    /**
+     * {@code sweep}: per district, order by angle around the depot (ties: stop index, then part) and
+     * set submit time {@code FROM + (rank + 0.5) / n * (TO - FROM)}. Deterministic, no random draw.
+     */
+    static void retimeBySweep(List<Written> written) {
+        java.util.Map<String, List<Written>> byDistrict = new java.util.LinkedHashMap<>();
+        for (Written w : written) {
+            byDistrict.computeIfAbsent(w.district(), k -> new java.util.ArrayList<>()).add(w);
+        }
+        for (List<Written> group : byDistrict.values()) {
+            group.sort(java.util.Comparator.comparingDouble(Written::angle)
+                    .thenComparingInt(Written::index).thenComparingInt(Written::part));
+            int n = group.size();
+            for (int rank = 0; rank < n; rank++) {
+                group.get(rank).depotActivity().setEndTime(SharedUse.SUBMIT_FROM_S
+                        + (rank + 0.5) / n * (SharedUse.SUBMIT_TO_S - SharedUse.SUBMIT_FROM_S));
+            }
+        }
+    }
+
+    /** As the six-argument {@code generate}, with the short-test switches given explicitly. */
+    public static Result generate(List<DeliveryDistrictBuilder.District> districts,
+                                  Geometry serviceArea, Network drtNetwork,
+                                  Population population, long seed, boolean doorAccess, Probe probe) {
+        if (!probe.isOff()) {
+            LOG.warn("PROBE ACTIVE (not a runner key, not in fingerprint or run_metadata): {}={}, {}={}",
+                    Probe.SUBMIT_ORDER_PROPERTY, probe.submitOrder(), Probe.SEGMENT_CAP_PROPERTY,
+                    probe.segmentCap());
+        }
+        List<Written> written = new java.util.ArrayList<>();
         DeliveryChannelResolver resolver = new DeliveryChannelResolver(List.of(), 500.0); // Phase 1: no lockers
         Random rnd = new Random(seed);
         PopulationFactory pf = population.getFactory();
@@ -194,7 +290,7 @@ public final class ParcelAgentGenerator {
                                 stop.totalParcels());
                     }
                 }
-                List<Integer> subLoads = splitLoad(stop.totalParcels());
+                List<Integer> subLoads = splitLoad(stop.totalParcels(), probe.segmentCap());
                 if (depotLink.getId().equals(segmentLink.getId())) {
                     skipped++;                       // DefaultPassengerRequestValidator rejects from==to
                     skippedParcels += stop.totalParcels();
@@ -251,9 +347,14 @@ public final class ParcelAgentGenerator {
                     population.addPerson(p);
                     persons++;
                     parcels += subLoad;
+                    if (Probe.SWEEP.equals(probe.submitOrder())) {
+                        written.add(new Written(district.id(), district.depot().coord(), stop.coord(),
+                                index, part, depot));
+                    }
                 }
             }
         }
+        retimeBySweep(written);   // empty unless submitOrder=sweep
         LOG.info("ParcelAgentGenerator: {} parcel-persons ({} parcels), {} outside area "
                 + "({} parcels), {} same-link skipped ({} parcels)",
                 persons, parcels, outside, outsideParcels, skipped, skippedParcels);

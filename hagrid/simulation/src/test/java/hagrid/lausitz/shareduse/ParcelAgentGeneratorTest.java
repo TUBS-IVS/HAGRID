@@ -602,6 +602,124 @@ class ParcelAgentGeneratorTest {
                 ((Activity) keptVirtual.getSelectedPlan().getPlanElements().get(0)).getEndTime().seconds(), 0.0);
     }
 
+    // --- short-test switches (BACKLOG 2026-11-26): submit order and segment cap
+
+    private static double submitTime(Person p) {
+        return ((Activity) p.getSelectedPlan().getPlanElements().get(0)).getEndTime().seconds();
+    }
+
+    private static List<DeliveryDistrictBuilder.District> ringOfStops() {
+        // eight stops around the depot (500,500), sizes 3..17, one of them above a cap of 8
+        return DeliveryDistrictBuilder.build(
+                List.of(deliveryAt(800, 800, "dhl", 3), deliveryAt(200, 800, "dhl", 4),
+                        deliveryAt(200, 200, "dhl", 5), deliveryAt(800, 200, "dhl", 6),
+                        deliveryAt(850, 520, "dhl", 7), deliveryAt(480, 850, "dhl", 17),
+                        deliveryAt(150, 480, "dhl", 2), deliveryAt(520, 150, "dhl", 1)),
+                List.of(new DepotNetwork.Depot("hoy_sued", new Coord(500, 500))), Integer.MAX_VALUE);
+    }
+
+    @Test
+    @DisplayName("probe off: the explicit OFF probe and the system-property default write the same population")
+    void probeOffIsTheStateBeforeTheSwitch() {
+        Network net = hagrid.lausitz.drt.DrtE2eFixtures.buildGrid();
+        Population before = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
+        Population off = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
+        assertTrue(ParcelAgentGenerator.Probe.fromSystemProperties().isOff(), "no probe property set in the test JVM");
+
+        ParcelAgentGenerator.generate(ringOfStops(), square(2000), net, before, 4711L, false);
+        ParcelAgentGenerator.generate(ringOfStops(), square(2000), net, off, 4711L, false,
+                ParcelAgentGenerator.Probe.OFF);
+
+        assertTrue(before.getPersons().size() >= 4, "fixture: enough stops survive the yard-gate guard");
+        assertEquals(before.getPersons().keySet(), off.getPersons().keySet());
+        for (Person p : before.getPersons().values()) {
+            Person q = off.getPersons().get(p.getId());
+            assertEquals(submitTime(p), submitTime(q), 0.0);
+            assertEquals(p.getAttributes().getAttribute(SharedUse.LOAD_ATTRIBUTE),
+                    q.getAttributes().getAttribute(SharedUse.LOAD_ATTRIBUTE));
+        }
+    }
+
+    @Test
+    @DisplayName("sweep: same persons and loads as random, submit times in angle order, evenly spread over the window")
+    void sweepOrdersSubmitTimesByAngleAroundTheDepot() {
+        Network net = hagrid.lausitz.drt.DrtE2eFixtures.buildGrid();
+        Population random = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
+        Population sweep = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
+
+        ParcelAgentGenerator.generate(ringOfStops(), square(2000), net, random, 4711L, false,
+                ParcelAgentGenerator.Probe.OFF);
+        ParcelAgentGenerator.generate(ringOfStops(), square(2000), net, sweep, 4711L, false,
+                new ParcelAgentGenerator.Probe(ParcelAgentGenerator.Probe.SWEEP, SharedUse.PARCEL_SLOTS));
+
+        assertEquals(random.getPersons().keySet(), sweep.getPersons().keySet());
+        int n = sweep.getPersons().size();
+        assertTrue(n >= 4, "fixture: enough stops survive the yard-gate guard");
+        List<Person> byAngle = sweep.getPersons().values().stream()
+                .sorted(java.util.Comparator.comparingDouble((Person p) -> {
+                    Coord c = ((Activity) p.getSelectedPlan().getPlanElements().get(2)).getCoord();
+                    return Math.atan2(c.getY() - 500, c.getX() - 500);
+                })).collect(Collectors.toList());
+        double window = SharedUse.SUBMIT_TO_S - SharedUse.SUBMIT_FROM_S;
+        for (int rank = 0; rank < n; rank++) {
+            assertEquals(SharedUse.SUBMIT_FROM_S + (rank + 0.5) / n * window, submitTime(byAngle.get(rank)), 1e-6,
+                    "rank " + rank + " in angle order");
+        }
+        // the random arm must NOT already be in angle order, or the assertion above proves nothing
+        List<Person> randomByAngle = random.getPersons().values().stream()
+                .sorted(java.util.Comparator.comparingDouble((Person p) -> {
+                    Coord c = ((Activity) p.getSelectedPlan().getPlanElements().get(2)).getCoord();
+                    return Math.atan2(c.getY() - 500, c.getX() - 500);
+                })).collect(Collectors.toList());
+        boolean sorted = true;
+        for (int i = 1; i < randomByAngle.size(); i++) {
+            sorted &= submitTime(randomByAngle.get(i - 1)) < submitTime(randomByAngle.get(i));
+        }
+        assertFalse(sorted, "control: random submit times are not in angle order");
+    }
+
+    @Test
+    @DisplayName("segment cap 8: a 17-parcel stop becomes three sub-loads of at most 8, every parcel kept")
+    void segmentCapSplitsLargeStops() {
+        Network net = hagrid.lausitz.drt.DrtE2eFixtures.buildGrid();
+        Population capped = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
+        Population plain = ScenarioUtils.createScenario(ConfigUtils.createConfig()).getPopulation();
+
+        var rPlain = ParcelAgentGenerator.generate(ringOfStops(), square(2000), net, plain, 4711L, false,
+                ParcelAgentGenerator.Probe.OFF);
+        var rCapped = ParcelAgentGenerator.generate(ringOfStops(), square(2000), net, capped, 4711L, false,
+                new ParcelAgentGenerator.Probe(ParcelAgentGenerator.Probe.RANDOM, 8));
+
+        assertEquals(rPlain.parcels(), rCapped.parcels(), "the cap moves no parcel in or out");
+        Person big = personDeliveringAt(plain, new Coord(480, 850));
+        assertEquals(17, (int) (Integer) big.getAttributes().getAttribute(SharedUse.LOAD_ATTRIBUTE),
+                "fixture: the 17-parcel stop is one sub-load without the cap");
+        List<Integer> loads = capped.getPersons().values().stream()
+                .filter(p -> ((Activity) p.getSelectedPlan().getPlanElements().get(2)).getCoord().equals(new Coord(480, 850)))
+                .map(p -> (Integer) p.getAttributes().getAttribute(SharedUse.LOAD_ATTRIBUTE))
+                .sorted().collect(Collectors.toList());
+        assertEquals(List.of(5, 6, 6), loads);
+        assertEquals(rPlain.personsAdded() + 2, rCapped.personsAdded());
+    }
+
+    @Test
+    void splitLoadWithCap() {
+        assertEquals(List.of(8, 8, 8, 7, 7, 7), ParcelAgentGenerator.splitLoad(45, 8));
+        assertEquals(List.of(7), ParcelAgentGenerator.splitLoad(7, 8));
+        assertEquals(List.of(8), ParcelAgentGenerator.splitLoad(8, 8));
+        assertEquals(ParcelAgentGenerator.splitLoad(45), ParcelAgentGenerator.splitLoad(45, SharedUse.PARCEL_SLOTS));
+        assertThrows(IllegalArgumentException.class, () -> ParcelAgentGenerator.splitLoad(5, 0));
+        assertThrows(IllegalArgumentException.class,
+                () -> ParcelAgentGenerator.splitLoad(5, SharedUse.PARCEL_SLOTS + 1));
+    }
+
+    @Test
+    void probeRejectsUnknownValues() {
+        assertThrows(IllegalArgumentException.class, () -> new ParcelAgentGenerator.Probe("sorted", 20));
+        assertThrows(IllegalArgumentException.class, () -> new ParcelAgentGenerator.Probe("sweep", 0));
+        assertThrows(IllegalArgumentException.class, () -> new ParcelAgentGenerator.Probe("random", 21));
+    }
+
     // --- fixtures of the door-access tests
 
     /** a (100,100) - b (5100,100): 5-km street both ways; c (100,300) -> a and d (5100,300) -> b: 200-m side streets. */
