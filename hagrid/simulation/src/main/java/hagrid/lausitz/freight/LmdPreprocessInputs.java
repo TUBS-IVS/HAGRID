@@ -24,6 +24,11 @@ import java.util.List;
  * <p>Task C10b: {@code networkPatch} is the rule key of {@code hagrid.lausitz.simulation.FreezeLinks} when the
  * switch {@code fixFreezeLinks} lengthens the QSim freeze links of the network before routing; {@code null} = off
  * (the network as read, the state before).
+ *
+ * <p>Tour folding (runner keys {@code tourFoldCeilingS} / {@code tourFoldBudgetS}, {@link TourFolding}):
+ * {@code tourFoldCeilingSeconds} is the hard cap of a folded plan, {@code tourFoldBudgetSeconds} the excess over
+ * {@code maxTourDurationSeconds} one saved tour is worth. Both {@code null} (no folding, the state before) or
+ * both set.
  */
 public record LmdPreprocessInputs(
         Variant variant,
@@ -38,7 +43,9 @@ public record LmdPreprocessInputs(
         Integer maxJobsPerDistrict,
         Path backgroundProfile,
         String profileSettings,
-        String networkPatch) {
+        String networkPatch,
+        Integer tourFoldCeilingSeconds,
+        Integer tourFoldBudgetSeconds) {
 
     /** Which preprocessing produced the carriers: LMD baseline (vans) or 1d modular (capsules). */
     public enum Variant { BASELINE, MODULAR }
@@ -49,20 +56,36 @@ public record LmdPreprocessInputs(
             throw new IllegalArgumentException("backgroundProfile and profileSettings are set together or not at all,"
                     + " got " + backgroundProfile + " / " + profileSettings);
         }
+        if ((tourFoldCeilingSeconds == null) != (tourFoldBudgetSeconds == null)) {
+            throw new IllegalArgumentException("tourFoldCeilingSeconds and tourFoldBudgetSeconds are set together"
+                    + " or not at all, got " + tourFoldCeilingSeconds + " / " + tourFoldBudgetSeconds);
+        }
     }
 
     /** This computation with jsprit on the congested static link times of {@code profile} (Task C5). */
     public LmdPreprocessInputs withBackgroundProfile(Path profile, String settings) {
         return new LmdPreprocessInputs(variant, demandShp, depotCsv, network, vehicleTypes, serviceAreaShp,
                 jspritIterations, maxTourDurationSeconds, openDepots, maxJobsPerDistrict, profile, settings,
-                networkPatch);
+                networkPatch, tourFoldCeilingSeconds, tourFoldBudgetSeconds);
     }
 
     /** This computation on the network lengthened by the freeze-link rule {@code ruleKey} (Task C10b); null = off. */
     public LmdPreprocessInputs withNetworkPatch(String ruleKey) {
         return new LmdPreprocessInputs(variant, demandShp, depotCsv, network, vehicleTypes, serviceAreaShp,
                 jspritIterations, maxTourDurationSeconds, openDepots, maxJobsPerDistrict, backgroundProfile,
-                profileSettings, ruleKey);
+                profileSettings, ruleKey, tourFoldCeilingSeconds, tourFoldBudgetSeconds);
+    }
+
+    /**
+     * This computation with tour folding up to {@code ceilingSeconds}, one saved tour worth {@code budgetSeconds}
+     * of excess over the target. {@code ceilingSeconds <= 0} = no folding: one state whatever the budget, so the
+     * same behaviour gives the same key.
+     */
+    public LmdPreprocessInputs withTourFolding(int ceilingSeconds, int budgetSeconds) {
+        boolean on = ceilingSeconds > 0;
+        return new LmdPreprocessInputs(variant, demandShp, depotCsv, network, vehicleTypes, serviceAreaShp,
+                jspritIterations, maxTourDurationSeconds, openDepots, maxJobsPerDistrict, backgroundProfile,
+                profileSettings, networkPatch, on ? ceilingSeconds : null, on ? budgetSeconds : null);
     }
 
     /** {@link #withBackgroundProfile(Path, String)} from {@link CongestedStaticTravelTime#profile}; {@code null} = off. */
@@ -75,7 +98,7 @@ public record LmdPreprocessInputs(
                                                String serviceAreaShp) {
         return new LmdPreprocessInputs(Variant.BASELINE, Path.of(demandShp), Path.of(depotCsv),
                 Path.of(networkFile), Path.of(vehicleTypesFile), optionalPath(serviceAreaShp),
-                jspritIterations, null, null, null, null, null, null);
+                jspritIterations, null, null, null, null, null, null, null, null);
     }
 
     /**
@@ -90,7 +113,7 @@ public record LmdPreprocessInputs(
         return new LmdPreprocessInputs(Variant.MODULAR, Path.of(demandShp), Path.of(depotCsv),
                 Path.of(networkFile), Path.of(vanTypesFile), optionalPath(serviceAreaShp),
                 jspritIterations, maxTourDurationSeconds,
-                openDepots == null ? List.of() : openDepots, maxJobsPerDistrict, null, null, null);
+                openDepots == null ? List.of() : openDepots, maxJobsPerDistrict, null, null, null, null, null);
     }
 
     private static Path optionalPath(String path) {

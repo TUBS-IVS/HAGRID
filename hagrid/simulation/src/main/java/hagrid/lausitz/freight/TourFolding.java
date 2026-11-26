@@ -17,11 +17,10 @@ import org.matsim.freight.carriers.jsprit.VRPTransportCosts;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.UnaryOperator;
 
 /**
- * Tour folding (probe, user idea 2026-11-26): the tour duration is a TARGET, and a tour is given
- * up when the depot's other tours can take its stops.
+ * Tour folding (user idea 2026-11-26; part of the v2 base configuration of 1d): the tour duration is
+ * a TARGET, and a tour is given up when the depot's other tours can take its stops.
  *
  * <p><b>Why.</b> Under the hard cap jsprit already plans the fewest tours the cap allows
  * (METHODS-LOG 2.109), so the short left-over tours - 89 parcels of one depot in two tours, a
@@ -35,19 +34,15 @@ import java.util.function.UnaryOperator;
  * the vehicle's fixed cost spread over {@code excessBudget} seconds, so one saved tour is worth
  * that much excess in total (default one hour), less whatever the driving changes.
  *
- * <p>Switched on by {@value #CEILING_PROPERTY}; without it nothing here runs and the plan is the
- * one from before. Both properties enter the jsprit cache key ({@link JspritCacheKey}).
+ * <p>Switched on by the runner key {@code tourFoldCeilingS} (budget: {@code tourFoldBudgetS}); without
+ * it nothing here runs and the plan is the one from before. Both reach this class as components of
+ * {@link LmdPreprocessInputs} and so enter the jsprit cache key ({@link JspritCacheKey}).
+ * Measured on the L3r spec: 51 instead of 54 tours (METHODS-LOG 2.110).
  * Single vehicle type only (the capsule); a carrier with several types is left as planned.
  */
 final class TourFolding {
 
     private static final Logger LOG = LogManager.getLogger(TourFolding.class);
-
-    /** Hard cap (seconds) of the folded plans, e.g. {@code -Dhagrid.jsprit.foldCeilingS=14400}. */
-    static final String CEILING_PROPERTY = "hagrid.jsprit.foldCeilingS";
-    /** Seconds of excess over the target that one saved tour is worth; default {@value #DEFAULT_EXCESS_BUDGET_S}. */
-    static final String EXCESS_BUDGET_PROPERTY = "hagrid.jsprit.foldExcessBudgetS";
-    static final double DEFAULT_EXCESS_BUDGET_S = 3600.0;
 
     private final int targetSeconds;
     private final int ceilingSeconds;
@@ -55,35 +50,23 @@ final class TourFolding {
 
     TourFolding(int targetSeconds, int ceilingSeconds, double excessBudgetSeconds) {
         if (ceilingSeconds <= targetSeconds) {
-            throw new IllegalArgumentException(CEILING_PROPERTY + "=" + ceilingSeconds
-                    + " must be above the tour duration target " + targetSeconds);
+            throw new IllegalArgumentException("tour fold ceiling " + ceilingSeconds
+                    + " s must be above the tour duration target " + targetSeconds + " s");
         }
         if (!(excessBudgetSeconds > 0)) {
-            throw new IllegalArgumentException(EXCESS_BUDGET_PROPERTY + " must be > 0, was " + excessBudgetSeconds);
+            throw new IllegalArgumentException("tour fold budget must be > 0 s, was " + excessBudgetSeconds);
         }
         this.targetSeconds = targetSeconds;
         this.ceilingSeconds = ceilingSeconds;
         this.excessBudgetSeconds = excessBudgetSeconds;
     }
 
-    /** The folding the system properties ask for, or null when {@value #CEILING_PROPERTY} is unset. */
-    static TourFolding fromSystem(int targetSeconds) {
-        return from(System::getProperty, targetSeconds);
-    }
-
-    static TourFolding from(UnaryOperator<String> property, int targetSeconds) {
-        String ceiling = property.apply(CEILING_PROPERTY);
-        if (ceiling == null || ceiling.isBlank()) {
+    /** The folding {@code in} asks for, or null when it asks for none. */
+    static TourFolding of(LmdPreprocessInputs in) {
+        if (in.tourFoldCeilingSeconds() == null) {
             return null;
         }
-        String budget = property.apply(EXCESS_BUDGET_PROPERTY);
-        try {
-            return new TourFolding(targetSeconds, Integer.parseInt(ceiling.trim()),
-                    budget == null || budget.isBlank() ? DEFAULT_EXCESS_BUDGET_S : Double.parseDouble(budget.trim()));
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(CEILING_PROPERTY + " / " + EXCESS_BUDGET_PROPERTY
-                    + " must be numbers, were '" + ceiling + "' / '" + budget + "'", e);
-        }
+        return new TourFolding(in.maxTourDurationSeconds(), in.tourFoldCeilingSeconds(), in.tourFoldBudgetSeconds());
     }
 
     /**

@@ -6367,6 +6367,15 @@ lauta 4 / 4 / 4 / 3, elsterheide 2 / 2 / 2 / 2, spreetal 2 / 1 / 1 / 1.
 - **Nicht gemessen:** die Wirkung auf die Fahrgäste. Längere Touren entziehen ein Fahrzeug länger
   am Stück; das zeigt erst ein Lauf bis zum Plateau.
 - jsprit-Zeit: 289 s (hart 3,0 h), 371 s (Falten).
+- **Entscheidung (User, 2026-11-26):** Falten gehört zur v2-Grundkonfiguration von 1d. Schlüssel
+  `tourFoldCeilingS` (harte Obergrenze eines gefalteten Plans, 0 = aus = Code-Default) und
+  `tourFoldBudgetS` (Default 3.600); `maxTourDuration` ist mit Falten das Ziel, nicht mehr die
+  Grenze. In `run_metadata.json`: `tour_fold_ceiling_s`, `tour_fold_budget_s`. 1d-Specs ab jetzt:
+  `maxTourDuration=10800,tourFoldCeilingS=14400`. L3r lief ohne Falten und bleibt mit
+  `tourFoldCeilingS=0` reproduzierbar. Die Tourlänge (Ziel 3,0 / 3,5 / 4,0 h) und der volle
+  1d-Lauf folgen nach Abschluss von v2 mit den Kalibrierungsläufen.
+- Die Probe lief über System-Properties (`-Dhagrid.jsprit.foldCeilingS`, Commit `56d3d69`); die
+  gibt es seit der Umstellung auf die Schlüssel nicht mehr.
 
 ## 3 · Zurückgezogene Befunde
 

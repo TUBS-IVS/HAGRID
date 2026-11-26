@@ -35,6 +35,7 @@ import java.util.Random;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DisplayName("LausitzFreightPreprocessor")
 class LausitzFreightPreprocessorTest {
@@ -426,6 +427,47 @@ class LausitzFreightPreprocessorTest {
         assertThat(only.getAttributes().getAttribute("district"))
                 .as("buildDistrict must stamp the district attribute the analysis layer reads")
                 .isNotNull();
+    }
+
+    @Test
+    @DisplayName("runModular: with a fold ceiling the depot's tours are folded, without it the cap stays hard")
+    void modularFoldsToursWhenAsked(@TempDir Path tmp) throws Exception {
+        // Three stops of 10-12 min at one depot. Under a 20-min cap each stop is its own tour; folded up to
+        // two hours, with two hours of excess per saved tour, fewer tours take them.
+        StagedFixture fixture = stageLmdFixture(tmp);
+        int target = 1200;
+
+        Path plain = tmp.resolve("plain.xml.gz");
+        LausitzFreightPreprocessor.runModular(
+                fixture.demandShp().toString(), fixture.depotCsv().toString(),
+                fixture.netFile().toString(), fixture.typesFile().toString(),
+                plain.toString(), 20, null, target, List.of("wittichenau"), 300, null, null, null, 0, 0);
+        Path folded = tmp.resolve("folded.xml.gz");
+        LausitzFreightPreprocessor.runModular(
+                fixture.demandShp().toString(), fixture.depotCsv().toString(),
+                fixture.netFile().toString(), fixture.typesFile().toString(),
+                folded.toString(), 20, null, target, List.of("wittichenau"), 300, null, null, null, 7200, 7200);
+
+        int plainTours = modularTours(plain, fixture);
+        int foldedTours = modularTours(folded, fixture);
+        assertThat(plainTours).as("fixture: the 20-min cap forces several tours").isGreaterThanOrEqualTo(2);
+        assertThat(foldedTours).as("tours under the hard cap: %d", plainTours).isLessThan(plainTours);
+
+        // a ceiling that is not above the target is refused before any routing
+        assertThatThrownBy(() -> LausitzFreightPreprocessor.runModular(
+                fixture.demandShp().toString(), fixture.depotCsv().toString(),
+                fixture.netFile().toString(), fixture.typesFile().toString(),
+                tmp.resolve("refused.xml.gz").toString(), 20, null, target, List.of("wittichenau"), 300,
+                null, null, null, target, 7200))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("above the tour duration target");
+    }
+
+    private static int modularTours(Path routed, StagedFixture fixture) {
+        Carriers carriers = new Carriers();
+        new CarrierPlanXmlReader(carriers, ModularVehicleTypes.createCapsuleTypes(fixture.typesFile().toString()))
+                .readFile(routed.toString());
+        return carriers.getCarriers().values().stream()
+                .mapToInt(c -> c.getSelectedPlan().getScheduledTours().size()).sum();
     }
 
     @Test

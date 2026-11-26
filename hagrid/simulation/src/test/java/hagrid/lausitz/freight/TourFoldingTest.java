@@ -1,8 +1,6 @@
 package hagrid.lausitz.freight;
 
-import hagrid.core.routing.HAGRIDRouterUtils;
 import hagrid.core.util.Delivery;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -24,7 +22,6 @@ import org.matsim.vehicles.VehicleUtils;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Random;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -38,21 +35,25 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * hard cap of 50 min they need several tours; one tour of all five takes about 84 min.
  * The assertions are relations (fewer tours, same tours), not jsprit's exact plans.
  */
-@DisplayName("TourFolding: the tour duration as a target (probe)")
+@DisplayName("TourFolding: the tour duration as a target")
 class TourFoldingTest {
 
     private static final int JSPRIT_ITERS = 30;
     private static final int TARGET_S = 3000;
 
-    @AfterEach
-    void clearProperties() {
-        System.clearProperty(TourFolding.CEILING_PROPERTY);
-        System.clearProperty(TourFolding.EXCESS_BUDGET_PROPERTY);
+    /** Routes under the hard cap = target, without folding. */
+    private static Carrier route(Fixture f) {
+        return route(f, null);
     }
 
-    private static Carrier route(Fixture f) {
-        LausitzFreightPreprocessor.routeWithDurationCap(f.carriers, f.net, f.types, JSPRIT_ITERS, TARGET_S);
+    private static Carrier route(Fixture f, TourFolding folding) {
+        LausitzFreightPreprocessor.routeWithDurationCap(f.carriers, f.net, f.types, JSPRIT_ITERS, TARGET_S,
+                null, null, folding);
         return f.carriers.getCarriers().values().iterator().next();
+    }
+
+    private static TourFolding folding(int ceilingSeconds, int budgetSeconds) {
+        return new TourFolding(TARGET_S, ceilingSeconds, budgetSeconds);
     }
 
     private static int tours(Carrier c) {
@@ -72,7 +73,7 @@ class TourFoldingTest {
     }
 
     @Test
-    @DisplayName("without the property the cap is hard: several tours")
+    @DisplayName("without folding the cap is hard: several tours")
     void unsetKeepsTheHardCap() {
         Carrier c = route(new Fixture());
 
@@ -85,10 +86,8 @@ class TourFoldingTest {
     void foldsWhenTheExcessIsWorthIt(@TempDir Path dir) {
         int hard = tours(route(new Fixture()));
 
-        System.setProperty(TourFolding.CEILING_PROPERTY, "10800");
-        System.setProperty(TourFolding.EXCESS_BUDGET_PROPERTY, "7200");
         Fixture f = new Fixture();
-        Carrier folded = route(f);
+        Carrier folded = route(f, folding(10800, 7200));
 
         assertThat(tours(folded)).as("tours under the target alone: %d", hard).isLessThan(hard);
         assertThat(servedStops(folded)).as("no stop is dropped to save a tour").isEqualTo(5);
@@ -111,9 +110,7 @@ class TourFoldingTest {
         int hard = tours(route(new Fixture()));
         assertThat(hard).as("fixture: three tours under the hard cap").isEqualTo(3);
 
-        System.setProperty(TourFolding.CEILING_PROPERTY, "10800");
-        System.setProperty(TourFolding.EXCESS_BUDGET_PROPERTY, "600");
-        Carrier c = route(new Fixture());
+        Carrier c = route(new Fixture(), folding(10800, 600));
 
         assertThat(tours(c)).isEqualTo(2);
         assertThat(servedStops(c)).isEqualTo(5);
@@ -124,9 +121,7 @@ class TourFoldingTest {
     void keepsThePlanWhenTheExcessIsNotWorthIt() {
         int hard = tours(route(new Fixture()));
 
-        System.setProperty(TourFolding.CEILING_PROPERTY, "10800");
-        System.setProperty(TourFolding.EXCESS_BUDGET_PROPERTY, "1");
-        Carrier c = route(new Fixture());
+        Carrier c = route(new Fixture(), folding(10800, 1));
 
         assertThat(tours(c)).isEqualTo(hard);
         assertThat(servedStops(c)).isEqualTo(5);
@@ -137,35 +132,32 @@ class TourFoldingTest {
     void keepsThePlanWhenTheCeilingLeavesNoRoom() {
         int hard = tours(route(new Fixture()));
 
-        System.setProperty(TourFolding.CEILING_PROPERTY, String.valueOf(TARGET_S + 1));
-        System.setProperty(TourFolding.EXCESS_BUDGET_PROPERTY, "7200");
-        Carrier c = route(new Fixture());
+        Carrier c = route(new Fixture(), folding(TARGET_S + 1, 7200));
 
         assertThat(tours(c)).isEqualTo(hard);
         assertThat(servedStops(c)).isEqualTo(5);
     }
 
     @Test
-    @DisplayName("the properties are parsed strictly")
-    void parsesTheProperties() {
-        assertThat(TourFolding.from(Map.<String, String>of()::get, TARGET_S)).as("unset: no folding").isNull();
-        assertThat(TourFolding.from(Map.of(TourFolding.CEILING_PROPERTY, " 14400 ")::get, TARGET_S)).isNotNull();
-        assertThatThrownBy(() -> TourFolding.from(Map.of(TourFolding.CEILING_PROPERTY, "3000")::get, TARGET_S))
+    @DisplayName("a ceiling at or below the target and a budget of zero are refused")
+    void refusesSettingsThatCannotFold() {
+        assertThatThrownBy(() -> new TourFolding(TARGET_S, TARGET_S, 3600))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("above the tour duration target");
-        assertThatThrownBy(() -> TourFolding.from(Map.of(TourFolding.CEILING_PROPERTY, "4h")::get, TARGET_S))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(TourFolding.CEILING_PROPERTY);
-        assertThatThrownBy(() -> TourFolding.from(Map.of(TourFolding.CEILING_PROPERTY, "14400",
-                TourFolding.EXCESS_BUDGET_PROPERTY, "0")::get, TARGET_S))
-                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(TourFolding.EXCESS_BUDGET_PROPERTY);
+        assertThatThrownBy(() -> new TourFolding(TARGET_S, 10800, 0))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("budget");
     }
 
     @Test
-    @DisplayName("both properties are part of the jsprit cache key")
-    void propertiesEnterTheCacheKey() {
-        // a cache hit that ignored them would hand a folded run the unfolded plan (or the reverse)
-        assertThat(JspritCacheKey.SYSTEM_PROPERTIES)
-                .contains(HAGRIDRouterUtils.JSPRIT_SEED_PROPERTY, TourFolding.CEILING_PROPERTY,
-                        TourFolding.EXCESS_BUDGET_PROPERTY);
+    @DisplayName("the preprocessing inputs say whether and how to fold")
+    void readsTheInputs() {
+        LmdPreprocessInputs plain = LmdPreprocessInputs.modular("d.shp", "d.csv", "n.xml", "v.xml", 10, null,
+                TARGET_S, List.of(), 300);
+        assertThat(TourFolding.of(plain)).as("no folding asked for").isNull();
+        assertThat(TourFolding.of(plain.withTourFolding(0, 3600))).as("ceiling 0 = off").isNull();
+        assertThat(plain.withTourFolding(0, 7200)).as("off is one state, whatever the budget").isEqualTo(plain);
+        assertThat(TourFolding.of(plain.withTourFolding(10800, 3600))).isNotNull();
+        assertThatThrownBy(() -> TourFolding.of(plain.withTourFolding(TARGET_S, 3600)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("above the tour duration target");
     }
 
     private static final class Fixture {

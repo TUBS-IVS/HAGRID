@@ -33,6 +33,9 @@ public final class Modular {
     public static final double DEFAULT_IDLE_THRESHOLD = 0.50;
     /** Tour-duration cap default: 3.5h concept parameter (design D5); 25200 = control arm. */
     public static final int DEFAULT_MAX_TOUR_DURATION_S = 12600;
+    /** Tour folding: seconds over the tour duration target that one saved tour is worth (key
+     *  {@code tourFoldBudgetS}). A setting, not a measurement (METHODS-LOG 2.110). */
+    public static final int DEFAULT_TOUR_FOLD_BUDGET_S = 3600;
 
     /** Concurrency cap on vehicles committed to freight; 0 = unlimited (= behaviour before
      *  2026-08-30). Motivation, measured on basew21_it250: the passenger-only baseline leaves

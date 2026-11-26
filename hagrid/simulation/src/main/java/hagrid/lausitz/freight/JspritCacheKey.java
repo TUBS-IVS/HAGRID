@@ -32,8 +32,7 @@ final class JspritCacheKey {
 
     /** Properties that change the jsprit result. {@code hagrid.jsprit.onlyCarrier} is NOT listed:
      *  it bypasses the cache altogether ({@link JspritPlanCache}). */
-    static final List<String> SYSTEM_PROPERTIES = List.of(HAGRIDRouterUtils.JSPRIT_SEED_PROPERTY,
-            TourFolding.CEILING_PROPERTY, TourFolding.EXCESS_BUDGET_PROPERTY);
+    static final List<String> SYSTEM_PROPERTIES = List.of(HAGRIDRouterUtils.JSPRIT_SEED_PROPERTY);
     static final String NONE = "<none>";
     static final String UNSET = "<unset>";
     /** Compact (never indented) - the encoding enters the key. */
