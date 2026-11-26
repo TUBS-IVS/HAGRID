@@ -126,6 +126,10 @@ COVERAGE = {
     "budget_active": _F, "budget_blocked_dispatches": _F, "budget_overrides_expiry": _F,
     "budget_urgency_admits": _F,
     "chain_ratio_samples": _F, "chain_ratio_p90": _F, "chain_ratio_max": _F,
+    # --- modular_tours (modularTour events of the last iteration) ----------------------
+    "tour_duration_mean_h": _F, "tour_duration_max_h": _F, "tour_approach_h_mean": _F,
+    "tour_delivery_h_mean": _F, "tour_return_h_mean": _F, "parcels_per_tour_mean": _F,
+    "stops_served": _F, "tour_first_dispatch_s": _F, "tour_last_completion_s": _F,
     # --- extract_shareduse (shareduse_channel_stats.csv = final-iteration snapshot; legs
     #     CSV of the last iteration; preprocessing provenance) ---------------------------
     "segments_injected": _F, "segments_submitted": _F, "segments_never_submitted": _F,

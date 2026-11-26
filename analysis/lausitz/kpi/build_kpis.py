@@ -81,7 +81,7 @@ def _served_quantities(rows, run_dir, meta):
 #: fresh headline KPIs (review 2026-10-02 #6).
 CONDITIONAL_OUTPUTS = ("kpis_provider.csv", "kpi_vehicles.csv",
                        "kpi_emissions_vehicles.csv", "map_data.json",
-                       service_peak.PROFILE_FILE)
+                       service_peak.PROFILE_FILE, "kpi_modular_tours.csv")
 
 
 #: drt_service_time's sim-end sources that come from the run itself; the others are fallbacks.
@@ -282,6 +282,13 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
     for predicate, extract_fn in EXTRACTORS:
         if predicate(run_dir, meta):
             rows += extract_fn(run_dir, meta.prefix, streams=parcel_streams)
+    # 1d: the tours of the last iteration, one by one (modular_tours). The totals above
+    # come from modular_tour_stats.csv; these need the drt event stream.
+    capsule_tours = []
+    if drt_cache is not None and extract_modular.has_modular_stats(run_dir, meta):
+        import modular_tours
+        capsule_tours = modular_tours.read_tours(drt_cache)
+        rows += modular_tours.kpi_rows(capsule_tours)
     # Bedienspitze (spec 4.9, Task A16): 5-min service profile from the task
     # sequence + passenger ids. Needs the reconstruction; a DRT run without its
     # drt stream gets a meta row instead of a peak of 0. A freight-only run's
@@ -462,6 +469,9 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
         ts += timeseries.parcel_deliveries(drt_cache, sizes)
     if fev is not None and pf is not None:
         ts += freight_events.hourly_series(fev, pf.carriers, pf.excluded)
+    if capsule_tours:
+        ts += modular_tours.hourly_series(capsule_tours)
+        modular_tours.write(capsule_tours, meta, out / modular_tours.FILE)
     timeseries.write(ts, meta, out / "kpi_timeseries.csv")
 
     print("KPI CSVs written to " + str(out) + " (" + str(len(rows)) + " KPIs, "

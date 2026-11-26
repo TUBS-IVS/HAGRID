@@ -82,6 +82,7 @@ table.kpis { border-collapse:collapse; width:100%; font-size:12.5px; }
 table.kpis td, table.kpis th { padding:4px 8px; border-bottom:1px solid var(--grid);
   text-align:left; font-variant-numeric: tabular-nums; }
 table.kpis th { color:var(--muted); font-weight:600; }
+table.kpis tr.sum td { font-weight:600; }
 .tablewrap { overflow-x:auto; }
 .note { position:relative; display:inline-flex; align-items:center; gap:5px; margin-left:8px;
   vertical-align:middle; cursor:help; font-weight:400; }
@@ -192,6 +193,9 @@ _VEHICLES_COLUMNS = ["run_id", "role", "vehicle_id", "provider", "vehicle_type",
                       "load_factor", "excluded", "occupied_h", "active_h", "shift_h",
                       "ratio_active"]
 #: service_peak.COLUMNS (spec 4.9 Bedienspitze); written by build_kpis.
+_TOURS_COLUMNS = ["run_id", "tour", "district", "vehicle", "dispatched_s", "capsule_on_s",
+                  "last_stop_s", "completed_s", "stops", "parcels_planned", "parcels_served",
+                  "deadhead_km", "service_km", "planned_duration_s", "routed_duration_s"]
 _SERVICE_PROFILE_COLUMNS = ["slot_start_s", "slot_end_s", "passenger", "freight",
                             "rebalancing", "homing", "idle", "off_duty", "mixed_diag"]
 
@@ -212,6 +216,8 @@ class RunData:
     #: build a RunData by hand (tests, the comparison view) need not pass it.
     service_profile: pd.DataFrame = field(
         default_factory=lambda: pd.DataFrame(columns=_SERVICE_PROFILE_COLUMNS))
+    #: 1d only: one row per dispatched capsule tour (kpi_modular_tours.csv, modular_tours).
+    tours: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=_TOURS_COLUMNS))
 
 
 def load_run_data(analysis_dir):
@@ -229,6 +235,7 @@ def load_run_data(analysis_dir):
         vehicles=_read_csv_or_empty(analysis_dir / "kpi_vehicles.csv", _VEHICLES_COLUMNS),
         service_profile=_read_csv_or_empty(
             analysis_dir / "service_profile_5min.csv", _SERVICE_PROFILE_COLUMNS),
+        tours=_read_csv_or_empty(analysis_dir / "kpi_modular_tours.csv", _TOURS_COLUMNS),
     )
 
 
