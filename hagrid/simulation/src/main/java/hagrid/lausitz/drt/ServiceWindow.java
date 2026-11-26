@@ -90,12 +90,9 @@ public record ServiceWindow(double requestOpen, double lastPickup, double vehicl
     }
 
     private static boolean carriesParcelsOnTheFleet(String concept) {
-        try {
-            HagridConfig.Scenario s = HagridConfig.Scenario.valueOf(concept.toUpperCase());
-            return s == HagridConfig.Scenario.DRT_SHAREDUSE || s == HagridConfig.Scenario.DRT_MODULAR;
-        } catch (IllegalArgumentException ex) {
-            return false;
-        }
+        return HagridConfig.Scenario.tryParse(concept)
+                .map(s -> s == HagridConfig.Scenario.DRT_SHAREDUSE || s == HagridConfig.Scenario.DRT_MODULAR)
+                .orElse(false);
     }
 
     /**

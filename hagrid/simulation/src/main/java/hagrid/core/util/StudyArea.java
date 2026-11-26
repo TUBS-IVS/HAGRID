@@ -9,7 +9,7 @@ package hagrid.core.util;
  */
 public enum StudyArea {
 
-    /** Default. Region Hannover (and its sub-municipalities via {@link Region}). */
+    /** Default. Region Hannover (and its sub-municipalities via {@code hagrid.hannover.util.Region}). */
     HANNOVER("hannover"),
 
     /** Lausitz / Hoyerswerda — native matsim-lausitz DRT service area. */

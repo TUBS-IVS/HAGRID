@@ -15,6 +15,8 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from parse_checks import MissingColumnError, require_attr
+
 
 @dataclass
 class ServiceDef:
@@ -90,21 +92,21 @@ def _carrier_attrs(carrier_el):
     return out
 
 
-def _carrier_services(carrier_el):
+def _carrier_services(carrier_el, source):
     out = {}
     for child in carrier_el:
         if child.tag.endswith("services"):
             for s in child:
                 if s.tag.endswith("service"):
-                    sid = s.get("id")
-                    out[sid] = ServiceDef(
-                        service_id=sid,
-                        capacity_demand=attr_int(s.attrib, "capacityDemand", default=1),
-                    )
+                    sid = require_attr(s.attrib, "id", source, "service attribute")
+                    # MATSim writes capacityDemand on every service; the old default of 1
+                    # turned a file without it into one parcel per stop, silently.
+                    demand = require_attr(s.attrib, "capacityDemand", source, "service attribute")
+                    out[sid] = ServiceDef(service_id=sid, capacity_demand=int(float(demand)))
     return out
 
 
-def _carrier_vehicles(carrier_el):
+def _carrier_vehicles(carrier_el, source):
     out = {}
     for child in carrier_el:
         if child.tag.endswith("capabilities"):
@@ -112,8 +114,10 @@ def _carrier_vehicles(carrier_el):
                 if vs.tag.endswith("vehicles"):
                     for v in vs:
                         if v.tag.endswith("vehicle"):
-                            vid = v.get("id")
-                            out[vid] = VehicleDef(vehicle_id=vid, type_id=v.get("typeId"))
+                            vid = require_attr(v.attrib, "id", source, "vehicle attribute")
+                            type_id = require_attr(v.attrib, "typeId", source,
+                                                   "vehicle attribute")
+                            out[vid] = VehicleDef(vehicle_id=vid, type_id=type_id)
     return out
 
 
@@ -151,23 +155,24 @@ def _selected_plan_score(carrier_el):
         return None
 
 
-def _carrier_tours(carrier_el):
+def _carrier_tours(carrier_el, source):
     tours = []
     plan_el = _selected_plan(carrier_el)
     if plan_el is None:
         return tours
 
     for idx, tour_el in enumerate(t for t in plan_el if t.tag.endswith("tour")):
-        vehicle_id = tour_el.get("vehicleId")
+        vehicle_id = require_attr(tour_el.attrib, "vehicleId", source, "tour attribute")
         tour_id = tour_el.get("tourId")
         if tour_id is None:
             tour_id = str(idx)
         service_ids = []
         for act in tour_el:
             if act.tag.endswith("act") and act.get("type") == "service":
-                sid = act.get("serviceId")
-                if sid is not None:
-                    service_ids.append(sid)
+                # a service act without its serviceId used to be dropped, and its parcels
+                # with it
+                service_ids.append(require_attr(act.attrib, "serviceId", source,
+                                                "service act attribute"))
         tours.append(TourDef(vehicle_id=vehicle_id, tour_id=tour_id, service_ids=service_ids,
                              position=idx + 1))
     return tours
@@ -190,15 +195,16 @@ def parse_carriers(carriers_xml_gz: Path) -> list[CarrierDef]:
     """Stream-parse carriers.xml.gz -> list[CarrierDef]. Namespace-agnostic
     (tag-suffix matching); parses the selected <plan> only."""
     out = []
+    source = str(carriers_xml_gz)
     with _open_maybe_gzip(carriers_xml_gz) as f:
         for _, el in ET.iterparse(f):
             if el.tag.endswith("carrier"):
                 out.append(CarrierDef(
-                    carrier_id=el.get("id"),
+                    carrier_id=require_attr(el.attrib, "id", source, "carrier attribute"),
                     attrs=_carrier_attrs(el),
-                    services=_carrier_services(el),
-                    vehicles=_carrier_vehicles(el),
-                    tours=_carrier_tours(el),
+                    services=_carrier_services(el, source),
+                    vehicles=_carrier_vehicles(el, source),
+                    tours=_carrier_tours(el, source),
                     selected_plan_score=_selected_plan_score(el),
                 ))
                 el.clear()
@@ -208,19 +214,28 @@ def parse_carriers(carriers_xml_gz: Path) -> list[CarrierDef]:
 def parse_vehicle_types(vtypes_xml_gz: Path) -> dict[str, VehTypeDef]:
     """Stream-parse carriersVehicleTypes.xml.gz -> {type_id: VehTypeDef}."""
     out = {}
+    source = str(vtypes_xml_gz)
     with _open_maybe_gzip(vtypes_xml_gz) as f:
         for _, el in ET.iterparse(f):
             if el.tag.endswith("vehicleType"):
-                type_id = el.get("id")
-                capacity = 0.0
-                fixed_cost_per_day = 0.0
-                costs_per_meter = 0.0
+                type_id = require_attr(el.attrib, "id", source, "vehicleType attribute")
+                # capacity and the two cost figures used to fall back to 0.0, which made every
+                # load factor 0 and every fixed cost vanish without a trace
+                found = {}
                 for child in el:
                     if child.tag.endswith("capacity"):
-                        capacity = attr_float(child.attrib, "other")
+                        found["capacity/@other"] = child.get("other")
                     elif child.tag.endswith("costInformation"):
-                        fixed_cost_per_day = attr_float(child.attrib, "fixedCostsPerDay")
-                        costs_per_meter = attr_float(child.attrib, "costsPerMeter")
+                        found["costInformation/@fixedCostsPerDay"] = child.get("fixedCostsPerDay")
+                        found["costInformation/@costsPerMeter"] = child.get("costsPerMeter")
+                for name in ("capacity/@other", "costInformation/@fixedCostsPerDay",
+                             "costInformation/@costsPerMeter"):
+                    if found.get(name) is None:
+                        raise MissingColumnError(name, source,
+                                                 "vehicleType '" + type_id + "' attribute")
+                capacity = float(found["capacity/@other"])
+                fixed_cost_per_day = float(found["costInformation/@fixedCostsPerDay"])
+                costs_per_meter = float(found["costInformation/@costsPerMeter"])
                 out[type_id] = VehTypeDef(
                     type_id=type_id,
                     capacity=capacity,

@@ -12,6 +12,7 @@ import org.matsim.freight.carriers.Carriers;
 
 import com.google.inject.Inject;
 
+import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
 import hagrid.core.util.Delivery.ParcelType;
 import hagrid.core.util.HAGRIDUtils;
@@ -141,8 +142,8 @@ public class CarrierMergeValidator {
 
         LOGGER.info("Merge validation passed: all parcel counts and capacity are consistent.");
 
-    new CarrierPlanWriter(carriers).write(hagridConfig.io().deliveryCarriersMerged());
-    LOGGER.info("Written: {}", hagridConfig.io().deliveryCarriersMerged());
+    new CarrierPlanWriter(carriers).write(new HannoverPaths(hagridConfig.io()).deliveryCarriersMerged());
+    LOGGER.info("Written: {}", new HannoverPaths(hagridConfig.io()).deliveryCarriersMerged());
     }
 
     private static int parseIntSafe(Object value) {

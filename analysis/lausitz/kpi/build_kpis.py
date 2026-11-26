@@ -23,6 +23,7 @@ import service_peak
 import timeseries
 from common import row as common_row
 from events_cache import STREAMS, CacheStreams, ensure_streams, has_any_cache
+from parse_checks import MissingColumnError
 from run_meta import load_run_meta
 import run_paths
 
@@ -121,6 +122,15 @@ def _recon_meta_rows(recon):
 _BG_KEYS = ("background_traffic", "background_traffic_nce_sha256",
             "background_traffic_bg_version")
 
+#: Boolean v2 switches that run_metadata carries on a DRT run (final review N1): each
+#: becomes a 1/0 meta row so that an on/off board pair shows which switch differs.
+_SWITCH_KEYS = (
+    ("fix_freeze_links", "QSim freeze-link fix (fixFreezeLinks, C10b)"),
+    ("rebalancing_depot_zones", "rebalancing zones for depots outside the area "
+                                "(rebalancingDepotZones, B8b)"),
+    ("drt_enforce_ride_cap", "ride-time cap for scheduled passengers (drtEnforceRideCap, DC)"),
+)
+
 
 def _run_provenance_rows(meta):
     """Meta rows from run_metadata.json that label the whole run (C10a):
@@ -129,7 +139,9 @@ def _run_provenance_rows(meta):
       fleet 0. Its DRT KPIs do not exist (n/a), they are not 0.
     * `background_traffic` -- 1 on / 0 off, with the data dir and its manifest identity
       (NCE SHA-256, bg_version) in the source. Only when the metadata carries the key: a
-      run written before C3 cannot say either way, so it gets no row rather than a 0."""
+      run written before C3 cannot say either way, so it gets no row rather than a 0.
+    * `fix_freeze_links`, `rebalancing_depot_zones`, `drt_enforce_ride_cap` -- 1 on / 0 off
+      (final review N1); no row when the key is null (non-DRT run) or absent (older run)."""
     out = []
     if meta.drt_off:
         out.append(common_row(
@@ -145,6 +157,15 @@ def _run_provenance_rows(meta):
                + " | bg_version=" + str(raw.get(_BG_KEYS[2]))) if on else \
             "background traffic OFF (run_metadata background_traffic=null)"
         out.append(common_row("meta", "background_traffic", 1 if on else 0, "flag", src))
+    for key, what in _SWITCH_KEYS:
+        # true/false on a DRT run; null (non-DRT run) or absent (metadata older than the
+        # switch) gives no row: such a run cannot say either way, so it gets no 0
+        if raw.get(key) is not None:
+            on = bool(raw.get(key))
+            out.append(common_row(
+                "meta", key, 1 if on else 0, "flag",
+                what + (" ON" if on else " OFF") + " (run_metadata " + key + "="
+                + ("true" if on else "false") + ")"))
     if is_v1_model(meta):
         out.append(common_row(
             "meta", "model_v1", 1, "flag",
@@ -233,6 +254,8 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
         try:
             import extract_freight_provider as efp
             pf = efp.parse_run(run_dir, meta.prefix)
+        except MissingColumnError:  # a broken input aborts, it is not an absent source
+            raise
         except Exception as e:
             print("[build] freight provider parse skipped: " + str(e))  # ASCII only
 
@@ -384,6 +407,8 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
                 "total_* nan, not partial: DRT run without its drt event "
                 "stream (" + stream_missing["drt"] + ")"))
         rows += emis_rows
+    except MissingColumnError:  # a broken input aborts, it is not an absent source
+        raise
     except Exception as e:
         note = type(e).__name__ + ": " + str(e)
         print("[build] emissions skipped: " + note)  # ASCII only
@@ -455,6 +480,8 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
         try:
             prov_rows = efp.extract(run_dir, meta.prefix, pf=pf)
             efp.write(prov_rows, meta, out / "kpis_provider.csv")
+        except MissingColumnError:  # a broken input aborts, it is not an absent source
+            raise
         except Exception as e:
             print("[build] provider KPIs skipped: " + str(e))  # ASCII only
     print("v2 CSVs: iterations={} distributions={} provider={}".format(

@@ -73,7 +73,10 @@ public final class FreezeLinks {
     public static final double DESIGN_FLOW_CONSUMPTION = 1.0;
     /** Only links allowing this mode are patched (DRT vehicles, buses and cars drive on them). */
     public static final String DESIGN_MODE = TransportMode.car;
-    /** {@code QueueWithBuffer.HOLE_SPEED_KM_H} of MATSim 2025.0 (package-private there). */
+    /**
+     * {@code QueueWithBuffer.HOLE_SPEED_KM_H} of MATSim 2025.0 (package-private there); {@code MatsimUpgradeGuardTest}
+     * fails when MATSim's value differs (final review C10b M4).
+     */
     static final double HOLE_SPEED_KM_H = 15.0;
     private static final double MAX_SEARCH_LENGTH_M = 10_000.0;
 

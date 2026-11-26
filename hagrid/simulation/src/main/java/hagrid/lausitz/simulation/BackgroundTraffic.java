@@ -162,8 +162,10 @@ public final class BackgroundTraffic {
     }
 
     /**
-     * The manifest's {@code bg_version}, or {@code absent} when there is no readable manifest (for the inputs
-     * fingerprint, which reports instead of failing).
+     * The manifest's {@code bg_version}, or {@code absent} when there is no manifest file or it has no
+     * {@code bg_version} (for the inputs fingerprint, which reports a missing output instead of failing). A
+     * manifest file that exists but cannot be read or parsed is not reported as {@code absent}: that throws
+     * ({@link UncheckedIOException} from {@link #manifest}).
      */
     public static String bgVersionOrAbsent(Path dir) {
         if (!Files.isRegularFile(dir.resolve(MANIFEST_FILE))) {

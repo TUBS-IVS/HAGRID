@@ -62,6 +62,7 @@ import freight_classify
 import geometry
 import pax_only
 import run_paths
+from parse_checks import MissingColumnError, require_columns
 
 TF = Transformer.from_crs("EPSG:25832", "EPSG:4326", always_xy=True)
 
@@ -168,7 +169,14 @@ def _load_legs(run_dir, prefix, n_sample):
     path = Path(run_dir) / (prefix + ".output_drt_legs_drt.csv")
     if not path.exists():
         return None
-    df = pd.read_csv(path, sep=";").dropna(subset=["fromX", "fromY", "toX", "toY"])
+    df = pd.read_csv(path, sep=";")
+    # vehicleId and the time column used to be optional here: without them every vehicle
+    # silently lost its stop badges (or got t=0). personId stays optional on purpose, see
+    # pax_only.split_parcels.
+    require_columns(df.columns, ("fromX", "fromY", "toX", "toY", "vehicleId"), path)
+    if _time_col(df) is None:
+        raise MissingColumnError("departureTime' or 'startTime", path)
+    df = df.dropna(subset=["fromX", "fromY", "toX", "toY"])
     df = df.reset_index(drop=True)
     if n_sample is not None and len(df) > n_sample:
         df = df.sample(n_sample, random_state=42).reset_index(drop=True)
@@ -246,11 +254,14 @@ def _read_cap(run_dir, default=DEFAULT_CAP):
         return default
     try:
         df = pd.read_csv(path, sep=";")
+        require_columns(df.columns, ("kpi_name", "value"), path)
         rows = df[df["kpi_name"].astype(str) == CAP_KPI]
         if not rows.empty:
             return int(float(rows.iloc[0]["value"]))
         print("[maps] " + CAP_KPI + " KPI absent (no fleet file?) -- occupancy scaled to "
               + str(default) + " seats")  # ASCII only
+    except MissingColumnError:
+        raise                    # a broken input, not an absent optional KPI
     except Exception as e:
         print("[maps] cap KPI read skipped: " + str(e))  # ASCII only
     return default
@@ -275,7 +286,10 @@ def _read_modular_marker(run_dir):
         return False
     try:
         df = pd.read_csv(path, sep=";")
+        require_columns(df.columns, ("kpi_name",), path)
         return bool((df["kpi_name"].astype(str) == MODULAR_MARKER_KPI).any())
+    except MissingColumnError:
+        raise
     except Exception as e:
         print("[maps] modular marker read skipped: " + str(e))  # ASCII only
     return False
@@ -325,9 +339,12 @@ def _depots(run_dir):
             print("[maps] depots csv not found -- depots skipped")
             return None
         dep = pd.read_csv(path, sep=";")
+        require_columns(dep.columns, ("provider", "x", "y"), path)
         lon, lat = TF.transform(list(dep["x"]), list(dep["y"]))
         return [{"name": p, "lat": round(la, 5), "lon": round(lo, 5)}
                 for p, la, lo in zip(dep["provider"], lat, lon)]
+    except MissingColumnError:
+        raise                    # an absent FILE skips the layer; a broken one aborts
     except Exception as e:
         print("[maps] depots read FAILED: " + str(e))  # ASCII only
         return None

@@ -19,6 +19,7 @@ import org.matsim.freight.carriers.jsprit.NetworkBasedTransportCosts;
 import com.google.inject.Inject;
  
 
+import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
 import hagrid.core.util.HAGRIDUtils;
 import hagrid.core.routing.ThreadingType;
@@ -94,7 +95,7 @@ public class CarrierRouter implements Runnable {
             final ZoneBasedTransportCosts zoneBasedCosts = getOrCreateZoneCosts(carFilteredNetwork, vehicleTypes);
 
             // Initialize the router with the specified threading type and live status CSV logger
-            Path statusCsv = Path.of(hagridConfig.io().routingStatus());
+            Path statusCsv = Path.of(new HannoverPaths(hagridConfig.io()).routingStatus());
             CarrierRoutingStatusLogger statusLogger = new CarrierRoutingStatusLogger(statusCsv);
             Router router = new Router(threadingType, statusLogger, hagridConfig, vehicleTypes);
 
@@ -121,7 +122,7 @@ public class CarrierRouter implements Runnable {
             LOGGER.info("Written: {}", hagridConfig.io().supplyCarriersRouted());
 
             // Export per-carrier routing metrics CSV (summary at the end)
-            writeMetricsCsv(router.getMetrics(), Path.of(hagridConfig.io().routingMetrics()));
+            writeMetricsCsv(router.getMetrics(), Path.of(new HannoverPaths(hagridConfig.io()).routingMetrics()));
 
             LOGGER.info("Routing process for carriers completed successfully.");
         } catch (Exception e) {

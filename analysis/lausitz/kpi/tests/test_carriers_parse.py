@@ -61,3 +61,37 @@ def test_selected_plan_score():
     cs = {c.carrier_id: c for c in cp.parse_carriers(FIX / "MINI.output_carriers.xml.gz")}
     assert cs["dhl"].selected_plan_score == -100.0
     assert cs["hermes"].selected_plan_score == -40.0
+
+
+# ------------------------------------------------- H2: fail fast on a missing attribute
+
+import pytest  # noqa: E402
+from parse_checks import MissingColumnError  # noqa: E402
+
+
+@pytest.mark.parametrize("snippet, missing", [
+    ('<service id="s0"/>', "capacityDemand"),
+    ('<service capacityDemand="3"/>', "id"),
+])
+def test_carriers_missing_service_attribute_names_attribute_and_file(tmp_path, snippet, missing):
+    """capacityDemand used to default to 1 and a missing id became the key None: a carriers
+    file without the attribute parsed silently into wrong parcel counts."""
+    xml = tmp_path / "broken_carriers.xml"
+    xml.write_text('<carriers><carrier id="dhl"><services>' + snippet
+                   + '</services></carrier></carriers>', encoding="utf-8")
+    with pytest.raises(MissingColumnError) as exc:
+        cp.parse_carriers(xml)
+    assert "'" + missing + "'" in str(exc.value)
+    assert "broken_carriers.xml" in str(exc.value)
+
+
+def test_vehicle_types_missing_capacity_names_attribute_and_file(tmp_path):
+    """capacity/@other used to fall back to 0.0, which turned every load factor into 0."""
+    xml = tmp_path / "broken_vtypes.xml"
+    xml.write_text('<vehicleTypes><vehicleType id="van"><capacity/>'
+                   '<costInformation fixedCostsPerDay="1" costsPerMeter="0.1"/>'
+                   '</vehicleType></vehicleTypes>', encoding="utf-8")
+    with pytest.raises(MissingColumnError) as exc:
+        cp.parse_vehicle_types(xml)
+    assert "'capacity/@other'" in str(exc.value)
+    assert "broken_vtypes.xml" in str(exc.value)

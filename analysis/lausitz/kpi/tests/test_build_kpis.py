@@ -91,6 +91,27 @@ def test_build_survives_missing_vehicle_types_xml(tmp_path):
     assert not (out / "kpis_provider.csv").exists()
 
 
+def test_build_aborts_on_a_missing_column_instead_of_skipping(tmp_path):
+    """H2 (handover point 3): an absent FILE still degrades (test above), but a file that
+    exists and lacks a column the reader keys on aborts the build. The provider block's
+    catch-all used to turn this into a "[build] provider KPIs skipped" print."""
+    import pytest
+    from parse_checks import MissingColumnError
+    d = tmp_path / "drtrun_copy"
+    shutil.copytree(FIX, d)
+    tsv = d / "analysis" / "freight" / "TimeDistance_perCarrier.tsv"
+    lines = tsv.read_text(encoding="utf-8").splitlines()
+    # travelTimes[h] is read by the provider block only (extract_freight never touches it)
+    k = lines[0].split("\t").index("travelTimes[h]")
+    tsv.write_text("\n".join("\t".join(c for i, c in enumerate(line.split("\t")) if i != k)
+                             for line in lines) + "\n", encoding="utf-8")
+
+    with pytest.raises(MissingColumnError) as exc:
+        build(d, no_events=True, out_dir=tmp_path / "out")
+    assert "'travelTimes[h]'" in str(exc.value)
+    assert "TimeDistance_perCarrier.tsv" in str(exc.value)
+
+
 def test_build_writes_kpi_vehicles_csv_with_freight(tmp_path):
     """v2 Plan C Task 3: mini_lmd HAS real freight tours (unlike drtrun), so
     build() must wire extract_vehicles and write kpi_vehicles.csv with

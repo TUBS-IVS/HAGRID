@@ -218,8 +218,9 @@ class LmdTourRetimerTest {
 
     // ---------------------------------------------------------------------------------------------
     // Task C6 (spec 4.10 "Retimer"): after retime AND re-route every shifted tour is checked against
-    // the route-duration cap, the 21:00 vehicle end and the service windows; a violation is repaired
-    // by earlier departures in 5-min steps (not before 07:30) or aborts the preprocessing.
+    // the route-duration cap, the 21:00 vehicle end and the service windows. A cap violation is repaired
+    // by later departures in 5-min steps (up to a tour end at 21:00), a 21:00 or window violation by
+    // earlier ones (not before 07:30); no feasible step aborts the preprocessing.
     // ---------------------------------------------------------------------------------------------
 
     private static final double H14 = 14 * 3600.0;

@@ -17,11 +17,13 @@ import org.matsim.freight.carriers.CarrierVehicleTypeReader;
 import org.matsim.freight.carriers.CarrierVehicleTypeWriter;
 import org.matsim.freight.carriers.CarrierVehicleTypes;
 
+import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
 import hagrid.core.util.GeoUtils;
 import hagrid.core.util.Hub;
 import hagrid.core.util.HAGRIDUtils;
-import hagrid.core.util.Region;
+import hagrid.hannover.util.Region;
+import hagrid.hannover.util.RegionFilter;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -58,7 +60,7 @@ public class LogisticsDataProcessor implements Runnable {
             LOGGER.info("Reading logistics data...");
 
             // Read geodata — path resolved from centralized HagridPaths
-            String geoDataPath = hagridConfig.io().geodataDir().resolve("Region Hannover.shp").toString();
+            String geoDataPath = new HannoverPaths(hagridConfig.io()).geodataDir().resolve("Region Hannover.shp").toString();
             LOGGER.info("Reading geodata of Hanover Region from: {}", geoDataPath);
             Collection<SimpleFeature> hanoverGeoData = GeoFileReader.getAllFeatures(geoDataPath);
 
@@ -66,7 +68,7 @@ public class LogisticsDataProcessor implements Runnable {
             // Filter out all Hubs that are not located in the Hanover region, e.g. Nienburg
             LOGGER.info("Reading hub data from file: {}", hagridConfig.getHubDataPath());
             Map<Id<Hub>, Hub> hubList = readDataFromFile(hagridConfig.getHubDataPath(), DataType.HUB);
-            hubList =  GeoUtils.filterHubsByRegions(hubList, hanoverGeoData,
+            hubList =  RegionFilter.filterHubsByRegions(hubList, hanoverGeoData,
                             EnumSet.complementOf(EnumSet.of(Region.ALL)));
 
             // Read parcel locker data from file
@@ -87,11 +89,11 @@ public class LogisticsDataProcessor implements Runnable {
             // Filter out all parcel lockers and shipping points that are not located in the in the config defined regions
             scenario.addScenarioElement("hubList", hubList);
             scenario.addScenarioElement("parcelLockerList",
-                    GeoUtils.filterHubsByRegions(parcelLockerList, hanoverGeoData,
-                            hagridConfig.getFilterRegions()));
+                    RegionFilter.filterHubsByRegions(parcelLockerList, hanoverGeoData,
+                            Region.fromNames(hagridConfig.getFilterRegions())));
             scenario.addScenarioElement("shippingPointList",
-                    GeoUtils.filterHubsByRegions(shippingPointList, hanoverGeoData,
-                            hagridConfig.getFilterRegions()));
+                    RegionFilter.filterHubsByRegions(shippingPointList, hanoverGeoData,
+                            Region.fromNames(hagridConfig.getFilterRegions())));
             scenario.addScenarioElement("hanoverGeoData", hanoverGeoData);
 
             LOGGER.info("Loading carrier vehicle types...");

@@ -221,8 +221,12 @@ final class LmdTourRetimer {
                         violation, Time.writeTime(candidate));
                 return trial;
             }
+            // The tour end is non-decreasing in the departure: once it is past 21:00 every later candidate ends after
+            // 21:00 too. That condition alone already ends the loop (tourEnd >= candidate); the candidate test is
+            // only a defensive net (reachable just for a zero-time tour at exactly 21:00), not what termination
+            // rests on (final review, C6 Minor 1).
             if (later && (tourEnd(trial) > LATEST_VEHICLE_END + TOLERANCE_S || candidate >= LATEST_VEHICLE_END)) {
-                break;   // the tour end is non-decreasing in the departure: every later candidate ends after 21:00 too
+                break;
             }
         }
         String searched = later
@@ -289,13 +293,8 @@ final class LmdTourRetimer {
      * no routed legs.
      */
     private static double plannedDuration(ScheduledTour st) {
-        List<Tour.TourElement> elements = st.getTour().getTourElements();
-        if (elements.isEmpty()
-                || !(elements.get(elements.size() - 1) instanceof Tour.Leg lastLeg)) {
-            return 0.0;
-        }
-        double end = lastLeg.getExpectedDepartureTime() + lastLeg.getExpectedTransportTime();
-        return Math.max(0.0, end - st.getDeparture());
+        // tourEnd without routed legs is the departure itself, so this is 0 there (final review, C6 Minor 5)
+        return Math.max(0.0, tourEnd(st) - st.getDeparture());
     }
 
     /** Stable content-based sort key: id of the tour's first service activity ("" if none). */

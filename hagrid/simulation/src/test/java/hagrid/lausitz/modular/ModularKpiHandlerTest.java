@@ -1,5 +1,6 @@
 package hagrid.lausitz.modular;
 
+import hagrid.core.util.LogCapture;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -384,6 +385,45 @@ class ModularKpiHandlerTest {
                 .as("stray STOP_SERVED against a never-dispatched tour breaks the identity - this"
                         + " is exactly what the shutdown-time conservation log flags")
                 .isNotEqualTo(dispatched);
+    }
+
+    /**
+     * Code-hygiene wave H4 (handover point 7): the conservation check takes its 13 counters as a
+     * record with named fields. A positional swap at the call (e.g. parcelsServed with
+     * parcelsUnserved: identity 4 is symmetric in the two, so the flags alone cannot show it)
+     * would corrupt the only safeguard of the freight bookkeeping. The logged message therefore
+     * names every counter with its value, and this test pins which identity fails and the counter
+     * values behind it.
+     */
+    @Test
+    @DisplayName("conservation violation log names the failing identity and every counter by name")
+    void conservationViolationLogNamesTheRightCounters(@TempDir Path tmp) throws Exception {
+        ModularKpiHandler handler = new ModularKpiHandler(fixtureControlerIO(tmp, "TESTRUN"), zeroPlanStats());
+
+        // t_ok: planned 3, dispatched, 3 served, completed.
+        handler.handleEvent(ModularTourEvent.planned(100, "t_ok", 3));
+        handler.handleEvent(ModularTourEvent.dispatched(200, "t_ok", vehId, 3, 100.0, 200.0, 0.0, 0.0));
+        handler.handleEvent(ModularTourEvent.stopServed(400, "t_ok", vehId, 3));
+        handler.handleEvent(ModularTourEvent.completed(500, "t_ok", vehId));
+        // t_stray: planned 4, never dispatched, yet 4 served -> identity 4 (parcels dispatch) fails.
+        handler.handleEvent(ModularTourEvent.planned(100, "t_stray", 4));
+        handler.handleEvent(ModularTourEvent.stopServed(600, "t_stray", vehId2, 4));
+
+        try (LogCapture log = LogCapture.of(ModularKpiHandler.class)) {
+            handler.notifyShutdown(fixtureShutdownEvent());
+
+            List<String> violations = log.warnings().stream()
+                    .filter(m -> m.contains("conservation identity VIOLATED")).toList();
+            assertThat(violations).hasSize(1);
+            String m = violations.get(0);
+            assertThat(m).contains("toursConserve=true", "toursDispatchConserves=true",
+                    "parcelsConserve=true", "parcelsDispatchConserves=false", "deltaConserves=true");
+            assertThat(m).contains(
+                    "toursPlanned=2", "toursExpired=0", "toursDispatched=1", "toursCompleted=1",
+                    "toursIncomplete=0", "toursPendingEod=1",
+                    "parcelsPlanned=7", "parcelsExpired=0", "parcelsDispatched=3", "parcelsServed=7",
+                    "parcelsUnserved=0", "parcelsPendingEod=4", "deltaParcels=0");
+        }
     }
 
     @Test

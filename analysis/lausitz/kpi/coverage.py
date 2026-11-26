@@ -169,6 +169,7 @@ COVERAGE = {
     "service_profile_unknown_task_hours": _F, "service_profile_no_windows": _F,
     "parcel_contaminated_kpis": _F,
     "drt_off_control": _F, "background_traffic": _F, "model_v1": _F, "retimer_repairs_unavailable": _F,
+    "fix_freeze_links": _F, "rebalancing_depot_zones": _F, "drt_enforce_ride_cap": _F,
     "window_rejection_split_unavailable": _F, "pax_walk_fallback_trips_unavailable": _F,
     # describes the plateau window itself (requested vs used) -> plateau, with that window
     "plateau_window": _P,

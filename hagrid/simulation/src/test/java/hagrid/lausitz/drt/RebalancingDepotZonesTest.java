@@ -90,6 +90,19 @@ class RebalancingDepotZonesTest {
     }
 
     @Test
+    @DisplayName("final review B8b: a 1d yard in no zone is reported, a yard in an area or depot cell is not")
+    void yardsOutsideZonesAreReported() {
+        Network net = row();
+        Predicate<Zone> area = z -> Integer.parseInt(z.getId().toString()) <= 1;
+        ZoneSystem zones = RebalancingDepotZones.build(net, CELL, area, List.of(Id.createLinkId("l12")));
+        // l01 ends in area cell 1, l12 in the depot cell 2, l23 in cell 3 (outside, no depot), "nope" not in the net
+        assertThat(RebalancingDepotZones.yardsOutsideZones(zones, net, List.of(Id.createLinkId("l01"),
+                Id.createLinkId("l12"), Id.createLinkId("l23"), Id.createLinkId("nope"))))
+                .extracting(Object::toString).containsExactly("l23", "nope");
+        assertThat(RebalancingDepotZones.yardsOutsideZones(zones, net, List.of(Id.createLinkId("l12")))).isEmpty();
+    }
+
+    @Test
     @DisplayName("a depot link missing from the DRT network fails loudly")
     void missingDepotLinkFails() {
         assertThatThrownBy(() -> RebalancingDepotZones.build(row(), CELL, z -> true, List.of(Id.createLinkId("nope"))))

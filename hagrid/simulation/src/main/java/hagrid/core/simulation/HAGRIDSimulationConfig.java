@@ -13,6 +13,8 @@ import org.apache.logging.log4j.Logger;
 
 import hagrid.core.HagridConfig;
 import hagrid.core.HagridPaths;
+import hagrid.hannover.HannoverPaths;
+import hagrid.lausitz.LausitzPaths;
 import hagrid.lausitz.modular.Modular;
 import hagrid.core.util.StudyArea;
 
@@ -37,6 +39,8 @@ public class HAGRIDSimulationConfig {
      * Centralized path manager for all pipeline I/O.
      */
     private final HagridPaths paths;
+    private final HannoverPaths hannoverPaths;
+    private final LausitzPaths lausitzPaths;
 
     /**
      * Scenario concept name, e.g. "basecase" or "policyA".
@@ -1203,12 +1207,7 @@ public class HAGRIDSimulationConfig {
                           boolean rebalancingDepotZones, boolean drtEnforceRideCap) {
         if (drtEnforceRideCap) {
             // The parser rejects the key elsewhere; this guards a programmatic config.
-            boolean drt;
-            try {
-                drt = HagridConfig.Scenario.valueOf(concept.toUpperCase()).isDrt();
-            } catch (IllegalArgumentException | NullPointerException ex) {
-                drt = false;
-            }
+            boolean drt = HagridConfig.Scenario.tryParse(concept).map(HagridConfig.Scenario::isDrt).orElse(false);
             if (!drt || drtOff) {
                 throw new IllegalArgumentException("drtEnforceRideCap=true acts on the insertion of the Lausitz"
                         + " DRT fleet only, not on concept '" + concept + "'" + (drtOff ? " with drtOff=true" : ""));
@@ -1217,12 +1216,7 @@ public class HAGRIDSimulationConfig {
         this.drtEnforceRideCap = drtEnforceRideCap;
         if (rebalancingDepotZones) {
             // The parser rejects the key elsewhere; this guards a programmatic config.
-            boolean drt;
-            try {
-                drt = HagridConfig.Scenario.valueOf(concept.toUpperCase()).isDrt();
-            } catch (IllegalArgumentException | NullPointerException ex) {
-                drt = false;
-            }
+            boolean drt = HagridConfig.Scenario.tryParse(concept).map(HagridConfig.Scenario::isDrt).orElse(false);
             if (!drt || drtOff) {
                 throw new IllegalArgumentException("rebalancingDepotZones=true acts on the rebalancing of the Lausitz"
                         + " DRT fleet only, not on concept '" + concept + "'" + (drtOff ? " with drtOff=true" : ""));
@@ -1231,12 +1225,7 @@ public class HAGRIDSimulationConfig {
         this.rebalancingDepotZones = rebalancingDepotZones;
         if (fixFreezeLinks) {
             // The parser rejects the key elsewhere; this guards a programmatic config.
-            boolean drt;
-            try {
-                drt = HagridConfig.Scenario.valueOf(concept.toUpperCase()).isDrt();
-            } catch (IllegalArgumentException | NullPointerException ex) {
-                drt = false;
-            }
+            boolean drt = HagridConfig.Scenario.tryParse(concept).map(HagridConfig.Scenario::isDrt).orElse(false);
             if (!drt) {
                 throw new IllegalArgumentException("fixFreezeLinks=true acts on the network of the Lausitz DRT"
                         + " concepts only, not on concept '" + concept + "'");
@@ -1247,12 +1236,8 @@ public class HAGRIDSimulationConfig {
             // The parser rejects the keys themselves (SimulationRunnerUtils.parseScenario); this guards a
             // programmatic config: every DRT-only value must be its default, or it would be recorded without
             // effect (or hit a DRT group that does not exist).
-            boolean baseline;
-            try {
-                baseline = HagridConfig.Scenario.valueOf(concept.toUpperCase()) == HagridConfig.Scenario.DRT_BASELINE;
-            } catch (IllegalArgumentException | NullPointerException ex) {
-                baseline = false;
-            }
+            boolean baseline = HagridConfig.Scenario.tryParse(concept)
+                    .map(s -> s == HagridConfig.Scenario.DRT_BASELINE).orElse(false);
             List<String> bad = new ArrayList<>();
             if (!baseline) bad.add("concept=" + concept + " (drt_baseline only)");
             if (fleetSize != 0) bad.add("fleetSize=" + fleetSize + " (must be 0)");
@@ -1275,7 +1260,7 @@ public class HAGRIDSimulationConfig {
             }
         }
         this.drtOff = drtOff;
-        this.backgroundTraffic = backgroundTraffic == null ? "" : backgroundTraffic.trim();
+        this.backgroundTraffic = absoluteBackgroundTraffic(backgroundTraffic);
         this.modularDispatch = hagrid.lausitz.modular.ModularDispatchMode.fromKey(modularDispatch).key();
         this.chiGateForm = hagrid.lausitz.shareduse.ChiGateForm.fromKey(chiGateForm).key();
         this.depotLoading = hagrid.lausitz.shareduse.DepotLoading.fromKey(depotLoading).key();
@@ -1317,14 +1302,9 @@ public class HAGRIDSimulationConfig {
             throw new IllegalArgumentException("maxIterations must be >= 0");
         }
         if (maxIterations == 0) {
-            boolean isLmd;
-            try {
-                isLmd = HagridConfig.Scenario.valueOf(concept.toUpperCase())
-                        == HagridConfig.Scenario.LMD_BASELINE;
-            } catch (IllegalArgumentException ex) {
-                isLmd = false;
-            }
-            if (!isLmd) {
+            boolean lmdBaseline = HagridConfig.Scenario.tryParse(concept)
+                    .map(s -> s == HagridConfig.Scenario.LMD_BASELINE).orElse(false);
+            if (!lmdBaseline) {
                 throw new IllegalArgumentException(
                         "maxIterations=0 is only valid for LMD_BASELINE; concept '"
                                 + concept + "' requires maxIterations > 0");
@@ -1403,10 +1383,12 @@ public class HAGRIDSimulationConfig {
         this.runId = this.tag.isEmpty() ? baseRunId : baseRunId + "_" + this.tag;
         this.paths = new HagridPaths(studyArea);
         this.paths.initializeRun(runId);
+        this.hannoverPaths = new HannoverPaths(this.paths);
+        this.lausitzPaths = new LausitzPaths(this.paths);
 
         // Ensure shared simulation inputs are available in hagrid-output/shared/
         try {
-            this.paths.ensureSharedSimulationInputs();
+            this.hannoverPaths.ensureSharedSimulationInputs();
         } catch (java.io.IOException e) {
             LOGGER.warn("Could not ensure shared simulation inputs: {}", e.getMessage());
         }
@@ -1507,7 +1489,7 @@ public class HAGRIDSimulationConfig {
      * @return freight zone file path
      */
     public Path getFreightZonePath() {
-        return Path.of(paths.zoneShapefile());
+        return Path.of(hannoverPaths.zoneShapefile());
     }
 
     /**
@@ -1517,7 +1499,7 @@ public class HAGRIDSimulationConfig {
      * @return vehicle types file path for this run
      */
     public Path getVehicleTypePath() {
-        return Path.of(paths.vehicleTypesOutput());
+        return Path.of(hannoverPaths.vehicleTypesOutput());
     }
 
     /**
@@ -1526,7 +1508,7 @@ public class HAGRIDSimulationConfig {
      * @return car network file path
      */
     public Path getCarNetworkPath() {
-        return Path.of(paths.networkFiltered());
+        return Path.of(hannoverPaths.networkFiltered());
     }
 
     /**
@@ -1535,7 +1517,7 @@ public class HAGRIDSimulationConfig {
      * @return bike network file path
      */
     public Path getBikeNetworkPath() {
-        return Path.of(paths.cargobikeNetworkFile());
+        return Path.of(hannoverPaths.cargobikeNetworkFile());
     }
 
     /**
@@ -1544,7 +1526,7 @@ public class HAGRIDSimulationConfig {
      * @return network change events file path
      */
     public Path getNetworkChangeEventPath() {
-        return Path.of(paths.networkChangeEvents());
+        return Path.of(hannoverPaths.networkChangeEvents());
     }
 
     /**
@@ -1580,7 +1562,7 @@ public class HAGRIDSimulationConfig {
      * @return merged carriers file path
      */
     public Path getMergedCarrierPath() {
-        return Path.of(paths.carrierPlansCombined());
+        return Path.of(hannoverPaths.carrierPlansCombined());
     }
 
     /**
@@ -1589,7 +1571,7 @@ public class HAGRIDSimulationConfig {
      * @return MATSim config file path
      */
     public Path getConfigPath() {
-        return Path.of(paths.matsimConfigFile());
+        return Path.of(hannoverPaths.matsimConfigFile());
     }
 
     /**
@@ -1767,7 +1749,27 @@ public class HAGRIDSimulationConfig {
         this.freezeLinksPatched = patched;
     }
 
-    /** Key {@code backgroundTraffic}: the C2 output directory, or empty (default, off). */
+    /**
+     * Final review C3: the {@code backgroundTraffic} value resolved once, at parse, to an absolute normalised path
+     * (as {@code RunMetadataWriter} already records it), so every later reader - validation, jsprit profile, DRT
+     * fingerprint, B6 bounds, scenario build, log lines - names one explicit directory. Resolution is against the
+     * JVM working directory, exactly what {@code Path.of(value)} did at each use before, so no input changes; a
+     * relative value therefore still depends on the directory the JVM was started in (prepare and run should get
+     * the same absolute value, as every committed run script passes). Neither the jsprit cache key nor the DRT
+     * fingerprint contains the path string (both hash the files' content and the manifest version), so neither
+     * changes. Absent or blank = "".
+     */
+    public static String absoluteBackgroundTraffic(String value) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        return Path.of(value.trim()).toAbsolutePath().normalize().toString();
+    }
+
+    /**
+     * Key {@code backgroundTraffic}: the C2 output directory as an absolute normalised path
+     * ({@link #absoluteBackgroundTraffic}), or empty (default, off).
+     */
     public String getBackgroundTraffic() {
         return backgroundTraffic;
     }
@@ -1850,21 +1852,13 @@ public class HAGRIDSimulationConfig {
      * @return true if this is a DRT scenario
      */
     public boolean isDrtScenario() {
-        try {
-            return HagridConfig.Scenario.valueOf(concept.toUpperCase()).isDrt();
-        } catch (IllegalArgumentException ex) {
-            return false;
-        }
+        return HagridConfig.Scenario.tryParse(concept).map(HagridConfig.Scenario::isDrt).orElse(false);
     }
 
     /** True iff the concept maps to the dedicated Lausitz LMD baseline. */
     public boolean isLmdBaseline() {
-        try {
-            return HagridConfig.Scenario.valueOf(concept.toUpperCase())
-                    == HagridConfig.Scenario.LMD_BASELINE;
-        } catch (IllegalArgumentException ex) {
-            return false;
-        }
+        return HagridConfig.Scenario.tryParse(concept)
+                .map(s -> s == HagridConfig.Scenario.LMD_BASELINE).orElse(false);
     }
 
     /** True iff this is a DRT scenario that also carries the LMD carriers (married Baseline). */
@@ -2052,7 +2046,7 @@ public class HAGRIDSimulationConfig {
      * @return DRT service area shapefile path
      */
     public String getDrtServiceAreaShapefile() {
-        return paths.drtServiceAreaShapefile();
+        return lausitzPaths.drtServiceAreaShapefile();
     }
 
     /**
@@ -2062,7 +2056,7 @@ public class HAGRIDSimulationConfig {
      * @return Lausitz base config path
      */
     public String getLausitzBaseConfig() {
-        return paths.lausitzBaseConfig();
+        return lausitzPaths.lausitzBaseConfig();
     }
 
     /**
@@ -2071,7 +2065,7 @@ public class HAGRIDSimulationConfig {
      * @return raw Lausitz network path
      */
     public String getLausitzNetworkRaw() {
-        return paths.lausitzNetworkRaw();
+        return lausitzPaths.lausitzNetworkRaw();
     }
 
     /**
@@ -2080,7 +2074,7 @@ public class HAGRIDSimulationConfig {
      * @return raw passenger plans path
      */
     public String getPassengerPlansRaw() {
-        return paths.passengerPlansRaw();
+        return lausitzPaths.passengerPlansRaw();
     }
 
     /**
@@ -2089,7 +2083,7 @@ public class HAGRIDSimulationConfig {
      * @return clipped DRT network path
      */
     public String getDrtNetworkClipped() {
-        return paths.drtNetworkClipped();
+        return lausitzPaths.drtNetworkClipped();
     }
 
     /**
@@ -2098,7 +2092,7 @@ public class HAGRIDSimulationConfig {
      * @return clipped passenger plans path
      */
     public String getPassengerPlansClipped() {
-        return paths.passengerPlansClipped();
+        return lausitzPaths.passengerPlansClipped();
     }
 
     /**
@@ -2107,42 +2101,42 @@ public class HAGRIDSimulationConfig {
      * @return DRT fleet file path
      */
     public String getDrtFleetFile() {
-        return paths.drtFleetFile();
+        return lausitzPaths.drtFleetFile();
     }
 
     /** Virtual DRT stops ({@code drtStops=virtual}), written by the preprocessing. */
     public String getDrtStopsFile() {
-        return paths.drtStopsFile();
+        return lausitzPaths.drtStopsFile();
     }
 
     /** Coverage report of the virtual stops ({@code drtStops=virtual}), written by the preprocessing. */
     public String getDrtStopCoverageReport() {
-        return paths.drtStopCoverageReport();
+        return lausitzPaths.drtStopCoverageReport();
     }
 
     /** Staged native transit schedule (full) before rail-filtering. */
     public String getLausitzTransitScheduleRaw() {
-        return paths.lausitzTransitScheduleRaw();
+        return lausitzPaths.lausitzTransitScheduleRaw();
     }
 
     /** Staged native transit vehicles (full) before rail-filtering. */
     public String getLausitzTransitVehiclesRaw() {
-        return paths.lausitzTransitVehiclesRaw();
+        return lausitzPaths.lausitzTransitVehiclesRaw();
     }
 
     /** Staged native passenger vehicle-types (enables modeVehicleTypesFromVehiclesData). */
     public String getLausitzVehicleTypes() {
-        return paths.lausitzVehicleTypes();
+        return lausitzPaths.lausitzVehicleTypes();
     }
 
     /** Rail-only transit schedule for this run. */
     public String getRailScheduleFiltered() {
-        return paths.railScheduleFiltered();
+        return lausitzPaths.railScheduleFiltered();
     }
 
     /** Transit vehicles referenced by the rail-only schedule. */
     public String getRailTransitVehiclesFiltered() {
-        return paths.railTransitVehiclesFiltered();
+        return lausitzPaths.railTransitVehiclesFiltered();
     }
 
     /**
@@ -2161,32 +2155,32 @@ public class HAGRIDSimulationConfig {
 
     /** Fingerprint of the prepared DRT inputs (written by {@code LausitzDrtPreprocessor}). */
     public String getDrtInputsFingerprint() {
-        return paths.drtInputsFingerprint();
+        return lausitzPaths.drtInputsFingerprint();
     }
 
     /** Provider-tagged synthetic LMD depot CSV (one row per LSP). */
     public String getLmdDepotCsv() {
-        return paths.lmdDepotCsv();
+        return lausitzPaths.lmdDepotCsv();
     }
 
     /** PANDA parcel-demand shapefile staged for the LMD baseline (date-named as exported). */
     public String getLmdDemandShapefile() {
-        return paths.lmdDemandShapefile();
+        return lausitzPaths.lmdDemandShapefile();
     }
 
     /** Lausitz freight van vehicle-types: ct_cep_size_s / _m / _l, all three offered to jsprit. */
     public String getLmdVehicleTypes() {
-        return paths.lmdVehicleTypes();
+        return lausitzPaths.lmdVehicleTypes();
     }
 
     /** Routed LMD carrier plans for this run (jsprit output). */
     public String getLmdCarriersRouted() {
-        return paths.lmdCarriersRouted();
+        return lausitzPaths.lmdCarriersRouted();
     }
 
     /** Machine-local jsprit result cache: hagrid-output/shared/jsprit-cache/. */
     public Path getJspritCacheDir() {
-        return paths.jspritCacheDir();
+        return lausitzPaths.jspritCacheDir();
     }
 
     // === VALIDATION ===
@@ -2227,12 +2221,16 @@ public class HAGRIDSimulationConfig {
                 checkFile(Path.of(getDrtStopsFile()), "virtual DRT stops (drtStops=virtual)", missing);
             }
             if (isBackgroundTrafficOn()) {
+                int before = missing.size();
                 for (String f : new String[]{hagrid.lausitz.simulation.BackgroundTraffic.NCE_FILE,
                         hagrid.lausitz.simulation.BackgroundTraffic.DAILY_MAX_FILE,
                         hagrid.lausitz.simulation.BackgroundTraffic.JSPRIT_TT_FILE,
                         hagrid.lausitz.simulation.BackgroundTraffic.MANIFEST_FILE}) {
                     checkFile(Path.of(backgroundTraffic).resolve(f), "background traffic (backgroundTraffic) " + f,
                             missing);
+                }
+                if (missing.size() == before) {
+                    missing.addAll(backgroundTrafficContentProblems());
                 }
             }
             checkFile(Path.of(getDrtServiceAreaShapefile()), "DRT service area", missing);
@@ -2253,10 +2251,9 @@ public class HAGRIDSimulationConfig {
             // DRT_MODULAR always needs the LMD preprocessing inputs regardless of the freight flag
             // (it always runs the offline jsprit preprocessing - runsCarrierModules() is what
             // gates whether the CarrierModule ALSO runs, not whether jsprit does); the married
-            // baseline needs them only when drtWithFreight is set. concept.toUpperCase() cannot
-            // throw here: isDrtScenario() being true already proved it parses.
-            boolean modular = HagridConfig.Scenario.valueOf(concept.toUpperCase())
-                    == HagridConfig.Scenario.DRT_MODULAR;
+            // baseline needs them only when drtWithFreight is set. Scenario.parse cannot throw
+            // here: isDrtScenario() being true already proved it parses.
+            boolean modular = HagridConfig.Scenario.parse(concept) == HagridConfig.Scenario.DRT_MODULAR;
             if (isDrtWithFreight() || modular) {
                 checkFile(Path.of(getLmdDemandShapefile()), "LMD demand shapefile", missing);
                 checkFile(Path.of(getLmdDepotCsv()), "LMD depot CSV", missing);
@@ -2293,6 +2290,29 @@ public class HAGRIDSimulationConfig {
             LOGGER.warn("Contents may be overwritten depending on MATSim settings such as OverwriteFileSetting.");
         } else {
             LOGGER.info("Output directory will be created: {}", getOutputDirectory().toAbsolutePath());
+        }
+    }
+
+    /**
+     * Final review C3 (fail early): the checks the run would otherwise make only after the offline jsprit routing
+     * (up to an hour on a cache miss) - the manifest contract ({@code BackgroundTraffic.checkOutput}, which
+     * {@code DrtScenarioBuilder} repeats at scenario build) and, with the service window on, the two travel-time
+     * tables the B6 bounds read ({@code BackgroundTraffic.profileMaxLinkTimes}). Pure reads: a valid output passes
+     * unchanged, an invalid one fails with the same message, only earlier. Without the window the daily-max table
+     * is never read by the run, so it is not parsed here either.
+     *
+     * @return the problems found, empty when none
+     */
+    private List<String> backgroundTrafficContentProblems() {
+        Path dir = Path.of(backgroundTraffic);
+        try {
+            hagrid.lausitz.simulation.BackgroundTraffic.checkOutput(dir);
+            if (isServiceWindowOn()) {
+                hagrid.lausitz.simulation.BackgroundTraffic.profileMaxLinkTimes(dir);
+            }
+            return List.of();
+        } catch (RuntimeException e) {
+            return List.of("Invalid background traffic (backgroundTraffic) " + dir + ": " + e.getMessage());
         }
     }
 

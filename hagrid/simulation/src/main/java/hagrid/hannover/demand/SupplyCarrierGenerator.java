@@ -2,6 +2,7 @@ package hagrid.hannover.demand;
 
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
 import hagrid.core.util.Hub;
 import hagrid.core.util.HAGRIDUtils;
@@ -90,11 +91,11 @@ public class SupplyCarrierGenerator implements Runnable {
             validateSupplyCarriers(supplyCarriers, splitSupplyCarriers, hubs, hagridConfig.isWhiteLabel());
 
 
-            new CarrierPlanWriter(supplyCarriers).write(hagridConfig.io().supplyCarriersUnrouted());
-            LOGGER.info("Written: {}", hagridConfig.io().supplyCarriersUnrouted());
+            new CarrierPlanWriter(supplyCarriers).write(new HannoverPaths(hagridConfig.io()).supplyCarriersUnrouted());
+            LOGGER.info("Written: {}", new HannoverPaths(hagridConfig.io()).supplyCarriersUnrouted());
 
-            new CarrierPlanWriter(splitSupplyCarriers).write(hagridConfig.io().supplyCarriersSplitUnrouted());
-            LOGGER.info("Written: {}", hagridConfig.io().supplyCarriersSplitUnrouted());
+            new CarrierPlanWriter(splitSupplyCarriers).write(new HannoverPaths(hagridConfig.io()).supplyCarriersSplitUnrouted());
+            LOGGER.info("Written: {}", new HannoverPaths(hagridConfig.io()).supplyCarriersSplitUnrouted());
             LOGGER.info("Supply carrier generation completed successfully.");
 
         } catch (Exception e) {

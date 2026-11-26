@@ -55,7 +55,9 @@ public final class RideCapModule extends AbstractDvrpModeModule {
         installOverridingQSimModule(new AbstractDvrpModeQSimModule(getMode()) {
             @Override
             protected void configureQSim() {
-                // the native strategy, chosen as DrtModeOptimizerQSimModule chooses it (drt 2025.0)
+                // the native strategy, chosen as DrtModeOptimizerQSimModule chooses it (drt 2025.0). Mirrored, not
+                // decorated: MatsimUpgradeGuardTest pins that class, so an upgrade that changes the choice fails
+                // there instead of diverging silently (final review N4)
                 DrtOptimizationConstraintsSet defaultSet = drtCfg.addOrGetDrtOptimizationConstraintsParams()
                         .addOrGetDefaultDrtOptimizationConstraintsSet();
                 boolean reject = defaultSet.rejectRequestIfMaxWaitOrTravelTimeViolated;

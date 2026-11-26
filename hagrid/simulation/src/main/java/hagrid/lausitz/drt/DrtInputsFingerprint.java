@@ -96,7 +96,7 @@ public final class DrtInputsFingerprint {
      * away from what it guards.
      */
     public static int expectedCapacity(HAGRIDSimulationConfig cfg) {
-        HagridConfig.Scenario scenario = HagridConfig.Scenario.valueOf(cfg.getConcept().toUpperCase());
+        HagridConfig.Scenario scenario = HagridConfig.Scenario.parse(cfg.getConcept());
         return scenario == HagridConfig.Scenario.DRT_SHAREDUSE
                 ? SharedUse.SEATS : SharedUse.BASE_SEATS;
     }
@@ -285,7 +285,7 @@ public final class DrtInputsFingerprint {
                 m.put(K_INCOME_REFERENCE, "absent");
             }
         }
-        HagridConfig.Scenario scenario = HagridConfig.Scenario.valueOf(cfg.getConcept().toUpperCase());
+        HagridConfig.Scenario scenario = HagridConfig.Scenario.parse(cfg.getConcept());
         // Parcel demand feeds the artifacts on a parcel-injecting Shared-Use run only.
         if (scenario == HagridConfig.Scenario.DRT_SHAREDUSE && !cfg.isNoParcels()) {
             // The parcel agents are built from the districts of the OPEN depots, so the depot

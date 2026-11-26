@@ -1,5 +1,6 @@
 package hagrid.core.simulation;
 
+import hagrid.core.HagridConfig;
 import hagrid.core.HagridPaths;
 import hagrid.core.util.StudyArea;
 import hagrid.hannover.analysis.CarrierXmlParser;
@@ -47,7 +48,17 @@ import java.util.*;
  */
 public final class SimulationRunnerUtils {
 
-    private static final Logger LOG = LogManager.getLogger(SimulationRunnerUtils.class);
+    /**
+     * Lazy holder: the Logger must NOT be created in this class's static initialiser. The runner calls
+     * {@link #initLogging()} from its own static block, which class-initialises this class first; an eager
+     * static Logger would configure Log4j2 before {@code hagrid.log.dir} is set, so the main log would
+     * ignore {@code hagrid.log.dir} / HAGRID_OUTPUT_ROOT and land in the log4j2.xml default.
+     */
+    private static final class LogHolder {
+        static final Logger LOG = LogManager.getLogger(SimulationRunnerUtils.class);
+    }
+
+    private static Logger log() { return LogHolder.LOG; }
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ISO_LOCAL_DATE;
 
@@ -67,6 +78,8 @@ public final class SimulationRunnerUtils {
      */
     public static void initLogging() {
         if (System.getProperty(LOG_DIR_PROPERTY) == null) {
+            Path intendedLogDir = null;
+            String intendedText = null;   // what the folder was meant to be, also when Path.of itself throws
             try {
                 // Only the compile-time constants are read here (javac inlines them, so HagridPaths is
                 // not class-initialised): HagridPaths has a static Logger, and no Log4j2 Logger may
@@ -74,13 +87,19 @@ public final class SimulationRunnerUtils {
                 // HagridPaths.resolveMatsimOutputBase: property beats env, blank = unset.
                 String outRoot = System.getProperty(HagridPaths.OUTPUT_ROOT_PROPERTY);
                 if (outRoot == null || outRoot.isBlank()) outRoot = System.getenv(HagridPaths.OUTPUT_ROOT_ENV);
-                Path logDir = (outRoot == null || outRoot.isBlank())
+                intendedText = (outRoot == null || outRoot.isBlank()) ? "hagrid-matsim-output/logs"
+                        : outRoot.strip() + "/logs";
+                intendedLogDir = (outRoot == null || outRoot.isBlank())
                         ? Path.of("hagrid-matsim-output", "logs")
                         : Path.of(outRoot.strip(), "logs");
-                Files.createDirectories(logDir);
-                setOwnLogDir(logDir);
-            } catch (Exception ignored) {
-                // fallback: let log4j2.xml default handle it (no logger usable yet here)
+                Files.createDirectories(intendedLogDir);
+                setOwnLogDir(intendedLogDir);
+            } catch (Exception e) {
+                // No logger is usable yet (Log4j2 must not be initialised before hagrid.log.dir is set),
+                // so report on stderr; log4j2.xml's default folder then applies.
+                System.err.println("HAGRID: cannot create log folder "
+                        + (intendedLogDir != null ? intendedLogDir : "'" + intendedText + "'")
+                        + " (" + e + "); falling back to the log4j2.xml default");
             }
         }
     }
@@ -106,16 +125,16 @@ public final class SimulationRunnerUtils {
 
     /** Prints the startup banner to the log. */
     public static void printStartBanner() {
-        LOG.info("═══════════════════════════════════════════════");
-        LOG.info("  HAGRID Simulation Runner");
-        LOG.info("═══════════════════════════════════════════════");
+        log().info("═══════════════════════════════════════════════");
+        log().info("  HAGRID Simulation Runner");
+        log().info("═══════════════════════════════════════════════");
     }
 
     /** Prints the completion banner to the log. */
     public static void printEndBanner() {
-        LOG.info("═══════════════════════════════════════════════");
-        LOG.info("  All done.");
-        LOG.info("═══════════════════════════════════════════════");
+        log().info("═══════════════════════════════════════════════");
+        log().info("  All done.");
+        log().info("═══════════════════════════════════════════════");
     }
 
     // ====================================================================
@@ -304,6 +323,8 @@ public final class SimulationRunnerUtils {
         }
 
         String concept = require(map, "concept");
+        // Empty for a concept that names no Scenario constant (warned about below, kept accepted).
+        Optional<HagridConfig.Scenario> parsedConcept = HagridConfig.Scenario.tryParse(concept);
         LocalDate date;
         try {
             date = LocalDate.parse(require(map, "date"), DATE_FMT);
@@ -315,13 +336,7 @@ public final class SimulationRunnerUtils {
         // key, so a DRT-only key fails with the drtOff message, not with its own value check.
         boolean drtOff = bool(map.getOrDefault("drtOff", "false"), "drtOff");
         if (drtOff) {
-            boolean baseline;
-            try {
-                baseline = hagrid.core.HagridConfig.Scenario.valueOf(concept.toUpperCase())
-                        == hagrid.core.HagridConfig.Scenario.DRT_BASELINE;
-            } catch (IllegalArgumentException ex) {
-                baseline = false;
-            }
+            boolean baseline = parsedConcept.map(s -> s == HagridConfig.Scenario.DRT_BASELINE).orElse(false);
             if (!baseline) {
                 throw new IllegalArgumentException("drtOff=true is only valid with concept=drt_baseline (the control"
                         + " arm 'same scenario, no DRT'), not with concept '" + concept + "'.");
@@ -531,20 +546,8 @@ public final class SimulationRunnerUtils {
         // points differing only in one of these with the same/no tag would silently destroy
         // each other's outputs. Require the tag to encode the sweep point instead of
         // auto-mangling the runId (run-dir naming conventions must stay stable).
-        boolean isSharedUse;
-        try {
-            isSharedUse = hagrid.core.HagridConfig.Scenario.valueOf(concept.toUpperCase())
-                    == hagrid.core.HagridConfig.Scenario.DRT_SHAREDUSE;
-        } catch (IllegalArgumentException ex) {
-            isSharedUse = false;
-        }
-        boolean isModular;
-        try {
-            isModular = hagrid.core.HagridConfig.Scenario.valueOf(concept.toUpperCase())
-                    == hagrid.core.HagridConfig.Scenario.DRT_MODULAR;
-        } catch (IllegalArgumentException ex) {
-            isModular = false;
-        }
+        boolean isSharedUse = parsedConcept.map(s -> s == HagridConfig.Scenario.DRT_SHAREDUSE).orElse(false);
+        boolean isModular = parsedConcept.map(s -> s == HagridConfig.Scenario.DRT_MODULAR).orElse(false);
         // DRT_SHAREDUSE always requires a tag (chiThreshold/noParcels are never the runId-default
         // case); DRT_MODULAR only needs one once openDepots deviates from "all" (idleThreshold/
         // maxTourDuration are out of scope for this guard - task 7 covers openDepots only).
@@ -582,17 +585,14 @@ public final class SimulationRunnerUtils {
         }
 
         // Lausitz-bound concepts (all DRT scenarios + LMD_BASELINE) require LAUSITZ_HOYERSWERDA.
-        boolean requiresLausitz;
-        try {
-            requiresLausitz = hagrid.core.HagridConfig.Scenario.valueOf(concept.toUpperCase()).requiresLausitz();
-        } catch (IllegalArgumentException ex) {
+        if (parsedConcept.isEmpty()) {
             // Every legitimate concept, Hannover's included, is a Scenario constant, so this
             // branch means a typo. Behaviour kept (treated as non-Lausitz), but not silently.
-            LOG.warn("Unknown concept '{}' (not a HagridConfig.Scenario) - treated as a non-Lausitz"
+            log().warn("Unknown concept '{}' (not a HagridConfig.Scenario) - treated as a non-Lausitz"
                     + " concept; check the spelling", concept);
-            requiresLausitz = false;
         }
-        if (requiresLausitz) {
+        boolean lausitz = parsedConcept.map(HagridConfig.Scenario::isLausitz).orElse(false);
+        if (lausitz) {
             if (!map.containsKey("studyArea")) {
                 studyArea = StudyArea.LAUSITZ_HOYERSWERDA;   // default it for the user
             } else if (studyArea != StudyArea.LAUSITZ_HOYERSWERDA) {
@@ -603,7 +603,7 @@ public final class SimulationRunnerUtils {
             // visible. Lausitz runs are not converged at 150 iterations, 250 is their standard
             // (METHODS-LOG 2.47).
             if (!map.containsKey("maxIter")) {
-                LOG.warn("maxIter is not set for the Lausitz concept '{}' - using the parser default {}."
+                log().warn("maxIter is not set for the Lausitz concept '{}' - using the parser default {}."
                         + " Lausitz runs are not converged at 150 iterations, the Lausitz standard"
                         + " is maxIter=250 (METHODS-LOG 2.47). Set maxIter explicitly.", concept, maxIter);
             }
@@ -613,12 +613,7 @@ public final class SimulationRunnerUtils {
         // has no passengers; the Hannover concepts route car and cargobike only (no ride, no
         // income scoring). A switch set true there would have no effect yet be recorded as true,
         // so it is rejected (false stays accepted: it is the state such a concept runs in anyway).
-        boolean drtConcept;
-        try {
-            drtConcept = hagrid.core.HagridConfig.Scenario.valueOf(concept.toUpperCase()).isDrt();
-        } catch (IllegalArgumentException ex) {
-            drtConcept = false;
-        }
+        boolean drtConcept = parsedConcept.map(HagridConfig.Scenario::isDrt).orElse(false);
         if (!drtConcept) {
             for (Map.Entry<String, Boolean> sw : List.of(
                     Map.entry("incomeDependentMoney", incomeDependentMoney),
@@ -695,21 +690,15 @@ public final class SimulationRunnerUtils {
         // maxIter=0 is a routing-only shortcut exclusively for LMD_BASELINE.
         // All other concepts (including DRT and BASECASE) require at least one MATSim iteration.
         if (maxIter == 0) {
-            boolean isLmd;
-            try {
-                isLmd = hagrid.core.HagridConfig.Scenario.valueOf(concept.toUpperCase())
-                        == hagrid.core.HagridConfig.Scenario.LMD_BASELINE;
-            } catch (IllegalArgumentException ex) {
-                isLmd = false;
-            }
-            if (!isLmd) {
+            boolean lmdBaseline = parsedConcept.map(s -> s == HagridConfig.Scenario.LMD_BASELINE).orElse(false);
+            if (!lmdBaseline) {
                 throw new IllegalArgumentException(
                         "maxIter=0 is only allowed for LMD_BASELINE; concept '"
                                 + concept + "' requires maxIter > 0");
             }
         }
 
-        LOG.info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={} backgroundTraffic={} drtOff={} fixFreezeLinks={} rebalancingDepotZones={} drtEnforceRideCap={}",
+        log().info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={} backgroundTraffic={} drtOff={} fixFreezeLinks={} rebalancingDepotZones={} drtEnforceRideCap={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
@@ -744,7 +733,7 @@ public final class SimulationRunnerUtils {
         for (String arg : args) {
             list.add(parseScenario(arg.trim()));
         }
-        LOG.info("Parsed {} scenario(s)", list.size());
+        log().info("Parsed {} scenario(s)", list.size());
         return list;
     }
 
@@ -780,7 +769,7 @@ public final class SimulationRunnerUtils {
         // check stays, for callers that skip validateAll).
         OutputPathGuard.enforceAll(configs);
 
-        LOG.info("Validating input files for {} scenario(s)...", configs.size());
+        log().info("Validating input files for {} scenario(s)...", configs.size());
         List<String> errors = new ArrayList<>();
         for (HAGRIDSimulationConfig cfg : configs) {
             try {
@@ -790,10 +779,10 @@ public final class SimulationRunnerUtils {
             }
         }
         if (!errors.isEmpty()) {
-            errors.forEach(LOG::error);
+            errors.forEach(log()::error);
             throw new IllegalStateException("Aborting — missing input files (see above).");
         }
-        LOG.info("All input files OK.");
+        log().info("All input files OK.");
     }
 
     // ====================================================================
@@ -808,10 +797,10 @@ public final class SimulationRunnerUtils {
      * corrupting every freight KPI (design §3.4). This is the SINGLE source of that rule; every
      * call site in {@link #runSimulation} routes through this method instead of re-deriving it.
      */
-    static boolean runsCarrierModules(hagrid.core.HagridConfig.Scenario scenario, boolean drtWithFreight) {
+    static boolean runsCarrierModules(HagridConfig.Scenario scenario, boolean drtWithFreight) {
         return drtWithFreight
-                && scenario != hagrid.core.HagridConfig.Scenario.DRT_SHAREDUSE
-                && scenario != hagrid.core.HagridConfig.Scenario.DRT_MODULAR;
+                && scenario != HagridConfig.Scenario.DRT_SHAREDUSE
+                && scenario != HagridConfig.Scenario.DRT_MODULAR;
     }
 
     /**
@@ -825,14 +814,14 @@ public final class SimulationRunnerUtils {
     static void pointLogDirAt(Path logDir) {
         String current = System.getProperty(LOG_DIR_PROPERTY);
         if (current != null && !current.equals(ownLogDir)) {
-            LOG.info("hagrid.log.dir set explicitly ({}) - kept, not repointed into the run directory",
+            log().info("hagrid.log.dir set explicitly ({}) - kept, not repointed into the run directory",
                     current);
             return;
         }
         try {
             Files.createDirectories(logDir);
         } catch (IOException e) {
-            LOG.warn("Could not create run log directory {}: {}", logDir, e.toString());
+            log().warn("Could not create run log directory {}: {}", logDir, e.toString());
         }
         setOwnLogDir(logDir);
     }
@@ -848,19 +837,18 @@ public final class SimulationRunnerUtils {
 
         pointLogDirAt(cfg.getOutputDirectory().resolve("logs"));
 
-        LOG.info("─── Simulation '{}' ───", cfg.getRunId());
+        log().info("─── Simulation '{}' ───", cfg.getRunId());
 
         // DRT path: passenger DRT; married baseline additionally carries the LMD carriers.
         if (cfg.isDrtScenario()) {
-            hagrid.core.HagridConfig.Scenario concept =
-                    hagrid.core.HagridConfig.Scenario.valueOf(cfg.getConcept().toUpperCase());
+            HagridConfig.Scenario concept = HagridConfig.Scenario.parse(cfg.getConcept());
             // DRT_SHAREDUSE (cargo hitching) rides the SAME DRT fleet as the parcel carrier —
             // it never runs the offline jsprit routing / carrier modules (D7), even if the
             // scenario spec left freight=true (its default) unset.
-            boolean sharedUse = concept == hagrid.core.HagridConfig.Scenario.DRT_SHAREDUSE;
+            boolean sharedUse = concept == HagridConfig.Scenario.DRT_SHAREDUSE;
             // DRT_MODULAR (1d, capsule swap): jsprit routing YES, CarrierModule NO — the DRT
             // fleet executes the tours itself via schedule splicing (design §3.4).
-            boolean modular = concept == hagrid.core.HagridConfig.Scenario.DRT_MODULAR;
+            boolean modular = concept == HagridConfig.Scenario.DRT_MODULAR;
             boolean carrierModules = runsCarrierModules(concept, cfg.isDrtWithFreight());
 
             hagrid.lausitz.freight.JspritCacheResult jspritCache = null;
@@ -887,13 +875,13 @@ public final class SimulationRunnerUtils {
                         cfg.getDrtServiceAreaShapefile(), cfg.getMaxTourDurationSeconds(),
                         cfg.getOpenDepots(), cfg.getMaxJobsPerDistrict(), cfg.getJspritCacheDir(),
                         cfg.getBackgroundTraffic(), freezeRule);
-                LOG.info("DRT_MODULAR: jsprit tours routed (cap {}s, openDepots={}, "
+                log().info("DRT_MODULAR: jsprit tours routed (cap {}s, openDepots={}, "
                         + "maxJobsPerDistrict={}); freight flag ignored - the DRT fleet executes "
                         + "them (no CarrierModule).", cfg.getMaxTourDurationSeconds(),
                         cfg.getOpenDepots().isEmpty() ? "all" : cfg.getOpenDepots(),
                         cfg.getMaxJobsPerDistrict());
             } else if (sharedUse && cfg.isDrtWithFreight()) {
-                LOG.info("DRT_SHAREDUSE: freight flag ignored - parcels ride the DRT fleet (no jsprit/carriers)");
+                log().info("DRT_SHAREDUSE: freight flag ignored - parcels ride the DRT fleet (no jsprit/carriers)");
             }
 
             Scenario scenario = DrtScenarioBuilder.build(cfg);
@@ -925,7 +913,7 @@ public final class SimulationRunnerUtils {
                 if (carrierModules) {
                     hagrid.lausitz.freight.FreightRunComposer.installCarrierModules(controler, scenario);
                 }
-                LOG.info("drtOff CONTROL run '{}' without DRT (no DRT fleet, no DRT feeder, drt not in mode"
+                log().info("drtOff CONTROL run '{}' without DRT (no DRT fleet, no DRT feeder, drt not in mode"
                         + " choice){}.", cfg.getRunId(), carrierModules ? " + LMD carriers" : ", no freight");
                 controler.run();
                 logDuration("Simulation '" + cfg.getRunId() + "'", t0);
@@ -949,7 +937,7 @@ public final class SimulationRunnerUtils {
             double perDepotCapacity = Math.ceil((double) cfg.getFleetSize() / Math.max(1, depots.size()));
             // Fares (drtFare / drtFareBSurchargeEur / parcelFareExempt): the defaults keep the
             // native PtAndDrtFareModule binding untouched.
-            hagrid.lausitz.drt.DrtConfigComposer.installModules(controler, depots,
+            hagrid.lausitz.drt.DrtConfigComposer.installModulesWithDepotZones(controler, depots,
                     window.homingStart(), perDepotCapacity,
                     hagrid.lausitz.drt.DrtConfigComposer.DEMAND_ESTIMATION_PERIOD_S,
                     hagrid.lausitz.drt.fare.DrtFareSettings.of(cfg), window, cfg.isRebalancingDepotZones());
@@ -959,7 +947,7 @@ public final class SimulationRunnerUtils {
                     hagrid.lausitz.simulation.SimEndRecorder.install(controler);
             if (carrierModules) {
                 hagrid.lausitz.freight.FreightRunComposer.installCarrierModules(controler, scenario);
-                LOG.info("MARRIED baseline run '{}' (DRT fleet {} + LMD carriers).",
+                log().info("MARRIED baseline run '{}' (DRT fleet {} + LMD carriers).",
                         cfg.getRunId(), cfg.getFleetSize());
             } else if (sharedUse) {
                 // LAST overriding module: overrides the base DRT bindings installed above
@@ -971,11 +959,11 @@ public final class SimulationRunnerUtils {
                                 .getModalElements().iterator().next();
                 controler.addOverridingModule(sharedUseModule(drtCfg, cfg));
                 if (cfg.isNoParcels()) {
-                    LOG.info("SHARED-USE run '{}' (DRT fleet {}, noParcels=true - 8-seat leakage "
+                    log().info("SHARED-USE run '{}' (DRT fleet {}, noParcels=true - 8-seat leakage "
                             + "control, module stack inert, chiThreshold={}s ignored).",
                             cfg.getRunId(), cfg.getFleetSize(), cfg.getChiThreshold());
                 } else {
-                    LOG.info("SHARED-USE run '{}' (DRT fleet {} carrying parcels, chiThreshold={}s).",
+                    log().info("SHARED-USE run '{}' (DRT fleet {} carrying parcels, chiThreshold={}s).",
                             cfg.getRunId(), cfg.getFleetSize(), cfg.getChiThreshold());
                 }
             } else if (modular) {
@@ -1020,7 +1008,7 @@ public final class SimulationRunnerUtils {
                 hagrid.lausitz.modular.ModularPlanStats planStats =
                         hagrid.lausitz.modular.ModularTourConverter.planStats(routed, tours);
                 controler.addOverridingModule(modularDispatchModule(drtCfg, tours, cfg, planStats));
-                LOG.info("MODULAR run '{}' (DRT fleet {}, {} freight tours, idleThreshold={}, cap={}s,"
+                log().info("MODULAR run '{}' (DRT fleet {}, {} freight tours, idleThreshold={}, cap={}s,"
                         + " maxConcurrentFreight={}, freightWindows={}, budgetMode={},"
                         + " budgetSmoothing={}, budgetHeadroom={}, budgetUrgencyLeadS={},"
                         + " modularDispatch={}, unassigned={}).",
@@ -1030,7 +1018,7 @@ public final class SimulationRunnerUtils {
                         cfg.getBudgetHeadroom(), cfg.getBudgetUrgencyLeadS(),
                         cfg.getModularDispatch(), planStats.parcelsUnassignedJsprit());
             } else {
-                LOG.info("DRT passenger-only run '{}' (fleet {}).", cfg.getRunId(), cfg.getFleetSize());
+                log().info("DRT passenger-only run '{}' (fleet {}).", cfg.getRunId(), cfg.getFleetSize());
             }
             controler.run();
             logDuration("Simulation '" + cfg.getRunId() + "'", t0);
@@ -1068,7 +1056,7 @@ public final class SimulationRunnerUtils {
 
             Controler controler = new Controler(scenario);
             hagrid.lausitz.freight.FreightRunComposer.installCarrierModules(controler, scenario);
-            LOG.info("LMD baseline run '{}' on the Lausitz network.", cfg.getRunId());
+            log().info("LMD baseline run '{}' on the Lausitz network.", cfg.getRunId());
             controler.run();
             logDuration("Simulation '" + cfg.getRunId() + "'", t0);
             writeRunMetadataSafely(cfg, jspritCache, t0, null);
@@ -1081,7 +1069,7 @@ public final class SimulationRunnerUtils {
         // Load freight zones
         Collection<SimpleFeature> zones =
                 GeoFileReader.getAllFeatures(cfg.getFreightZonePath().toString());
-        LOG.info("Freight zones: {} features", zones.size());
+        log().info("Freight zones: {} features", zones.size());
 
         // Build scenario
         Scenario scenario = HAGRIDScenarioBuilder.build(cfg, zones);
@@ -1097,7 +1085,7 @@ public final class SimulationRunnerUtils {
                 cfg.getUTurnPenaltyCost()));
 
         // Run
-        LOG.info("Output: {}", cfg.getOutputDirectoryAsString());
+        log().info("Output: {}", cfg.getOutputDirectoryAsString());
         controler.run();
 
         logDuration("Simulation '" + cfg.getRunId() + "'", t0);
@@ -1132,16 +1120,16 @@ public final class SimulationRunnerUtils {
                             java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 }
             } catch (Exception e) {
-                LOG.warn("Could not copy {} into the run output", hagrid.lausitz.simulation.FreezeLinks.CSV_FILE, e);
+                log().warn("Could not copy {} into the run output", hagrid.lausitz.simulation.FreezeLinks.CSV_FILE, e);
             }
         }
         try {
             RunMetadataWriter.write(cfg, cfg.getOutputDirectory(), jspritCache,
                     LocalDateTime.ofInstant(startedAt, java.time.ZoneId.systemDefault()),
                     simEnd == null ? null : simEnd.simEndS());
-            LOG.info("run_metadata.json written to {}", cfg.getOutputDirectory());
+            log().info("run_metadata.json written to {}", cfg.getOutputDirectory());
         } catch (Exception e) {
-            LOG.warn("Could not write run_metadata.json (analysis falls back to dir-name parsing)", e);
+            log().warn("Could not write run_metadata.json (analysis falls back to dir-name parsing)", e);
         }
     }
 
@@ -1160,14 +1148,13 @@ public final class SimulationRunnerUtils {
      * completed. Their analysis channel is the Python v2 dashboard ({@link KpiDashboardTrigger}).</p>
      */
     public static void generateDashboard(HAGRIDSimulationConfig cfg) throws Exception {
-        hagrid.core.HagridConfig.Scenario concept =
-                hagrid.core.HagridConfig.Scenario.valueOf(cfg.getConcept().toUpperCase());
+        HagridConfig.Scenario concept = HagridConfig.Scenario.parse(cfg.getConcept());
         // The `isDrtScenario()` prefix is load-bearing, not defensive: isDrtWithFreight() is
         // `isDrtScenario() && drtWithFreight`, so it is false for LMD_BASELINE and for the
         // Hannover BASECASE — gating on runsCarrierModules alone would silently skip the
         // dashboard the Hannover sweep reads its SUMMARY blob from.
         if (cfg.isDrtScenario() && !runsCarrierModules(concept, cfg.isDrtWithFreight())) {
-            LOG.warn("writeDashboard=true ignored for {}: the legacy dashboard needs carriers, "
+            log().warn("writeDashboard=true ignored for {}: the legacy dashboard needs carriers, "
                     + "which {} never routes. Use the v2 KPI dashboard (kpiDashboard=true).",
                     cfg.getRunId(), concept);
             return;
@@ -1177,7 +1164,7 @@ public final class SimulationRunnerUtils {
         paths.initializeRun(cfg.getRunId());
 
         Path matsimDir = paths.matsimRunDir(cfg.getMaxIterations(), cfg.getJspritIterations());
-        LOG.info("─── Dashboard for '{}' ───", cfg.getRunId());
+        log().info("─── Dashboard for '{}' ───", cfg.getRunId());
 
         String prefix = cfg.getRunId();
         Path eventsFile  = matsimDir.resolve(prefix + ".output_events.xml.gz");
@@ -1195,19 +1182,19 @@ public final class SimulationRunnerUtils {
         // Network
         Network network = NetworkUtils.createNetwork();
         new MatsimNetworkReader(network).readFile(networkFile.toAbsolutePath().toString());
-        LOG.info("Network: {} nodes, {} links", network.getNodes().size(), network.getLinks().size());
+        log().info("Network: {} nodes, {} links", network.getNodes().size(), network.getLinks().size());
 
         // Events
         FreightEventHandler handler = new FreightEventHandler();
         EventsManager em = EventsUtils.createEventsManager();
         em.addHandler(handler);
         new MatsimEventsReader(em).readFile(eventsFile.toAbsolutePath().toString());
-        LOG.info("Events: {} processed, {} vehicles", handler.getTotalEventsProcessed(),
+        log().info("Events: {} processed, {} vehicles", handler.getTotalEventsProcessed(),
                 handler.getVehicleTours().size());
 
         // Carriers
         List<ParsedCarrier> carriers = CarrierXmlParser.parse(carriersFile);
-        LOG.info("Carriers: {} total", carriers.size());
+        log().info("Carriers: {} total", carriers.size());
 
         // Vehicle types
         Path vtFile = matsimDir.resolve(prefix + ".output_carriersVehicleTypes.xml.gz");
@@ -1239,7 +1226,7 @@ public final class SimulationRunnerUtils {
     }
 
     public static void printUsage() {
-        LOG.info(usageText());
+        log().info(usageText());
     }
 
     /**
@@ -1391,10 +1378,12 @@ public final class SimulationRunnerUtils {
                              when it pushes a passenger already in the schedule (picked up or not)
                              past that passenger's own maxRideDuration (planned dropoff minus
                              planned or actual pickup). drt 2025.0 checks the bound only for the
-                             request being inserted. Parcels (1c) are not capped; 1d freight
-                             vehicles take no passengers anyway. Run-time only.
+                             request being inserted. Parcels (1c) are not capped. 1d: a vehicle
+                             with an unperformed freight task is no insertion candidate
+                             (ModularEntryFactory lockout), so no insertion reaches a freight
+                             tour; the cap acts on its passenger insertions. Run-time only.
                              Rejected on non-DRT concepts and with drtOff
-              freight       true/false (default true) \u2014 drt_baseline: run the LMD carriers next
+              freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular
               kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard
                              (analysis/lausitz/kpi/build_kpis.py) after the run
@@ -1626,7 +1615,7 @@ public final class SimulationRunnerUtils {
 
     static void logDuration(String label, Duration d) {
         // log4j only knows {} - the former {:02d} placeholders were printed literally
-        LOG.info("{} completed in {}", label, String.format("%02d:%02d:%02d",
+        log().info("{} completed in {}", label, String.format("%02d:%02d:%02d",
                 d.toHours(), d.toMinutesPart(), d.toSecondsPart()));
     }
 }

@@ -542,3 +542,33 @@ def test_lmd_stops_carry_their_carrier(tmp_path):
     stops = data["lmd"]["stops"]
     assert stops, "fixture must yield at least one stop"
     assert all(s.get("carrier") == "dhl" for s in stops)
+
+
+# ------------------------------------------------- H2: fail fast on a missing column
+
+def test_legs_csv_without_vehicle_id_names_column_and_file(tmp_path):
+    """Without vehicleId every vehicle silently lost its stop badges."""
+    import pytest
+    from parse_checks import MissingColumnError
+    header = LEGS_HEADER.replace("vehicleId;", "")
+    rows = [r.replace("drt_veh_1;", "") for r in LEGS_ROWS]
+    run = _make_run(tmp_path, legs_csv=header + "".join(rows))
+    with pytest.raises(MissingColumnError) as exc:
+        maps.build_map_data(run, "MINI")
+    assert "'vehicleId'" in str(exc.value)
+    assert "MINI.output_drt_legs_drt.csv" in str(exc.value)
+
+
+def test_depots_csv_without_x_names_column_and_file(tmp_path):
+    """A depots file without a coordinate column used to drop the layer with a print."""
+    import pytest
+    from parse_checks import MissingColumnError
+    run = tmp_path / "runs" / "hagrid-output" / "MINI_run"
+    run.mkdir(parents=True)
+    hubs_dir = run.parent.parent / "input" / "lausitz" / "hubs"
+    hubs_dir.mkdir(parents=True)
+    (hubs_dir / "lmd-depots.csv").write_text("provider;y\ndhl;5705000\n", encoding="utf-8")
+    with pytest.raises(MissingColumnError) as exc:
+        maps.build_map_data(run, "MINI")
+    assert "'x'" in str(exc.value)
+    assert "lmd-depots.csv" in str(exc.value)

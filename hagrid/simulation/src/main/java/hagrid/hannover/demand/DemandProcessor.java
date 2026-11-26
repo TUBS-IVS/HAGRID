@@ -21,11 +21,12 @@ import org.locationtech.jts.geom.MultiPoint;
 import org.locationtech.jts.geom.MultiPolygon;
 import org.locationtech.jts.geom.Point;
 
+import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
-import hagrid.core.util.GeoUtils;
 import hagrid.core.util.SameSizeKMeans;
 import hagrid.core.util.HAGRIDUtils;
-import hagrid.core.util.Region;
+import hagrid.hannover.util.Region;
+import hagrid.hannover.util.RegionFilter;
 
 import java.io.File;
 import java.io.IOException;
@@ -73,9 +74,9 @@ public class DemandProcessor implements Runnable {
             Collection<SimpleFeature> hanoverGeoData = HAGRIDUtils.getScenarioElementAs("hanoverGeoData", scenario);
 
             // Filter the freight demand data by regions definied in the configuration
-            Collection<SimpleFeature> filteredFreightFeatures = GeoUtils.filterFeaturesByRegions(freightFeatures,
+            Collection<SimpleFeature> filteredFreightFeatures = RegionFilter.filterFeaturesByRegions(freightFeatures,
                     hanoverGeoData,
-                    hagridConfig.getFilterRegions());
+                    Region.fromNames(hagridConfig.getFilterRegions()));
 
             // Process the freight demand data
             Map<String, List<SimpleFeature>> carrierDemand = sortCarrierDemandSameSizeKMeans(filteredFreightFeatures);
@@ -527,14 +528,14 @@ public class DemandProcessor implements Runnable {
         }
 
         // Create output directory if it doesn't exist
-        File outputDir = hagridConfig.io().clusteringDir().toFile();
+        File outputDir = new HannoverPaths(hagridConfig.io()).clusteringDir().toFile();
         if (!outputDir.exists()) {
             outputDir.mkdirs();
         }
 
         // Save chart to a file:
         try {
-            String chartPath = hagridConfig.io().clusteringDir().resolve(fileName).toString();
+            String chartPath = new HannoverPaths(hagridConfig.io()).clusteringDir().resolve(fileName).toString();
             BitmapEncoder.saveBitmap(chart, chartPath, BitmapEncoder.BitmapFormat.PNG);
             LOGGER.info("Chart saved: {}", chartPath);
         } catch (IOException e) {

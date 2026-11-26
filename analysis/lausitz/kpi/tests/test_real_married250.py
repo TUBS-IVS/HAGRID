@@ -93,6 +93,11 @@ def test_full_married250_page_budget(tmp_path):
     "usability, not bytes" decision the MEASURED size wins; 6.1 MB rounds up to
     a 7 MB asserted ceiling. (The map-FREE page keeps its own tight 2 MB guard
     in test_render.py -- that assert is unchanged.)
+
+    Re-measured 2026-11-26 after audit RND-02 (map polylines: Douglas-Peucker
+    5 m instead of drop_collinear, commit 64cae30): page 8.48 MB, map_data.json
+    7.83 MB (drt.vehicles 5.58 -> 7.27 MB). User confirmed the page still runs
+    smoothly -> ceiling raised to 9 MB.
     """
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     import build_kpis  # noqa: E402
@@ -102,5 +107,5 @@ def test_full_married250_page_budget(tmp_path):
     assert "Leaflet 1.9.4" in html
     assert 'id="map_drt_m0"' in html and 'id="map_lmd_m0"' in html
     assert (out / "map_data.json").exists()
-    # the locked budget: fast at 6.1 MB measured -> 7 MB ceiling
-    assert len(html.encode("utf-8")) < 7_000_000
+    # the locked budget: smooth at 8.48 MB measured (2026-11-26) -> 9 MB ceiling
+    assert len(html.encode("utf-8")) < 9_000_000

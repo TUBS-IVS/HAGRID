@@ -308,7 +308,7 @@ public final class LausitzDrtPreprocessor {
         // volume; every other concept keeps the full base-vehicle seat count (rev. 2026-07-20 —
         // Baseline base vehicle is now 10 seats, see SharedUse.BASE_SEATS javadoc). The rule
         // lives in DrtInputsFingerprint so the staleness guard derives it from the same place.
-        HagridConfig.Scenario scenario = HagridConfig.Scenario.valueOf(cfg.getConcept().toUpperCase());
+        HagridConfig.Scenario scenario = HagridConfig.Scenario.parse(cfg.getConcept());
         boolean sharedUse = scenario == HagridConfig.Scenario.DRT_SHAREDUSE;
         int capacity = DrtInputsFingerprint.expectedCapacity(cfg);
 
@@ -372,7 +372,7 @@ public final class LausitzDrtPreprocessor {
                     DrtDepotReader.readBySite(Path.of(cfg.getLmdDepotCsv()));
             // Clip BEFORE districting so 1c and 1d district the identical delivery set (D9).
             List<Delivery> clipped = LausitzFreightPreprocessor.clipToArea(
-                    LmdDemandReader.group(LmdDemandReader.read(cfg.getLmdDemandShapefile())), area)
+                    LmdDemandReader.readAndGroup(cfg.getLmdDemandShapefile()), area)
                     .values().stream().flatMap(List::stream).toList();
             List<DeliveryDistrictBuilder.District> districts = DeliveryDistrictBuilder.build(
                     clipped,

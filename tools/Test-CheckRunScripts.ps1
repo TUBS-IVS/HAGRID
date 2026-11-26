@@ -124,5 +124,15 @@ $out = & $check -RepoRoot $tmp -Scripts "$tmp\runs"
 Assert (($LASTEXITCODE -ne 0) -and (($out -join "`n") -match "alter String '\(\?-i\)hagrid\[")) 'Exit 1 mit Befund der Unterordner-Regel'
 Remove-Item "$tmp\runs\lausitz\oldsub.bat"
 
+Write-Host 'Fall 15: Allowlist gilt je Muster - erlaubte Datei mit einem zweiten, nicht erlaubten alten Muster'
+# Diskriminierend: migrate-module-layout.ps1 darf nur das Unterordner-Muster (hagrid\<x>) als Daten
+# fuehren. Enthaelt sie zusaetzlich hagrid-input, ist genau das ein Befund; das erlaubte Muster
+# bleibt still. Mit der Allowlist je Datei (bis 2026-11-25) war die ganze Datei ausgenommen.
+Remove-Item "$tmp\tools\*" -Force
+Write-Script "$tmp\tools\migrate-module-layout.ps1" "`$old = '..\hagrid\target'`r`n`$leak = 'hagrid-input'`r`n"
+$out = & $check -RepoRoot $tmp -Scripts "$tmp\runs", "$tmp\tools"
+$txt = $out -join "`n"
+Assert (($LASTEXITCODE -ne 0) -and ($txt -match "migrate-module-layout\.ps1 : alter String 'hagrid-input'") -and ($txt -notmatch 'hagrid\[')) `
+       'erlaubte Datei mit nicht erlaubtem Muster: nur hagrid-input wird gemeldet, das erlaubte Unterordner-Muster nicht'
 Remove-Item -Recurse -Force $tmp
 if ($fails -gt 0) { exit 1 } else { Write-Host 'alle Pruefungen bestanden'; exit 0 }

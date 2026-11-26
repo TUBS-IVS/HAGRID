@@ -4,11 +4,9 @@ import hagrid.core.util.StudyArea;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 
 /**
  * Centralized path management for the HAGRID pipeline.
@@ -31,13 +29,15 @@ import java.nio.file.StandardCopyOption;
  * │       └── vehicles/                    Vehicle type definitions
  * │
  * ├── hagrid-output/                       Pipeline results
- * │   ├── shared/                          Shared simulation inputs (same for ALL runs)
+ * │   ├── shared/                          Shared simulation inputs (same for ALL runs);
+ * │   │                                    the file names below belong to HannoverPaths
  * │   │   ├── sim-config.xml               MATSim base configuration
  * │   │   ├── cargobike_network.xml.gz     Cargobike network
  * │   │   ├── network_change_events.xml.gz Time-dependent network change events
  * │   │   └── zones/                       Freight zone shapefile (all parts)
  * │   │
- * │   └── {RUN_ID}/                        Run-specific results
+ * │   └── {RUN_ID}/                        Run-specific results (folders: this class; the
+ * │       │                                Hannover file names in them: HannoverPaths)
  * │       ├── carriers/                    {RUN_ID}_delivery/supply_carriers_*.xml
  * │       ├── vehicles/                    {RUN_ID}_vehicle_types.xml
  * │       ├── network/                     {RUN_ID}_network_filtered.xml.gz
@@ -49,7 +49,12 @@ import java.nio.file.StandardCopyOption;
  * │
  * └── hagrid-matsim-output/{RUN_ID}/       MATSim simulation results
  * </pre>
- * 
+ *
+ * <p>This class holds the study-neutral part: root detection, the bases above, the run folder
+ * and its subfolders, plus the input/carrier file names the core {@code HagridConfig} derives.
+ * Study-specific file names live in {@code hagrid.hannover.HannoverPaths} and
+ * {@code hagrid.lausitz.LausitzPaths}, which resolve on top of an instance of this class.</p>
+ *
  * @author HAGRID Team
  */
 public class HagridPaths {
@@ -239,9 +244,6 @@ public class HagridPaths {
         return demandDir(runId).resolve(fileName).toString();
     }
 
-    // --- Geodata ---
-    public Path geodataDir() { return inputBase.resolve("geodata"); }
-
     // --- Hubs ---
     public Path hubsDir() { return inputBase.resolve("hubs"); }
     public String hubDataFile() { return hubsDir().resolve("KEP-hubs_v3.csv").toString(); }
@@ -251,8 +253,6 @@ public class HagridPaths {
     // --- Network (pipeline reads from input, simulation reads from shared output) ---
     public Path networkInputDir() { return inputBase.resolve("network"); }
     public String networkFile() { return networkInputDir().resolve("car_network_filtered_V2.xml.gz").toString(); }
-    public String cargobikeNetworkFile() { return sharedDir().resolve("cargobike_network.xml.gz").toString(); }
-    public String zoneShapefile() { return sharedZonesDir().resolve("RH_useful__zone.shp").toString(); }
 
     // --- Vehicles ---
     public Path vehicleInputDir() { return inputBase.resolve("vehicles"); }
@@ -260,7 +260,6 @@ public class HagridPaths {
 
     // --- Config ---
     public Path configDir() { return inputBase.resolve("config"); }
-    public String matsimConfigFile() { return sharedDir().resolve("sim-config.xml").toString(); }
     public String jspritAlgorithmFile() { return configDir().resolve("jsprit-algorithm.xml").toString(); }
 
     // =========================================================================
@@ -269,15 +268,6 @@ public class HagridPaths {
 
     /** Shared directory for files needed by ALL simulation runs (config, networks, zones). */
     public Path sharedDir() { return outputBase.resolve("shared"); }
-
-    /** Zone shapefile directory under shared. */
-    public Path sharedZonesDir() { return sharedDir().resolve("zones"); }
-
-    /** Shared network change events (same for all runs). */
-    public String sharedNetworkChangeEvents() { return sharedDir().resolve("network_change_events.xml.gz").toString(); }
-
-    /** Machine-local jsprit result cache of the Lausitz LMD preprocessing (spec 2026-10-01). */
-    public Path jspritCacheDir() { return sharedDir().resolve("jsprit-cache"); }
 
     // =========================================================================
     // OUTPUT PATHS  (hagrid-output/{RUN_ID}/)
@@ -289,53 +279,42 @@ public class HagridPaths {
         return runDir;
     }
 
-    /** Run-ID prefix for unique filenames, e.g. "BASECASE_13052025_" */
-    private String p() {
+    /**
+     * Run-ID prefix for unique filenames, e.g. "BASECASE_13052025_". Used by the study-specific
+     * path classes ({@code HannoverPaths}, {@code LausitzPaths}) to name run-scoped files.
+     *
+     * @throws IllegalStateException before {@link #initializeRun(String)}
+     */
+    public String runFilePrefix() {
         checkRunInitialized();
         return runId + "_";
+    }
+
+    private String p() {
+        return runFilePrefix();
     }
 
     // --- Carriers ---
     public Path carrierDir() { return runDir().resolve("carriers"); }
 
-    public String deliveryCarriersUnrouted() { return carrierDir().resolve(p() + "delivery_carriers_unrouted.xml").toString(); }
-    public String deliveryCarriersMerged()   { return carrierDir().resolve(p() + "delivery_carriers_merged.xml").toString(); }
     public String deliveryCarriersRouted()   { return carrierDir().resolve(p() + "delivery_carriers_routed.xml").toString(); }
 
-    public String supplyCarriersUnrouted()   { return carrierDir().resolve(p() + "supply_carriers_unrouted.xml").toString(); }
-    public String supplyCarriersSplitUnrouted() { return carrierDir().resolve(p() + "supply_carriers_split_unrouted.xml").toString(); }
     public String supplyCarriersRouted()     { return carrierDir().resolve(p() + "supply_carriers_routed.xml").toString(); }
-
-    public String carrierPlansCombined()     { return carrierDir().resolve(p() + "carrier_plans_combined.xml").toString(); }
-
-    /** Routed LMD carrier plans for this run (jsprit output). */
-    public String lmdCarriersRouted() {
-        return carrierDir().resolve(p() + "lmd_carriers_routed.xml").toString();
-    }
 
     // --- Vehicles ---
     public Path vehicleOutputDir() { return runDir().resolve("vehicles"); }
-    public String vehicleTypesOutput() { return vehicleOutputDir().resolve(p() + "vehicle_types.xml").toString(); }
 
     // --- Network ---
     public Path networkOutputDir() { return runDir().resolve("network"); }
-    public String networkFiltered()     { return networkOutputDir().resolve(p() + "network_filtered.xml.gz").toString(); }
-    /** Network change events — shared across all runs, stored in shared/ directory. */
-    public String networkChangeEvents() { return sharedNetworkChangeEvents(); }
 
     // --- Routing ---
     public Path routingDir() { return runDir().resolve("routing"); }
-    public String routingMetrics() { return routingDir().resolve(p() + "routing_metrics.csv").toString(); }
-    public String routingStatus()  { return routingDir().resolve(p() + "routing_status.csv").toString(); }
 
     // --- Demand / Clustering ---
     public Path demandOutputDir() { return runDir().resolve("demand"); }
-    public Path clusteringDir()   { return demandOutputDir().resolve("clustering"); }
 
     // --- Summary ---
     public Path summaryDir() { return runDir().resolve("summary"); }
-    public String scenarioSummary() { return summaryDir().resolve(p() + "scenario_summary.txt").toString(); }
-    public String carrierRoutingCsv() { return summaryDir().resolve(p() + "carrier_routing_detail.csv").toString(); }
 
     // --- Cache ---
     public Path cacheDir() { return runDir().resolve("cache"); }
@@ -343,110 +322,6 @@ public class HagridPaths {
     // --- Logs ---
     public Path logDir() { return runDir().resolve("logs"); }
     public String runnerLog() { return logDir().resolve("runner.log").toString(); }
-
-    // --- Lausitz DRT inputs (study-area-scoped under inputBase) ---
-
-    /** DRT service-area shapefile (parameterised; defines the Hoyerswerda DRT zone). */
-    public String drtServiceAreaShapefile() {
-        return inputBase.resolve("drt").resolve("drt-service-area.shp").toString();
-    }
-
-    /** Raw Lausitz car network (before clipping to the DRT service area). */
-    public String lausitzNetworkRaw() {
-        return inputBase.resolve("network").resolve("lausitz-network.xml.gz").toString();
-    }
-
-    /** Raw 100 % matsim-lausitz passenger plans (before clipping to the service area). */
-    public String passengerPlansRaw() {
-        return inputBase.resolve("population").resolve("lausitz-100pct.plans.xml.gz").toString();
-    }
-
-    /** Native matsim-lausitz base config (scoring/activity-param source for DRT runs). */
-    public String lausitzBaseConfig() {
-        return inputBase.resolve("config").resolve("lausitz-v2024.2-100pct.config.xml").toString();
-    }
-
-    /** Staged native transit schedule (full: rail+bus+tram) before rail-filtering. */
-    public String lausitzTransitScheduleRaw() {
-        return inputBase.resolve("transit").resolve("lausitz-transitSchedule.xml.gz").toString();
-    }
-
-    /** Staged native transit vehicles (full) before rail-filtering. */
-    public String lausitzTransitVehiclesRaw() {
-        return inputBase.resolve("transit").resolve("lausitz-transitVehicles.xml.gz").toString();
-    }
-
-    /** Staged native passenger vehicle-types (car etc.) — enables modeVehicleTypesFromVehiclesData. */
-    public String lausitzVehicleTypes() {
-        return inputBase.resolve("vehicles").resolve("lausitz-vehicle-types.xml").toString();
-    }
-
-    /** Provider-tagged synthetic LMD depot CSV (one row per LSP). */
-    public String lmdDepotCsv() {
-        return inputBase.resolve("hubs").resolve("lmd-depots.csv").toString();
-    }
-
-    /** PANDA parcel-demand shapefile staged for the LMD baseline (date-named as exported). */
-    public String lmdDemandShapefile() {
-        return inputBase.resolve("demand")
-                .resolve("hagrid_parcel_demand_2025-05-13_(Tuesday).shp").toString();
-    }
-
-    /** Lausitz freight van vehicle-types: ct_cep_size_s / _m / _l, all three offered to jsprit. */
-    public String lmdVehicleTypes() {
-        return inputBase.resolve("vehicles").resolve("lmd-vehicle-types.xml").toString();
-    }
-
-    // --- Lausitz DRT run-scoped outputs (require initializeRun) ---
-
-    /** Network clipped to the DRT service area with drt added as an allowed mode. */
-    public String drtNetworkClipped() {
-        return runDir().resolve(p() + "drt_network.xml.gz").toString();
-    }
-
-    /** Passenger plans clipped to the DRT service area. */
-    public String passengerPlansClipped() {
-        return runDir().resolve(p() + "drt_population.xml.gz").toString();
-    }
-
-    /** Generated DVRP fleet vehicles file for the DRT fleet. */
-    public String drtFleetFile() {
-        return runDir().resolve(p() + "drt_fleet.xml.gz").toString();
-    }
-
-    /**
-     * Fingerprint of the prepared DRT inputs above (parameters + raw-input identities),
-     * written by the preprocessor and re-checked by {@code validateInputFiles()} so a run
-     * cannot silently reuse artifacts prepared for a different fleet size / seat count /
-     * noParcels setting — none of which appear in the run id.
-     */
-    public String drtInputsFingerprint() {
-        return runDir().resolve(p() + hagrid.lausitz.drt.DrtInputsFingerprint.FILE_SUFFIX)
-                .toString();
-    }
-
-    /** Virtual DRT stops for passengers ({@code drtStops=virtual} only), a transit schedule of stop facilities. */
-    public String drtStopsFile() {
-        return runDir().resolve(p() + "drt-stops.xml").toString();
-    }
-
-    /**
-     * Coverage report of the virtual stops ({@code drtStops=virtual} only); outliers and gaps sit next to it
-     * ({@code _outliers.csv}, {@code _gaps.csv}).
-     */
-    public String drtStopCoverageReport() {
-        return runDir().resolve(p() + "drt_stop_coverage.csv").toString();
-    }
-
-    /** Rail-only transit schedule for this run (bus + tram filtered out). */
-    public String railScheduleFiltered() {
-        return runDir().resolve(p() + "rail-transitSchedule.xml.gz").toString();
-    }
-
-    /** Transit vehicles referenced by the rail-only schedule. */
-    public String railTransitVehiclesFiltered() {
-        return runDir().resolve(p() + "rail-transitVehicles.xml.gz").toString();
-    }
 
     // =========================================================================
     // MATSIM OUTPUT  (hagrid-matsim-output/{RUN_ID}/)
@@ -464,121 +339,6 @@ public class HagridPaths {
         checkRunInitialized();
         String dirName = runId + "_iter" + matsimIterations + "_jsprit" + jspritIterations;
         return matsimOutputBase.resolve(dirName);
-    }
-
-    // =========================================================================
-    // DIRECTORY CREATION
-    // =========================================================================
-
-    /**
-     * Create all output directories for the current run.
-     * Also ensures the shared simulation directory exists and copies
-     * static simulation input files (config, networks, zones) there.
-     * Call this once after {@link #initializeRun(String)}.
-     */
-    public void createOutputDirectories() throws IOException {
-        checkRunInitialized();
-        // Run-specific directories
-        Files.createDirectories(carrierDir());
-        Files.createDirectories(vehicleOutputDir());
-        Files.createDirectories(networkOutputDir());
-        Files.createDirectories(routingDir());
-        Files.createDirectories(clusteringDir());
-        Files.createDirectories(summaryDir());
-        Files.createDirectories(cacheDir());
-        Files.createDirectories(logDir());
-        LOGGER.info("Created output directories under: {}", runDir);
-
-        // Shared simulation inputs (only copied once, idempotent)
-        copySharedSimulationInputs();
-    }
-
-    /**
-     * Ensures that the shared simulation input directory ({@code hagrid-output/shared/})
-     * is populated with all static files needed for MATSim runs.
-     * <p>
-     * Safe to call multiple times — only copies files that are not yet present.
-     * Can be called from both the pipeline ({@link #createOutputDirectories()})
-     * and the simulation runner ({@link hagrid.core.simulation.HAGRIDSimulationConfig}).
-     *
-     * @throws IOException if any file-system operation fails
-     */
-    public void ensureSharedSimulationInputs() throws IOException {
-        copySharedSimulationInputs();
-    }
-
-    /**
-     * Copies static simulation input files into {@code hagrid-output/shared/}.
-     * <p>These files are the same for ALL simulation runs and don't change
-     * between scenarios or dates:</p>
-     * <ul>
-     *   <li>{@code sim-config.xml} — MATSim base configuration (from input/&lt;area&gt;/config/)</li>
-     *   <li>{@code cargobike_network.xml.gz} — Cargobike routing network (from input/&lt;area&gt;/network/)</li>
-     *   <li>{@code network_change_events.xml.gz} — Time-dependent link speed changes (from input/&lt;area&gt;/network/)</li>
-     *   <li>{@code zones/RH_useful__zone.*} — Freight zone shapefile (from input/&lt;area&gt;/network/)</li>
-     * </ul>
-     * <p>Files are only copied if missing. Existing files are not overwritten.</p>
-     */
-    private void copySharedSimulationInputs() throws IOException {
-        Files.createDirectories(sharedDir());
-        Files.createDirectories(sharedZonesDir());
-
-        // Source locations (all files now live in input/<area>/)
-        Path configInputDir = inputBase.resolve("config");
-        Path networkInputDir = inputBase.resolve("network");
-
-        // 1) sim-config.xml
-        copyIfMissing(configInputDir.resolve("sim-config.xml"),
-                      sharedDir().resolve("sim-config.xml"), "sim-config.xml");
-
-        // 2) Cargobike network
-        copyIfMissing(networkInputDir.resolve("cargobike_network_zones_MH_V3_clean.xml.gz"),
-                      sharedDir().resolve("cargobike_network.xml.gz"), "cargobike network");
-
-        // 3) Network change events
-        copyIfMissing(networkInputDir.resolve("car_network_filtered_V2_change_events.xml.gz"),
-                      sharedDir().resolve("network_change_events.xml.gz"), "network change events");
-
-        // 4) Zone shapefile (all parts: .shp, .dbf, .shx, .prj, .cpg, .ctf)
-        //    Sources on disk may be upper-case; destinations use lower-case.
-        String[][] zonePairs = {
-            { ".SHP", ".shp" }, { ".DBF", ".dbf" }, { ".SHX", ".shx" },
-            { ".PRJ", ".prj" }, { ".CPG", ".cpg" }, { ".CTF", ".ctf" }
-        };
-        String zoneBase = "RH_useful__zone";
-        for (String[] pair : zonePairs) {
-            Path src = networkInputDir.resolve(zoneBase + pair[0]);
-            Path dst = sharedZonesDir().resolve(zoneBase + pair[1]);
-            if (Files.exists(src)) {
-                copyIfMissing(src, dst, "zone " + pair[1]);
-            }
-        }
-
-        LOGGER.info("Shared simulation inputs ready at: {}", sharedDir().toAbsolutePath());
-    }
-
-    /**
-     * Copy a file only if the destination does not yet exist. An existing copy is never
-     * refreshed -- refreshing would change which input a run reads -- but a copy whose content
-     * differs from its source is now reported instead of silently outliving the input change.
-     */
-    static void copyIfMissing(Path source, Path destination, String label) throws IOException {
-        if (Files.exists(destination)) {
-            if (Files.exists(source) && Files.mismatch(source, destination) != -1L) {
-                LOGGER.warn("[shared] {} differs from its source {} - the existing copy {} is KEPT"
-                                + " (shared/ inputs are never refreshed); delete it to pick up the source",
-                        label, source, destination.toAbsolutePath());
-            } else {
-                LOGGER.debug("[shared] {} already exists, skipping", label);
-            }
-            return;
-        }
-        if (!Files.exists(source)) {
-            LOGGER.warn("[shared] Source for {} not found: {} — skipping", label, source);
-            return;
-        }
-        Files.copy(source, destination, StandardCopyOption.COPY_ATTRIBUTES);
-        LOGGER.info("[shared] Copied {} → {}", label, destination.toAbsolutePath());
     }
 
     // =========================================================================

@@ -25,6 +25,7 @@ import pandas as pd
 
 import emissions_emep as em
 from common import row
+from parse_checks import MissingColumnError
 
 # drt_service_time lives in analysis/lausitz/drt-headline (not a package): put that folder on
 # sys.path at import time, as before, then import it.
@@ -153,6 +154,8 @@ def _capacities(run_dir):
             try:
                 vt = carriers_parse.parse_vehicle_types(p)
                 return {k: v.capacity for k, v in vt.items()}
+            except MissingColumnError:  # a broken input aborts, it is not an absent source
+                raise
             except Exception as e:
                 print("[emissions] vehicle types unreadable: " + str(e))
     return {}
