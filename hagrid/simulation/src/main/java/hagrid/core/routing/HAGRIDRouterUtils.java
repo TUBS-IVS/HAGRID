@@ -151,6 +151,22 @@ public class HAGRIDRouterUtils {
                                                               int jspritIterations, Network network,
                                                               double uTurnPenaltyCost,
                                                               int maxRouteDurationSeconds) {
+        return configureAlgorithm(vrp, serviceCount, jspritIterations, network, uTurnPenaltyCost,
+                maxRouteDurationSeconds, null);
+    }
+
+    /**
+     * Same as the 6-arg overload plus an optional SOFT target on the route duration below the hard
+     * cap ({@link SoftTourDuration}; probe for the 1d tour folding, 2026-11-26). {@code null}
+     * installs nothing: the algorithm is the 6-arg one, objective and constraints untouched.
+     *
+     * @param softTourDuration the price of route seconds beyond a target, or null
+     */
+    public static VehicleRoutingAlgorithm configureAlgorithm(VehicleRoutingProblem vrp, int serviceCount,
+                                                              int jspritIterations, Network network,
+                                                              double uTurnPenaltyCost,
+                                                              int maxRouteDurationSeconds,
+                                                              SoftTourDuration softTourDuration) {
         StateManager stateManager = new StateManager(vrp);
         ConstraintManager constraintManager = new ConstraintManager(vrp, stateManager);
 
@@ -181,6 +197,10 @@ public class HAGRIDRouterUtils {
         // TODO 
         // constraintManager.addSkillsConstraint();
         constraintManager.addConstraint(new SwitchNotFeasible(stateManager));
+
+        if (softTourDuration != null) {
+            constraintManager.addConstraint(softTourDuration.insertionConstraint(vrp.getTransportCosts()));
+        }
 
         // Soft U-turn penalty: discourages reverse-link maneuvers in route solutions
         if (network != null && uTurnPenaltyCost > 0.0) {
@@ -235,6 +255,17 @@ public class HAGRIDRouterUtils {
                 // jsprit's default is false as well; kept explicit because regretFast() is the
                 // next candidate knob (see BACKLOG "jsprit-Upgrade 1.8 -> 2.x", spike question i).
                 .setProperty(Jsprit.Parameter.FAST_REGRET, "false");
+
+        if (softTourDuration != null) {
+            // The default objective cannot be extended from outside; SoftTourDuration restates it
+            // and adds the excess cost. An unassigned job costs more than any fleet could.
+            double maxFixed = 0.0;
+            for (com.graphhopper.jsprit.core.problem.vehicle.Vehicle v : vrp.getVehicles()) {
+                maxFixed = Math.max(maxFixed, v.getType().getVehicleCostParams().fix);
+            }
+            builder.setObjectiveFunction(softTourDuration.objective(vrp,
+                    Math.max(1000.0, 10.0 * maxFixed * Math.max(1, vrp.getVehicles().size()))));
+        }
 
         // Must be set on the builder, not via RandomNumberGeneration.setSeed(): Jsprit.Builder
         // takes its RNG from RandomNumberGeneration.newInstance(), which always uses the fixed

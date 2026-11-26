@@ -551,14 +551,29 @@ public final class LausitzFreightPreprocessor {
         NetworkBasedTransportCosts netBasedCosts = costsBuilder.build();
         int iters = Math.max(1, jspritIterations);
         int retimerRepairs = 0;
+        // Probe (2026-11-26): the cap as a target, tours folded up to a ceiling. Null without
+        // -Dhagrid.jsprit.foldCeilingS, and then nothing below differs from before.
+        TourFolding folding = TourFolding.fromSystem(maxRouteDurationSeconds);
         for (Carrier carrier : selectCarriersToRoute(carriers)) {
             int serviceCount = carrier.getServices().size();
             VehicleRoutingProblem vrp = HAGRIDRouterUtils.createRoutingProblem(carrier, network, netBasedCosts);
             VehicleRoutingAlgorithm algorithm = HAGRIDRouterUtils.configureAlgorithm(
                     vrp, serviceCount, iters, null, 0.0, maxRouteDurationSeconds);
             VehicleRoutingProblemSolution solution = Solutions.bestOf(algorithm.searchSolutions());
+            if (folding != null) {
+                solution = folding.fold(carrier, network, netBasedCosts, iters, solution);
+            }
             recordUnassignedJobs(carrier, solution);
             CarrierPlan plan = MatsimJspritFactory.createPlan(solution);
+            if (folding != null) {
+                // a folded plan drives copies of the carrier's vehicle; the plan file is only
+                // readable if the carrier owns them
+                for (org.matsim.freight.carriers.ScheduledTour tour : plan.getScheduledTours()) {
+                    if (!carrier.getCarrierCapabilities().getCarrierVehicles().containsKey(tour.getVehicle().getId())) {
+                        org.matsim.freight.carriers.CarriersUtils.addCarrierVehicle(carrier, tour.getVehicle());
+                    }
+                }
+            }
             NetworkRouter.routePlan(plan, netBasedCosts);
             if (tourRetimeRng != null) {
                 LmdTourRetimer.retime(carrier, plan, tourRetimeRng.apply(carrier), maxRouteDurationSeconds);
