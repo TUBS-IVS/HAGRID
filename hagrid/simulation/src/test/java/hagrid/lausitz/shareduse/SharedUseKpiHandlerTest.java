@@ -666,6 +666,33 @@ class SharedUseKpiHandlerTest {
         return p;
     }
 
+    @Test
+    @DisplayName("accepted insertions: written at shutdown, cleared with the iteration")
+    void acceptedInsertionLogFollowsTheHandlersLifecycle() throws Exception {
+        Population population = PopulationUtils.createPopulation(ConfigUtils.createConfig());
+        AcceptedInsertionLog log = new AcceptedInsertionLog();
+        OutputDirectoryHierarchy io = controlerIO();
+        SharedUseKpiHandler handler = new SharedUseKpiHandler(population, io, new ChiGateStats(), log);
+        Path file = Path.of(io.getOutputFilename(AcceptedInsertionLog.FILE_NAME));
+        Files.deleteIfExists(file);
+
+        log.record(row("parcel_iteration_0"));
+        handler.reset(1);                         // iteration 0 is over
+        assertThat(log.rows()).as("rows of the iteration before must not reach the file").isEmpty();
+
+        log.record(row("parcel_iteration_1"));
+        handler.notifyShutdown(null);
+
+        assertThat(Files.readAllLines(file)).hasSize(2)
+                .last().asString().contains("parcel_iteration_1");
+    }
+
+    private static AcceptedInsertionLog.Row row(String segment) {
+        return new AcceptedInsertionLog.Row(30000.0, Id.createPersonId(segment),
+                Id.create("drt_1", org.matsim.contrib.dvrp.fleet.DvrpVehicle.class), 2, 1, 300.0, 20.0, 280.0,
+                new ScheduleSnapshot.Effect(1, 280.0, 0, 0.0, 0.0, 0, 0.0));
+    }
+
     private OutputDirectoryHierarchy controlerIO() throws Exception {
         Path dir = Path.of(utils.getOutputDirectory()).toAbsolutePath();
         Files.createDirectories(dir);

@@ -188,6 +188,24 @@ public final class ChiGateInsertionCostCalculator implements InsertionCostCalcul
         return firstParcelPerson(request) != null;
     }
 
+    /** The parcel-person of a parcel request, null for a passenger request. */
+    static Id<Person> parcelPerson(DrtRequest request) {
+        return firstParcelPerson(request);
+    }
+
+    /**
+     * The seconds this gate compares with χ for one insertion: the per-leg drive detour under
+     * {@code chiGateForm=legs}, the marginal drive time under {@code marginal}. Records nothing and
+     * decides nothing - for {@link RecordingRequestInsertionScheduler}, which notes the value of the
+     * insertion that was taken. Must be called BEFORE the insertion is written into the schedule:
+     * the marginal form reads the stops as they were when the candidate was priced.
+     */
+    double gateSeconds(DrtRequest request, Insertion insertion, DetourTimeInfo detourTimeInfo) {
+        return form == ChiGateForm.MARGINAL
+                ? marginalSeconds(request, insertion, detourTimeInfo)
+                : detourOnlySeconds(detourTimeInfo, parcelCount(request));
+    }
+
     /**
      * The request's parcel-person id, or null for a pax request. Parcel requests are
      * single-person, so the first match is THE segment's person — the key the counters and
@@ -241,7 +259,7 @@ public final class ChiGateInsertionCostCalculator implements InsertionCostCalcul
      * sets one); 0 subtracts no dwell at all, so the gate falls back to the full (dwell-inclusive)
      * time loss — strictly conservative, never permissive.
      */
-    private int parcelCount(DrtRequest request) {
+    int parcelCount(DrtRequest request) {
         DvrpLoad load = request.getLoad();
         if (load == null) {
             return 0;

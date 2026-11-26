@@ -16,16 +16,23 @@ import org.matsim.contrib.drt.optimizer.insertion.extensive.SplitStageExtensiveI
 import org.matsim.contrib.drt.optimizer.rebalancing.demandestimator.ZonalDemandEstimator;
 import org.matsim.contrib.drt.optimizer.rebalancing.mincostflow.MinCostFlowRebalancingStrategyParams;
 import org.matsim.contrib.drt.run.DrtConfigGroup;
+import org.matsim.contrib.drt.schedule.DrtTaskFactory;
+import org.matsim.contrib.drt.scheduler.DefaultRequestInsertionScheduler;
+import org.matsim.contrib.drt.scheduler.RequestInsertionScheduler;
 import org.matsim.contrib.drt.stops.MinimumStopDurationAdapter;
 import org.matsim.contrib.drt.stops.ParallelStopTimeCalculator;
 import org.matsim.contrib.drt.stops.PassengerStopDurationProvider;
 import org.matsim.contrib.drt.stops.StopTimeCalculator;
+import org.matsim.contrib.dvrp.fleet.Fleet;
 import org.matsim.contrib.dvrp.load.DvrpLoadFromFleet;
 import org.matsim.contrib.dvrp.load.DvrpLoadType;
 import org.matsim.contrib.dvrp.run.AbstractDvrpModeModule;
 import org.matsim.contrib.dvrp.run.AbstractDvrpModeQSimModule;
 import org.matsim.contrib.dvrp.run.DvrpMode;
+import org.matsim.contrib.dvrp.schedule.ScheduleTimingUpdater;
+import org.matsim.core.mobsim.framework.MobsimTimer;
 import org.matsim.core.modal.ModalProviders;
+import org.matsim.core.router.util.TravelTime;
 
 import java.util.Map;
 
@@ -151,6 +158,11 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
             bind(ChiGateStats.class).asEagerSingleton();
         }
 
+        // One row per accepted parcel insertion. Controller scope for the same reason as the
+        // χ counters: the scheduler that writes it is rebuilt per QSim, the handler that
+        // resets and writes it lives across iterations.
+        bind(AcceptedInsertionLog.class).asEagerSingleton();
+
         bind(SharedUseKpiHandler.class).asEagerSingleton();
         addEventHandlerBinding().to(SharedUseKpiHandler.class);
         addControlerListenerBinding().to(SharedUseKpiHandler.class);
@@ -230,6 +242,26 @@ public final class SharedUseModule extends AbstractDvrpModeModule {
                 bindModal(DrtInsertionSearch.class).toProvider(modalProvider(getter ->
                         SplitStageExtensiveInsertionSearch.create(drtCfg, getter,
                                 () -> chiGate(getter, getter.get(ChiGateStats.class).prefilterRecorder())))).asEagerSingleton();
+
+                // Record of the accepted parcel insertions (AcceptedInsertionLog). The native
+                // scheduler, built exactly as DrtModeOptimizerQSimModule builds it (drt 2025.0; the
+                // version is pinned by ChiGateStatsWiringTest), inside a wrapper that reads the
+                // vehicle's schedule before and after a PARCEL insertion is written. The wrapped
+                // scheduler decides and writes everything; the wrapper's gate sits on NO_OP and is
+                // only asked for the value of the insertion taken.
+                boolean scheduleWaitBeforeDrive = drtCfg.getPrebookingParams()
+                        .map(p -> p.isScheduleWaitBeforeDrive()).orElse(false);
+                bindModal(RequestInsertionScheduler.class).toProvider(modalProvider(getter -> {
+                    MobsimTimer timer = getter.get(MobsimTimer.class);
+                    return new RecordingRequestInsertionScheduler(
+                            new DefaultRequestInsertionScheduler(getter.getModal(Fleet.class), timer,
+                                    getter.getModal(TravelTime.class),
+                                    getter.getModal(ScheduleTimingUpdater.class),
+                                    getter.getModal(DrtTaskFactory.class),
+                                    getter.getModal(StopTimeCalculator.class), scheduleWaitBeforeDrive),
+                            chiGate(getter, ChiGateStats.NO_OP), getter.get(AcceptedInsertionLog.class),
+                            timer::getTimeOfDay);
+                })).asEagerSingleton();
 
                 // Parcel-only pending queue: pax rejections stay native-immediate; parcels retry
                 // until the global maxRequestAge OR their own per-request delivery window (M5).

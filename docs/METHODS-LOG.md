@@ -6244,6 +6244,82 @@ nur die Schranken-Größen (§2.106) und die Spreetal-Leerstunden (§2.105); War
 
 ---
 
+### 2.108 1c: Aufzeichnung je angenommener Paket-Einfügung
+
+`trägt` (Definitionen, durch Tests belegt) · `vorläufig` (Befund Andocken: ein Mini-Lauf und der
+MATSim-Quelltext, Häufigkeit in echten Läufen ungemessen). Code 2026-11-26, Branch
+`dashboard-v2-fixes`: `AcceptedInsertionLog`, `RecordingRequestInsertionScheduler`,
+`ScheduleSnapshot`; verhaltensneutral (der Fahrplan wird nur gelesen). Noch kein Lauf mit der Datei.
+
+Datei `<prefix>.shareduse_accepted_insertions.csv`, letzte Iteration, eine Zeile je Segment, das
+der Dispatcher auf ein Fahrzeug nimmt. Geschrieben dort, wo die Einfügung in den Fahrplan kommt
+(`RequestInsertionScheduler`), nicht im Kostenrechner, der jeden Kandidaten sieht.
+
+| Spalte | Bedeutung | Quelle |
+|---|---|---|
+| `vehicle_extra_s` | Zeit, die die Einfügesuche dem Fahrzeug zurechnet, inkl. Lade- und Haustürzeit des Segments | `DetourTimeInfo.getTotalTimeLoss()` |
+| `vehicle_detour_s` | Wert, den das χ-Gate mit χ vergleicht (Fahrzeit, je `chiGateForm`) | `ChiGateInsertionCostCalculator.gateSeconds` |
+| `vehicle_busy_until_shift_s` | um wie viel später der letzte geplante Halt des Fahrzeugs endet | Fahrplan vor/nach der Einfügung |
+| `pax_aboard`, `pax_aboard_delay_s` | Fahrgäste im Fahrzeug, Summe ihrer Ankunftsverzögerungen | Beginn des Ausstiegshalts vor/nach |
+| `pax_scheduled`, `pax_scheduled_delay_s`, `pax_scheduled_wait_delay_s` | eingeplante, noch nicht abgeholte Fahrgäste: Ankunftsverzögerung, davon spätere Abholung | wie oben, zusätzlich Beginn des Einstiegshalts |
+| `segments_other`, `segments_other_delay_s` | Paket-Segmente, die schon im Fahrplan stehen | wie oben |
+| `stops_ahead` | Halte vor der Einfügung; 0 = Fahrzeug ohne Plan, niemand kann verzögert werden | Fahrplan vorher |
+
+- **„An Bord“** ist jede Anfrage mit einem Ausstieg voraus, deren Einstieg nicht in einem noch
+  nicht begonnenen Halt liegt, also auch ein Fahrgast, der am laufenden Halt gerade einsteigt.
+  Wer am laufenden Halt aussteigt, zählt nicht mehr.
+- **Verzögerung ist geplante Verzögerung** zum Zeitpunkt der Einfügung. Eine spätere Einfügung in
+  dasselbe Fahrzeug verschiebt dieselben Fahrgäste erneut und ist eine eigene Zeile. Die Summe ist
+  kein Vergleich mit einem Lauf ohne Pakete.
+- **Gegenprobe** (`AcceptedInsertionRecordingTest`): ein Fahrzeug, ein Fahrgast, ein Segment mit
+  3 Paketen auf dem Weg des Fahrgasts; derselbe Lauf ohne Segment. Aufgezeichnet 361 s, im Mobsim
+  kommt der Fahrgast 361 s später an (29.440 gegen 29.079 s).
+- **Befund Andocken:** Im selben Mini-Lauf schätzt die Suche 391 s, der Fahrplan wächst um 361 s.
+  Das Segment dockt an den geplanten Einstiegshalt des Fahrgasts an (90 s Ladezeit gegen 60 s
+  Halt). Die Suche verlängert den Halt ab Haltbeginn (`InsertionDetourTimeCalculator`), der
+  Scheduler ab dem Einfügezeitpunkt (`DefaultRequestInsertionScheduler`:
+  `updateEndTimeForPickup(…, now, …)`, drt 2025.0). Liegt der Halt weit genug in der Zukunft,
+  verlängert das Beladen ihn nicht: Der Halt dauert im Mobsim 60 s. Größe im echten Lauf:
+  Summe `vehicle_extra_s − vehicle_busy_until_shift_s` (Board-Kennzahl
+  `insertion_estimate_gap_s_sum`). Für `depotLoading=additive` nicht geprüft.
+
+### 2.109 1d: Die Tourenzahl liegt an der harten Dauergrenze, nicht am Optimierer
+
+`vorläufig` (ein v1-Lauf, `DRT_MODULAR_13052025_d1d_f130_d30_th02`, Seed 1337, it.250; L3r hat
+dieselbe Grenze und laut §2.107 ebenfalls 54 Touren, seine Events liegen lokal nicht vor). Quelle:
+`modularTour`-Events über `kpi_modular_tours.csv` (Board, `modular_tours.py`); Prüfsummen gegen
+`modular_tour_stats.csv` exakt (54 Touren, 6.052 Pakete, 892 Stopps, 727,4 / 604,6 km; Summe der
+Tourdauern 178,31 h = `freight_vehicle_hours`).
+
+Grenze: `maxTourDurationSeconds` = 10.800 s (`run_metadata.json`; Default wäre 12.600 s), hart als
+`MaxRouteDurationConstraint` auf der jsprit-Plandauer (ohne Anfahrt und Kapsel-Tausche).
+
+| Depot | Touren | geplante Dauer Summe | kürzeste Tour | Untergrenze Touren bei 3,0 h | bei 3,5 h | bei 4,0 h |
+|---|---|---|---|---|---|---|
+| hoy_nord | 15 | 43,0 h | 1,97 h | 15 | 13 | 11 |
+| hoy_sued | 12 | 33,5 h | 2,21 h | 12 | 10 | 9 |
+| doergenhausen | 11 | 31,3 h | 2,56 h | 11 | 9 | 8 |
+| wittichenau | 8 | 20,9 h | 0,10 h | 7 | 6 | 6 |
+| lauta | 4 | 11,3 h | 2,59 h | 4 | 4 | 3 |
+| elsterheide | 2 | 5,7 h | 2,67 h | 2 | 2 | 2 |
+| spreetal | 2 | 3,7 h | 1,55 h | 2 | 2 | 1 |
+| Summe | 54 | 149,4 h | | 53 | 46 | 40 |
+
+Untergrenze = ⌈geplante Dauer / Grenze⌉ je Depot; sie unterstellt, dass sich die Arbeit beliebig
+teilen lässt und beim Zusammenlegen keine Fahrzeit entfällt oder dazukommt.
+
+- **jsprit liegt mit 54 Touren eine über der Untergrenze** (wittichenau, Tour `t5`: 1 Stopp,
+  3 Pakete, 23 min). Die kurzen Touren (spreetal 2,16 h + 1,55 h für 89 Pakete) erzwingt die
+  Grenze: zusammen 3,7 h geplant.
+- **Je Tour 0,54 h, die jsprit nicht sieht:** tatsächliche Dauer 178,3 h gegen 149,4 h geplant.
+  Das sind die Anfahrt zum Depot und zwei Kapsel-Tausche zu je 420 s; die Rückfahrt ist in der
+  Plandauer enthalten.
+- **Größenordnung des Hebels:** 8 Touren weniger (3,5 h) wären bis zu 4,3 h von 178,3 h (2,4 %),
+  14 Touren weniger (4,0 h) bis zu 7,5 h (4,2 %). Nicht gerechnet, nur aus der Untergrenze.
+- **Was dagegen steht, sieht jsprit nicht:** Die Tourdauer ist die Zeit, die das Fahrzeug dem
+  Fahrgastbetrieb fehlt; längere Touren passen schlechter in freie Fenster (Splice, Budget,
+  21 Uhr). Das zeigt erst ein Lauf.
+
 ## 3 · Zurückgezogene Befunde
 
 Chronologisch nach Zurückziehung. Format: **was geglaubt wurde → was gemessen wurde → was bleibt.**

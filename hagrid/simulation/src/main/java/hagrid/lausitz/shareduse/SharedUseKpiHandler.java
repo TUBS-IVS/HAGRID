@@ -172,6 +172,9 @@ public final class SharedUseKpiHandler implements
     private final Path outputDetourCsv;
     /** χ-gate instrumentation (M6): shared controller-scope counters written by the gate. */
     private final ChiGateStats chiGateStats;
+    /** One row per accepted parcel insertion; written and reset on this handler's lifecycle. */
+    private final AcceptedInsertionLog acceptedInsertions;
+    private final Path outputAcceptedCsv;
 
     /**
      * Test-only: an unwired {@link ChiGateStats} whose counters therefore stay at 0. Production
@@ -182,9 +185,17 @@ public final class SharedUseKpiHandler implements
         this(population, controlerIO, new ChiGateStats());
     }
 
+    /** Without an insertion log of its own caller: an unwired one, so no file is written. */
+    SharedUseKpiHandler(Population population, OutputDirectoryHierarchy controlerIO,
+                        ChiGateStats chiGateStats) {
+        this(population, controlerIO, chiGateStats, new AcceptedInsertionLog());
+    }
+
     @Inject
     public SharedUseKpiHandler(Population population, OutputDirectoryHierarchy controlerIO,
-                               ChiGateStats chiGateStats) {
+                               ChiGateStats chiGateStats, AcceptedInsertionLog acceptedInsertions) {
+        this.acceptedInsertions = java.util.Objects.requireNonNull(acceptedInsertions, "acceptedInsertions");
+        this.outputAcceptedCsv = Path.of(controlerIO.getOutputFilename(AcceptedInsertionLog.FILE_NAME));
         this.chiGateStats = chiGateStats;
         // STRICT snapshots (ParcelAttributes): previously a parcel-person without a LOAD
         // attribute silently contributed 0 parcels to parcels_submitted/_delivered, and an
@@ -224,6 +235,7 @@ public final class SharedUseKpiHandler implements
         // written the row that reports them (it fires BEFORE this reset), so clearing here
         // makes every reported χ count per-iteration, exactly like the segment counters.
         chiGateStats.reset();
+        acceptedInsertions.reset();
     }
 
     // ---- events ---------------------------------------------------------------------
@@ -307,6 +319,7 @@ public final class SharedUseKpiHandler implements
     public void notifyShutdown(ShutdownEvent event) {
         writeCsv(outputCsv);
         writeDetourCsv(outputDetourCsv);
+        acceptedInsertions.write(outputAcceptedCsv);
     }
 
     /** Package-visible so the unit test can drive it without a real Controler iteration. */
