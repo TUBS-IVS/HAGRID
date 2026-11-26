@@ -621,3 +621,16 @@ def test_note_tooltip_flips_to_the_left_near_the_right_edge(tmp_path):
     html = render.render_run_page(render.load_run_data(_build_clean(tmp_path)), title="X")
     assert "classList.toggle('note-left'" in html
     assert ".note.note-left:hover::after" in html
+
+
+# Link to the run overview (2026-11-26) ---------------------------------------------------------
+
+def test_run_page_links_to_the_run_overview_when_told_where_it_is(tmp_path):
+    out = _build_clean(tmp_path)
+    data = render.load_run_data(out)
+    html = render.render_run_page(data, title="DRT_TEST",
+                                  overview_href="../../kpi_overview.html#sel=DRT_TEST_iter1")
+    assert '<a href="../../kpi_overview.html#sel=DRT_TEST_iter1"' in html
+    assert "Mit anderen L\u00e4ufen vergleichen" in html
+    assert "build_overview.py" in html            # the tooltip says where the page comes from
+    assert "kpi_overview" not in render.render_run_page(data, title="DRT_TEST")

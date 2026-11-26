@@ -614,3 +614,17 @@ def test_corrupt_detour_file_does_not_abort_the_build(tmp_path):
 
     assert ";meta;chi_detour_skipped;" in (out / "kpis_long.csv").read_text(encoding="utf-8")
     assert (out / "kpi_timeseries.csv").exists()
+
+
+# Link to the run overview (2026-11-26) ---------------------------------------------------------
+
+def test_board_in_the_run_dir_links_to_the_overview_two_levels_up(tmp_path):
+    """<root>/<run>/analysis/kpi_dashboard.html -> <root>/kpi_overview.html, with this run
+    pre-selected. A board written elsewhere (--out-dir) has no known way there: no link."""
+    d = tmp_path / "DRT_BASELINE_13052025_x y_iter1_jsprit1"
+    shutil.copytree(FIX, d)
+    out = build(d, no_events=True)
+    html = (out / "kpi_dashboard.html").read_text(encoding="utf-8")
+    assert 'href="../../kpi_overview.html#sel=DRT_BASELINE_13052025_x%20y_iter1_jsprit1"' in html
+    other = build(d, no_events=True, out_dir=tmp_path / "elsewhere")
+    assert "kpi_overview" not in (other / "kpi_dashboard.html").read_text(encoding="utf-8")

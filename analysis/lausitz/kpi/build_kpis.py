@@ -491,8 +491,12 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
         blocks = render_maps.build_blocks(md, uid="m0")
 
     import render
+    from urllib.parse import quote
     data = render.load_run_data(out)
-    html = render.render_run_page(data, title=meta.run_id, maps=blocks)
+    # the run overview (build_overview.py) lies two levels above a board in <run>/analysis
+    overview = ("../../kpi_overview.html#sel=" + quote(run_dir.name)
+                if out.resolve() == (run_dir / "analysis").resolve() else None)
+    html = render.render_run_page(data, title=meta.run_id, maps=blocks, overview_href=overview)
     (out / "kpi_dashboard.html").write_text(html, encoding="utf-8")
     print("dashboard: " + str(out / "kpi_dashboard.html"))
     return out

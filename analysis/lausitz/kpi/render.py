@@ -757,7 +757,19 @@ def _second_tab(data, uid, compact=False, map_block=None):
     return label, h, j
 
 
-def render_run_page(data, title, maps=None):
+def overview_link(href):
+    """One muted line that leads from a run board to the run overview (build_overview.py),
+    where runs are compared. "" without `href`."""
+    if not href:
+        return ""
+    tip = ("Öffnet die Laufübersicht (kpi_overview.html im Ausgabeordner) mit diesem "
+           "Lauf vorausgewählt. Die Seite wird von Hand mit build_overview.py erzeugt; "
+           "solange sie fehlt oder älter ist als dieser Lauf, führt der Link ins Leere.")
+    return ('<p class="cov"><a href="' + html.escape(href, quote=True) + '" title="' + tip
+            + '">Mit anderen Läufen vergleichen</a></p>')
+
+
+def render_run_page(data, title, maps=None, overview_href=None):
     """Full run dashboard: DRT tab + a second tab (LMD or, for the integrated
     scenarios, a mechanism tab -- see _second_tab) + KPI table.
 
@@ -786,7 +798,7 @@ def render_run_page(data, title, maps=None):
     if has_freight_tab:
         tab_defs.append(_second_tab(data, "rl", map_block=maps.get("lmd")))
 
-    banner = _run_banner(kpis)
+    banner = overview_link(overview_href) + _run_banner(kpis)
     if not tab_defs:
         body = banner + render_kpi_table(kpis)
         body_js = TAB_JS + VLINE_JS + DONUT_JS + TOGGLE_JS + DRILL_JS
