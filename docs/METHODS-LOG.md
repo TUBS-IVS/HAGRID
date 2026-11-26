@@ -6320,6 +6320,54 @@ teilen lässt und beim Zusammenlegen keine Fahrzeit entfällt oder dazukommt.
   Fahrgastbetrieb fehlt; längere Touren passen schlechter in freie Fenster (Splice, Budget,
   21 Uhr). Das zeigt erst ein Lauf.
 
+### 2.110 1d: Vier Tourdauer-Regeln geplant (harte Grenze 3,0 / 3,5 / 4,0 h, Falten)
+
+`vorläufig` (je Regel ein jsprit-Solve, Seed 1337, 100 Iterationen; Ausführung nur Iteration 1,
+kein Plateau). L3r-Spec (v2, Flotte 130), nur die Dauerregel variiert; lokal gerechnet
+(`C:\hjs`, JAR am Commit `56d3d69`). Auswertung der Pläne:
+`analysis/lausitz/tour-cap-probe/analyze_plans.py`; Ausführung: `modular_tour_stats.csv`.
+
+Falten (`-Dhagrid.jsprit.foldCeilingS=14400`, `TourFolding`): nach dem normalen Solve je Depot
+mit einem Fahrzeug weniger neu planen; 3,0 h bleibt Ziel, 4,0 h ist hart, jede Sekunde über dem
+Ziel kostet Fixkosten / 3.600 s. Übernommen wird nur, wenn alle Stopps bedient bleiben und die
+Kosten sinken. Das Budget von 3.600 s je eingesparter Tour ist eine Setzung, kein Messwert.
+
+| | hart 3,0 h | Falten | hart 3,5 h | hart 4,0 h |
+|---|---|---|---|---|
+| Touren | 54 | 51 | 48 | 42 |
+| geplante Dauer Summe | 150,7 h | 150,6 h | 149,0 h | 148,0 h |
+| längste Tour (Plan) | 3,00 h | 3,47 h | 3,50 h | 4,00 h |
+| Touren über 3,0 h | 0 | 17 | 37 | 36 |
+| Summe über 3,0 h | 0 | 1,6 h | 14,7 h | 27,8 h |
+| kürzeste Tour (Plan) | 1,48 h | 2,28 h | 0,10 h | 1,50 h |
+| km im Plan | 721,5 | 715,4 | 666,8 | 632,0 |
+| `freight_vehicle_hours` (it.1) | 166,9 | 165,8 | 163,5 | 160,5 |
+| gegen hart 3,0 h | | −0,7 % | −2,0 % | −3,8 % |
+| Leer- + Service-km (it.1) | 855,5 | 838,1 | 782,3 | 731,1 |
+| gegen hart 3,0 h | | −2,0 % | −8,6 % | −14,6 % |
+| Kapsel-Tausche | 108 | 102 | 96 | 84 |
+| verspätete Touren, unbediente Pakete | 0 | 0 | 0 | 0 |
+
+Touren je Depot (hart 3,0 / Falten / hart 3,5 / hart 4,0): hoy_nord 15 / 15 / 13 / 12,
+hoy_sued 12 / 11 / 11 / 10, doergenhausen 11 / 11 / 10 / 8, wittichenau 8 / 7 / 7 / 6,
+lauta 4 / 4 / 4 / 3, elsterheide 2 / 2 / 2 / 2, spreetal 2 / 1 / 1 / 1.
+
+- **Die geplante Arbeit ändert sich kaum** (150,7 → 148,0 h). Gespart wird der Aufwand je Tour
+  (zwei Tausche, Anfahrt) und Fahrstrecke zum und vom Depot.
+- **Eine höhere harte Grenze verlängert fast alle Touren** (37 von 48 über 3,0 h) und lässt
+  trotzdem Resttouren stehen: bei 3,5 h in wittichenau 1 Stopp / 3 Pakete / 6 min, in lauta
+  28 Pakete / 1,17 h. Falten nimmt nur die Resttouren weg (spreetal, wittichenau, hoy_sued) und
+  lässt vier Depots unverändert.
+- **Falten abgelehnt:** hoy_nord 15 → 14 (6.617 s über Ziel), doergenhausen 11 → 10 (5.245 s),
+  lauta 4 → 3 (8.230 s), elsterheide 2 → 1 (Stopps unbedient). Mit einem Budget von 2 h je Tour
+  würden hoy_nord und doergenhausen angenommen (49 Touren); nicht gerechnet.
+- **Aufwand je Tour: 0,30 h in Iteration 1, 0,54 h im v1-Plateau (§2.109).** 0,23 h sind die
+  zwei Tausche. Der Unterschied ist nicht aufgeklärt (anderer Modellstand, andere Iteration);
+  mit 0,54 h je Tour wären es −1,0 % / −2,7 % / −5,1 % statt −0,7 % / −2,0 % / −3,8 %.
+- **Nicht gemessen:** die Wirkung auf die Fahrgäste. Längere Touren entziehen ein Fahrzeug länger
+  am Stück; das zeigt erst ein Lauf bis zum Plateau.
+- jsprit-Zeit: 289 s (hart 3,0 h), 371 s (Falten).
+
 ## 3 · Zurückgezogene Befunde
 
 Chronologisch nach Zurückziehung. Format: **was geglaubt wurde → was gemessen wurde → was bleibt.**
