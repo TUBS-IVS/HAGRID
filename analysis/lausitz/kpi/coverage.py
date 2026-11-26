@@ -126,6 +126,11 @@ COVERAGE = {
     "budget_active": _F, "budget_blocked_dispatches": _F, "budget_overrides_expiry": _F,
     "budget_urgency_admits": _F,
     "chain_ratio_samples": _F, "chain_ratio_p90": _F, "chain_ratio_max": _F,
+    # --- accepted_insertions (shareduse_accepted_insertions.csv, final iteration) --------
+    "insertions_accepted": _F, "insertions_idle_vehicle_share": _F,
+    "insertion_vehicle_busy_s_sum": _F, "insertion_vehicle_busy_s_per_parcel": _F,
+    "insertion_pax_delay_s_sum": _F, "insertion_pax_delay_s_per_parcel": _F,
+    "insertion_pax_affected": _F, "insertion_estimate_gap_s_sum": _F,
     # --- modular_tours (modularTour events of the last iteration) ----------------------
     "tour_duration_mean_h": _F, "tour_duration_max_h": _F, "tour_approach_h_mean": _F,
     "tour_delivery_h_mean": _F, "tour_return_h_mean": _F, "parcels_per_tour_mean": _F,

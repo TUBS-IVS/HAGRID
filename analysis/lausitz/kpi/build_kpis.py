@@ -81,7 +81,8 @@ def _served_quantities(rows, run_dir, meta):
 #: fresh headline KPIs (review 2026-10-02 #6).
 CONDITIONAL_OUTPUTS = ("kpis_provider.csv", "kpi_vehicles.csv",
                        "kpi_emissions_vehicles.csv", "map_data.json",
-                       service_peak.PROFILE_FILE, "kpi_modular_tours.csv")
+                       service_peak.PROFILE_FILE, "kpi_modular_tours.csv",
+                       "kpi_insertions.csv")
 
 
 #: drt_service_time's sim-end sources that come from the run itself; the others are fallbacks.
@@ -449,6 +450,15 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
         note = type(e).__name__ + ": " + str(e)
         print("[build] chi detour skipped: " + note)  # ASCII only
         rows.append(common_row("meta", "chi_detour_skipped", 1, "flag", note))
+
+    # 1c: what each accepted parcel insertion cost vehicle and passengers (accepted_insertions).
+    # No file on runs from before the record and on every other arm; a file with a missing
+    # column aborts (parse_checks), it is not an absent source.
+    import accepted_insertions
+    insertions = accepted_insertions.read(run_dir, meta.prefix)
+    if insertions is not None and len(insertions):
+        rows += accepted_insertions.kpi_rows(insertions)
+        accepted_insertions.write(insertions, meta, out / accepted_insertions.OUT_FILE)
 
     # meta gates the cost model (Lausitz -> unified, Hannover -> legacy
     # placeholder); pf carries the LMD vehicle-type mix the van capital needs.

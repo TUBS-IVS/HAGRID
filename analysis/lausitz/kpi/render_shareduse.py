@@ -281,7 +281,41 @@ def _tiles(data):
                            "Gegenstück zu den Tourstunden der Vans in der Baseline.",
                        cov=coverage_label(k, "vehicle_hours_freight")))
 
+    t += _insertion_tiles(k)
     return "".join(t)
+
+
+def _insertion_tiles(k):
+    """What a parcel costs the vehicle and the passengers, from the accepted insertions
+    (accepted_insertions; runs since 2026-11-26)."""
+    t = []
+    n = _kpi(k, "insertions_accepted")
+    busy = _kpi(k, "insertion_vehicle_busy_s_per_parcel")
+    if busy is not None:
+        total = _kpi(k, "insertion_vehicle_busy_s_sum")
+        sub = ""
+        if total is not None and n is not None:
+            sub = _fmt_de(total / 3600.0, 1) + " h über " + _fmt_de(n) + " Einfügungen"
+        t.append(_tile(_fmt_de(busy / 60.0, 1) + " min", "Fahrzeugzeit je Paket", sub,
+                       tip="insertion_vehicle_busy_s_per_parcel: um wie viel später das Fahrzeug "
+                           "mit seinen geplanten Halten fertig ist, weil es ein Paket-Segment "
+                           "mitnimmt, summiert über alle angenommenen Einfügungen und geteilt "
+                           "durch deren Pakete. Lade- und Haustürzeit des Segments sind "
+                           "enthalten. Aus dem Fahrplan vor und nach jeder Einfügung, letzte "
+                           "Iteration."))
+    delay = _kpi(k, "insertion_pax_delay_s_per_parcel")
+    if delay is not None:
+        idle = _kpi(k, "insertions_idle_vehicle_share")
+        sub = ((_fmt_pct(idle) + " der Einfügungen auf ein Fahrzeug ohne Plan")
+               if idle is not None else "")
+        t.append(_tile(_fmt_de(delay / 60.0, 1) + " min", "Fahrgast-Verzögerung je Paket", sub,
+                       tip="insertion_pax_delay_s_per_parcel: Summe der Ankunftsverzögerungen, "
+                           "die die Einfügungen den Fahrgästen einplanen, geteilt durch die "
+                           "Pakete. Gezählt sind Fahrgäste an Bord und bereits eingeplante, "
+                           "die noch nicht abgeholt sind. Ein Fahrgast, den mehrere "
+                           "Einfügungen treffen, zählt mit jeder. Geplante Verzögerung zum "
+                           "Zeitpunkt der Einfügung, kein Vergleich mit einem Lauf ohne Pakete."))
+    return t
 
 
 # ---------------------------------------------------------------------------
@@ -479,6 +513,29 @@ def _fleet_charts(k, ts, uid):
     ]
 
 
+def _insertion_charts(insertions, uid):
+    """One point per accepted segment: the time it binds the vehicle against the delay it
+    plans onto the passengers of that vehicle. Points on the x axis delayed nobody."""
+    if insertions is None or insertions.empty:
+        return []
+    x = insertions["vehicle_busy_until_shift_s"].astype(float) / 60.0
+    y = (insertions["pax_aboard_delay_s"].astype(float)
+         + insertions["pax_scheduled_delay_s"].astype(float)) / 60.0
+    title = "Je angenommenem Segment: Fahrzeugzeit gegen Fahrgast-Verzögerung"
+    cfg = {"type": "scatter",
+           "data": {"datasets": [{"label": "Segment", "__seq": True, "pointRadius": 3,
+                                  "data": [{"x": round(a, 2), "y": round(b, 2)}
+                                           for a, b in zip(x, y)]}]},
+           "options": {"responsive": True, "maintainAspectRatio": False,
+                       "plugins": {"legend": {"display": False}},
+                       "scales": {"x": {"title": {"display": True,
+                                                  "text": "Fahrzeug später fertig [min]"}},
+                                  "y": {"title": {"display": True,
+                                                  "text": "Fahrgäste zusammen später am Ziel "
+                                                          "[min]"}}}}}
+    return [(title, "c_s_ins_" + uid, cfg, 300)]
+
+
 def _gate_charts(k, dist, uid):
     quant = _grouped_bar(
         "Umweg-Minimum: Quantile", "c_s_quant_" + uid,
@@ -532,6 +589,8 @@ def build_tab(data, uid, compact=False, map_block=None):
     groups = [("Kanal-Bilanz", _channel_charts(k, uid))]
     if not compact:
         groups.append(("Fracht im Flottenbetrieb", _fleet_charts(k, data.ts, uid)))
+        groups.append(("Preis der Mitnahme",
+                       _insertion_charts(getattr(data, "insertions", None), uid)))
     groups.append(("χ-Gate: Umweg-Diagnose", gate[:2] if compact else gate))
     if not compact:
         groups.append(("Kontext", _context_charts(k, uid)))

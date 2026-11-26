@@ -196,6 +196,11 @@ _VEHICLES_COLUMNS = ["run_id", "role", "vehicle_id", "provider", "vehicle_type",
 _TOURS_COLUMNS = ["run_id", "tour", "district", "vehicle", "dispatched_s", "capsule_on_s",
                   "last_stop_s", "completed_s", "stops", "parcels_planned", "parcels_served",
                   "deadhead_km", "service_km", "planned_duration_s", "routed_duration_s"]
+_INSERTIONS_COLUMNS = ["run_id", "time_s", "segment", "vehicle", "parcels", "stops_ahead",
+                       "vehicle_extra_s", "vehicle_detour_s", "vehicle_busy_until_shift_s",
+                       "pax_aboard", "pax_aboard_delay_s", "pax_scheduled",
+                       "pax_scheduled_delay_s", "pax_scheduled_wait_delay_s", "segments_other",
+                       "segments_other_delay_s"]
 _SERVICE_PROFILE_COLUMNS = ["slot_start_s", "slot_end_s", "passenger", "freight",
                             "rebalancing", "homing", "idle", "off_duty", "mixed_diag"]
 
@@ -218,6 +223,9 @@ class RunData:
         default_factory=lambda: pd.DataFrame(columns=_SERVICE_PROFILE_COLUMNS))
     #: 1d only: one row per dispatched capsule tour (kpi_modular_tours.csv, modular_tours).
     tours: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=_TOURS_COLUMNS))
+    #: 1c only: one row per accepted parcel insertion (kpi_insertions.csv, accepted_insertions).
+    insertions: pd.DataFrame = field(
+        default_factory=lambda: pd.DataFrame(columns=_INSERTIONS_COLUMNS))
 
 
 def load_run_data(analysis_dir):
@@ -236,6 +244,7 @@ def load_run_data(analysis_dir):
         service_profile=_read_csv_or_empty(
             analysis_dir / "service_profile_5min.csv", _SERVICE_PROFILE_COLUMNS),
         tours=_read_csv_or_empty(analysis_dir / "kpi_modular_tours.csv", _TOURS_COLUMNS),
+        insertions=_read_csv_or_empty(analysis_dir / "kpi_insertions.csv", _INSERTIONS_COLUMNS),
     )
 
 
