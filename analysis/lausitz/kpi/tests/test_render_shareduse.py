@@ -254,3 +254,16 @@ def test_depot_wait_tile_shows_median_and_p90():
     html, _ = _tab(rows)
     assert '<div class="v">19 min</div><div class="l">Wartezeit am Depot (Median)</div>' in html
     assert "P90: 232 min" in html and "27,0 % über 60 min" in html
+
+
+def test_gate_evaluations_tile_says_what_it_counts():
+    """User 2026-11-25: "1.688.422 Gate-Auswertungen" did not say what is counted. It is
+    the number of candidate insertions checked against chi over the day; a waiting segment
+    is retried again and again, hence the size."""
+    rows = _L2 + [("chi_detour_evaluations_total", 1688422),
+                  ("chi_detour_segments_evaluated", 945)]
+    html, _ = _tab(rows)
+    assert '<div class="l">Geprüfte Einfügungen</div>' in html
+    assert "1.787 je Segment" in html
+    assert "Gate-Auswertungen" not in html
+    assert "immer wieder neu versucht" in html        # the tooltip explains the size

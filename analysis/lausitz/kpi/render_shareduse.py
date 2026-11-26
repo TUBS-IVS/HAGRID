@@ -207,9 +207,14 @@ def _tiles(data):
         sub = ""
         if seg:
             sub = _fmt_de(v / seg) + " je Segment"
-        t.append(_tile(_fmt_de(v), "Gate-Auswertungen", sub,
-                       tip="chi_detour_evaluations_total: wie oft das Gate einen Kandidaten "
-                           "bewertet hat. Konkurrenz-Indikator, kein Erfolgsmaß."))
+        t.append(_tile(_fmt_de(v), "Geprüfte Einfügungen", sub,
+                       tip="chi_detour_evaluations_total: wie oft der Disponent über den Tag "
+                           "eine mögliche Einfügung eines Paket-Segments in eine Fahrzeugroute "
+                           "durchgerechnet und gegen die Umweg-Schwelle χ geprüft hat. Ein "
+                           "Segment, das nicht sofort mitgenommen wird, wird immer wieder neu "
+                           "versucht, und jeder Versuch prüft viele Fahrzeuge und Positionen - "
+                           "daher die Größe. Viele Prüfungen je Segment heißen: Segmente warten "
+                           "lange auf ein Fahrzeug. Kein Erfolgsmaß."))
 
     # parcels_delivered is the parcel_counts number (Task A13): DRT dropoffs plus the
     # confirmed walk channel of v1 runs -- the numerator family of delivery_rate.
