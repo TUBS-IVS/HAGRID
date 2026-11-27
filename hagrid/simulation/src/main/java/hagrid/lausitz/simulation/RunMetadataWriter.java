@@ -148,6 +148,9 @@ public final class RunMetadataWriter {
         // the state before the keys; written for every scenario like chi_threshold (defaults elsewhere)
         m.put("chi_gate_form", cfg.getChiGateForm());
         m.put("depot_loading", cfg.getDepotLoading());
+        // Submit order of the 1c parcel sub-loads (key parcelSubmitOrder): random = the state before the key;
+        // written for every scenario like chi_threshold (default elsewhere)
+        m.put("parcel_submit_order", cfg.getParcelSubmitOrder());
         // F3: the MATSim seed is a runner key (error-band replicates differ ONLY in it and
         // the tag) — persisting it lets sweep/error-band assembly bind replicates to seeds.
         m.put("matsim_seed", cfg.getSeed());

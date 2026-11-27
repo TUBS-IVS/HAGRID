@@ -183,7 +183,7 @@ public final class SimulationRunnerUtils {
             "parcelFareExempt", "paxStopTimes", "drtMaxDetourAlpha", "drtMaxAbsoluteDetourS",
             "drtMaxPickupDelayS", "drtRequestOpen", "drtLastPickup", "drtStops", "drtPaxMaxWalkM",
             "chiGateForm", "depotLoading", "modularDispatch", "backgroundTraffic", "drtOff",
-            "fixFreezeLinks", "rebalancingDepotZones", "drtEnforceRideCap");
+            "fixFreezeLinks", "rebalancingDepotZones", "drtEnforceRideCap", "parcelSubmitOrder");
 
     /**
      * Keys that act on the DRT fleet, its optimiser or its fares only. With {@code drtOff=true} there is no
@@ -466,6 +466,10 @@ public final class SimulationRunnerUtils {
         // insertion may not push a scheduled passenger past its own maxRideDuration. Default false = the state
         // before the key.
         boolean drtEnforceRideCap = bool(map.getOrDefault("drtEnforceRideCap", "false"), "drtEnforceRideCap");
+        // Submit order of the 1c parcel sub-loads (user decision 2026-11-27): sweep = by angle around the depot.
+        // Default random = the state before the key.
+        String parcelSubmitOrder = hagrid.lausitz.shareduse.ParcelAgentGenerator.SubmitOrder.fromKey(
+                map.getOrDefault("parcelSubmitOrder", "random")).key();
         boolean drtWithFreight = bool(map.getOrDefault("freight", "true"), "freight");
         boolean kpiDashboard = bool(map.getOrDefault("kpiDashboard", "true"), "kpiDashboard");
         // chi-gate threshold (seconds): max acceptable DRIVE-only added vehicle time per parcel
@@ -681,6 +685,12 @@ public final class SimulationRunnerUtils {
                     + (isSharedUse ? " with noParcels=true" : "") + ": it acts on the parcel agents of"
                     + " drt_sharedUse (noParcels=false) only. Remove the key.");
         }
+        // parcelSubmitOrder acts on the same parcel agents; sweep is rejected without them (random stays accepted).
+        if (!parcelSubmitOrder.equals("random") && !parcelAgents) {
+            throw new IllegalArgumentException("parcelSubmitOrder=" + parcelSubmitOrder + " has no effect on concept '"
+                    + concept + "'" + (isSharedUse ? " with noParcels=true" : "") + ": it acts on the parcel agents"
+                    + " of drt_sharedUse (noParcels=false) only. Remove the key.");
+        }
         if (parcelAgents && drtStops.equals("virtual") && !parcelFareExempt) {
             throw new IllegalArgumentException("drtStops=virtual with parcelFareExempt=false on drt_sharedUse:"
                     + " door-to-door parcels (drtStops=virtual) have no stop interaction and cannot be fared;"
@@ -698,7 +708,7 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        log().info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={} backgroundTraffic={} drtOff={} fixFreezeLinks={} rebalancingDepotZones={} drtEnforceRideCap={}",
+        log().info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={} backgroundTraffic={} drtOff={} fixFreezeLinks={} rebalancingDepotZones={} drtEnforceRideCap={} parcelSubmitOrder={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
@@ -708,7 +718,7 @@ public final class SimulationRunnerUtils {
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
                 drtStops, Double.isNaN(drtPaxMaxWalkM) ? "(unset)" : drtPaxMaxWalkM, chiGateForm, depotLoading,
                 modularDispatch, backgroundTraffic.isEmpty() ? "(off)" : backgroundTraffic, drtOff, fixFreezeLinks,
-                rebalancingDepotZones, drtEnforceRideCap);
+                rebalancingDepotZones, drtEnforceRideCap, parcelSubmitOrder);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
@@ -720,7 +730,7 @@ public final class SimulationRunnerUtils {
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
                 drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, backgroundTraffic, drtOff,
-                fixFreezeLinks, rebalancingDepotZones, drtEnforceRideCap);
+                fixFreezeLinks, rebalancingDepotZones, drtEnforceRideCap, parcelSubmitOrder);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -1383,6 +1393,12 @@ public final class SimulationRunnerUtils {
                              (ModularEntryFactory lockout), so no insertion reaches a freight
                              tour; the cap acts on its passenger insertions. Run-time only.
                              Rejected on non-DRT concepts and with drtOff
+              parcelSubmitOrder random (default) / sweep - drt_sharedUse with parcel agents: which
+                             parcel sub-load gets which submit time in the submit window. random =
+                             uniform draw per sub-load. sweep = per depot in the order of the angle
+                             of the stop around the depot, evenly over the same window. Acts in the
+                             preparation step (part of the inputs fingerprint). sweep is rejected
+                             on other concepts and with noParcels=true
               freight        true/false (default true) \u2014 drt_baseline: run the LMD carriers next
                              to the DRT fleet; ignored by drt_shareduse and drt_modular
               kpiDashboard   true/false (default true) \u2014 build the Python KPI dashboard

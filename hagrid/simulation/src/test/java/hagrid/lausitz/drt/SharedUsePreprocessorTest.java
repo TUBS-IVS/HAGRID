@@ -139,6 +139,79 @@ class SharedUsePreprocessorTest {
     }
 
     /**
+     * Runner key {@code parcelSubmitOrder} (user decision 2026-11-27) through the preprocessing: sweep re-times
+     * the injected parcel persons per depot and is recorded in the fingerprint; random writes the plans and the
+     * fingerprint of the state before the key. A sweep/random mix of artifacts and run is a mismatch both ways.
+     */
+    @Test
+    @DisplayName("parcelSubmitOrder=sweep: parcel plans re-timed per depot and fingerprinted; random as before the key")
+    void parcelSubmitOrderIsPreparedAndFingerprinted() throws Exception {
+        HAGRIDSimulationConfig random = stageAndBuildConfig("drt_shareduse", "order_random");
+        LausitzDrtPreprocessor.run(random);
+        assertThat(Files.readString(Path.of(random.getDrtInputsFingerprint()))).doesNotContain("parcelSubmitOrder");
+
+        stageAndBuildConfig("drt_shareduse", "order_sweep");   // stages the raw inputs at that root
+        Path root = Path.of(utils.getOutputDirectory()).toAbsolutePath().resolve("order_sweep");
+        String spec = "concept=drt_shareduse,date=2025-05-13,maxIter=1,jspritIter=1,tag=order_sweep,fleetSize=4,"
+                + "freight=false,kpiDashboard=false";
+        HAGRIDSimulationConfig sweep;
+        HAGRIDSimulationConfig randomAtSweepRoot;
+        System.setProperty("hagrid.pipeline.root", root.toString());
+        try {
+            sweep = hagrid.core.simulation.SimulationRunnerUtils.parseScenario(spec + ",parcelSubmitOrder=sweep");
+            randomAtSweepRoot = hagrid.core.simulation.SimulationRunnerUtils.parseScenario(spec);
+        } finally {
+            System.clearProperty("hagrid.pipeline.root");
+        }
+        assertThat(sweep.getDrtInputsFingerprint()).startsWith(root.toString());
+
+        LausitzDrtPreprocessor.run(sweep);
+
+        Path sweepFp = Path.of(sweep.getDrtInputsFingerprint());
+        assertThat(Files.readString(sweepFp)).contains("parcelSubmitOrder=sweep");
+        assertThat(DrtInputsFingerprint.mismatches(sweep, sweepFp)).isEmpty();
+        assertThat(DrtInputsFingerprint.mismatches(randomAtSweepRoot, sweepFp))
+                .anyMatch(l -> l.contains("parcelSubmitOrder"));
+        // the other direction: plans prepared with random, run wants sweep
+        LausitzDrtPreprocessor.run(randomAtSweepRoot);
+        assertThat(DrtInputsFingerprint.mismatches(sweep, sweepFp)).anyMatch(l -> l.contains("parcelSubmitOrder"));
+        java.util.Map<String, Double> randomTimes = parcelSubmitTimes(randomAtSweepRoot);
+        LausitzDrtPreprocessor.run(sweep);
+        java.util.Map<String, Double> sweepTimes = parcelSubmitTimes(sweep);
+
+        assertThat(sweepTimes.keySet()).isNotEmpty().isEqualTo(randomTimes.keySet());
+        assertThat(sweepTimes).as("sweep re-times at least one parcel person").isNotEqualTo(randomTimes);
+        Population prepared = PopulationUtils.readPopulation(sweep.getPassengerPlansClipped());
+        java.util.Map<String, List<Double>> byDistrict = new java.util.TreeMap<>();
+        for (Person p : prepared.getPersons().values()) {
+            if (p.getId().toString().startsWith(SharedUse.PARCEL_PERSON_PREFIX)) {
+                byDistrict.computeIfAbsent(String.valueOf(p.getAttributes().getAttribute("district")),
+                        k -> new java.util.ArrayList<>()).add(sweepTimes.get(p.getId().toString()));
+            }
+        }
+        double window = SharedUse.SUBMIT_TO_S - SharedUse.SUBMIT_FROM_S;
+        for (List<Double> times : byDistrict.values()) {
+            java.util.Collections.sort(times);
+            for (int rank = 0; rank < times.size(); rank++) {
+                assertThat(times.get(rank)).isCloseTo(SharedUse.SUBMIT_FROM_S + (rank + 0.5) / times.size() * window,
+                        org.assertj.core.data.Offset.offset(1.0));   // plans file: whole seconds
+            }
+        }
+    }
+
+    private static java.util.Map<String, Double> parcelSubmitTimes(HAGRIDSimulationConfig cfg) {
+        Population prepared = PopulationUtils.readPopulation(cfg.getPassengerPlansClipped());
+        java.util.Map<String, Double> times = new java.util.TreeMap<>();
+        for (Person p : prepared.getPersons().values()) {
+            if (p.getId().toString().startsWith(SharedUse.PARCEL_PERSON_PREFIX)) {
+                times.put(p.getId().toString(),
+                        ((Activity) p.getSelectedPlan().getPlanElements().get(0)).getEndTime().seconds());
+            }
+        }
+        return times;
+    }
+
+    /**
      * B7 (spec 4.3/4.7): {@code drtStops=virtual} writes the stop file and the coverage report (plus its
      * outliers and gaps) next to the other prepared inputs and records them in the fingerprint; the parcel
      * provenance carries the yard-gate shift rows. {@code door} writes none of it.

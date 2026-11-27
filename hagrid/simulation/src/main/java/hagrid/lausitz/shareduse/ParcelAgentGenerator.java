@@ -114,24 +114,11 @@ public final class ParcelAgentGenerator {
      * {@code ChiGateInsertionCostCalculator#detourOnlySeconds}).
      */
     static List<Integer> splitLoad(int amount) {
-        return splitLoad(amount, SharedUse.PARCEL_SLOTS);
-    }
-
-    /**
-     * As {@link #splitLoad(int)} with a sub-load limit of {@code cap} parcels instead of
-     * {@link SharedUse#PARCEL_SLOTS} (probe {@link Probe#SEGMENT_CAP_PROPERTY}). A smaller cap adds
-     * requests and door visits; the door dwell saturates at 8 parcels
-     * ({@link SharedUse#segmentDwellSeconds}), so splitting a stop above that size also adds dwell.
-     */
-    static List<Integer> splitLoad(int amount, int cap) {
-        if (cap < 1 || cap > SharedUse.PARCEL_SLOTS) {
-            throw new IllegalArgumentException("segment cap must be in 1.." + SharedUse.PARCEL_SLOTS + ": " + cap);
-        }
         List<Integer> subLoads = new java.util.ArrayList<>();
         if (amount <= 0) {
             return subLoads;
         }
-        int chunks = (amount + cap - 1) / cap;
+        int chunks = (amount + SharedUse.PARCEL_SLOTS - 1) / SharedUse.PARCEL_SLOTS;
         int base = amount / chunks;
         int remainder = amount % chunks;
         for (int i = 0; i < chunks; i++) {
@@ -165,48 +152,45 @@ public final class ParcelAgentGenerator {
     public static Result generate(List<DeliveryDistrictBuilder.District> districts,
                                   Geometry serviceArea, Network drtNetwork,
                                   Population population, long seed, boolean doorAccess) {
-        return generate(districts, serviceArea, drtNetwork, population, seed, doorAccess,
-                Probe.fromSystemProperties());
+        return generate(districts, serviceArea, drtNetwork, population, seed, doorAccess, SubmitOrder.RANDOM);
     }
 
     /**
-     * Short-test switches (BACKLOG 2026-11-26, "Reihenfolge der Paketanfragen"), read from system
-     * properties of the PREPARE step. They are NOT runner keys: neither the inputs fingerprint nor
-     * run_metadata.json records them, so every probe arm needs its own {@code tag}.
+     * Runner key {@code parcelSubmitOrder} (user decision 2026-11-27, short test of 2026-11-26): which
+     * sub-load gets which submit time inside the submit window
+     * [{@link SharedUse#SUBMIT_FROM_S}, {@link SharedUse#SUBMIT_TO_S}].
      *
-     * @param submitOrder {@code random} (default): submit time uniform in the submit window per
-     *                    sub-load, as before. {@code sweep}: per district the sub-loads are ordered
-     *                    by the angle of their stop around the depot and spread evenly over the same
-     *                    window - the marginal distribution of submit times stays uniform, only
-     *                    which stop gets which time changes.
-     * @param segmentCap  largest sub-load in parcels, 1..{@link SharedUse#PARCEL_SLOTS} (default)
+     * <ul>
+     *   <li>{@link #RANDOM} (code default, the state before the key): uniform draw per sub-load.</li>
+     *   <li>{@link #SWEEP}: per district the sub-loads are ordered by the angle of their stop around the
+     *       depot and spread evenly over the same window ({@link #retimeBySweep}). The marginal
+     *       distribution of submit times stays uniform, only which stop gets which time changes; the
+     *       random draws are still made, so nothing else moves.</li>
+     * </ul>
      */
-    public record Probe(String submitOrder, int segmentCap) {
-        public static final String SUBMIT_ORDER_PROPERTY = "hagrid.probe.parcelSubmitOrder";
-        public static final String SEGMENT_CAP_PROPERTY = "hagrid.probe.parcelSegmentCap";
-        public static final String RANDOM = "random";
-        public static final String SWEEP = "sweep";
-        public static final Probe OFF = new Probe(RANDOM, SharedUse.PARCEL_SLOTS);
+    public enum SubmitOrder {
+        RANDOM("random"), SWEEP("sweep");
 
-        public Probe {
-            if (!RANDOM.equals(submitOrder) && !SWEEP.equals(submitOrder)) {
-                throw new IllegalArgumentException("Invalid " + SUBMIT_ORDER_PROPERTY + ": '" + submitOrder
-                        + "' (allowed: " + RANDOM + ", " + SWEEP + ")");
-            }
-            if (segmentCap < 1 || segmentCap > SharedUse.PARCEL_SLOTS) {
-                throw new IllegalArgumentException("Invalid " + SEGMENT_CAP_PROPERTY + ": " + segmentCap
-                        + " (allowed: 1.." + SharedUse.PARCEL_SLOTS + ")");
-            }
+        private final String key;
+
+        SubmitOrder(String key) {
+            this.key = key;
         }
 
-        public boolean isOff() {
-            return equals(OFF);
+        /** Canonical spelling of the key value. */
+        public String key() {
+            return key;
         }
 
-        public static Probe fromSystemProperties() {
-            String order = System.getProperty(SUBMIT_ORDER_PROPERTY, RANDOM).trim().toLowerCase(java.util.Locale.ROOT);
-            String cap = System.getProperty(SEGMENT_CAP_PROPERTY);
-            return new Probe(order, cap == null ? SharedUse.PARCEL_SLOTS : Integer.parseInt(cap.trim()));
+        /** @throws IllegalArgumentException for anything but {@code random} / {@code sweep} (case-insensitive) */
+        public static SubmitOrder fromKey(String value) {
+            String v = value == null ? "" : value.trim().toLowerCase(java.util.Locale.ROOT);
+            for (SubmitOrder o : values()) {
+                if (o.key.equals(v)) {
+                    return o;
+                }
+            }
+            throw new IllegalArgumentException("Invalid parcelSubmitOrder: '" + value + "' (allowed: random, sweep)");
         }
     }
 
@@ -238,15 +222,15 @@ public final class ParcelAgentGenerator {
         }
     }
 
-    /** As the six-argument {@code generate}, with the short-test switches given explicitly. */
+    /**
+     * As the six-argument {@code generate}, with the submit order of the key {@code parcelSubmitOrder}.
+     *
+     * @param submitOrder {@link SubmitOrder}
+     */
     public static Result generate(List<DeliveryDistrictBuilder.District> districts,
                                   Geometry serviceArea, Network drtNetwork,
-                                  Population population, long seed, boolean doorAccess, Probe probe) {
-        if (!probe.isOff()) {
-            LOG.warn("PROBE ACTIVE (not a runner key, not in fingerprint or run_metadata): {}={}, {}={}",
-                    Probe.SUBMIT_ORDER_PROPERTY, probe.submitOrder(), Probe.SEGMENT_CAP_PROPERTY,
-                    probe.segmentCap());
-        }
+                                  Population population, long seed, boolean doorAccess, SubmitOrder submitOrder) {
+        java.util.Objects.requireNonNull(submitOrder, "submitOrder");
         List<Written> written = new java.util.ArrayList<>();
         DeliveryChannelResolver resolver = new DeliveryChannelResolver(List.of(), 500.0); // Phase 1: no lockers
         Random rnd = new Random(seed);
@@ -290,7 +274,7 @@ public final class ParcelAgentGenerator {
                                 stop.totalParcels());
                     }
                 }
-                List<Integer> subLoads = splitLoad(stop.totalParcels(), probe.segmentCap());
+                List<Integer> subLoads = splitLoad(stop.totalParcels());
                 if (depotLink.getId().equals(segmentLink.getId())) {
                     skipped++;                       // DefaultPassengerRequestValidator rejects from==to
                     skippedParcels += stop.totalParcels();
@@ -347,14 +331,18 @@ public final class ParcelAgentGenerator {
                     population.addPerson(p);
                     persons++;
                     parcels += subLoad;
-                    if (Probe.SWEEP.equals(probe.submitOrder())) {
+                    if (submitOrder == SubmitOrder.SWEEP) {
                         written.add(new Written(district.id(), district.depot().coord(), stop.coord(),
                                 index, part, depot));
                     }
                 }
             }
         }
-        retimeBySweep(written);   // empty unless submitOrder=sweep
+        retimeBySweep(written);   // empty unless parcelSubmitOrder=sweep
+        if (submitOrder == SubmitOrder.SWEEP) {
+            LOG.info("ParcelAgentGenerator: parcelSubmitOrder=sweep - {} sub-loads re-timed by angle around"
+                    + " their depot", written.size());
+        }
         LOG.info("ParcelAgentGenerator: {} parcel-persons ({} parcels), {} outside area "
                 + "({} parcels), {} same-link skipped ({} parcels)",
                 persons, parcels, outside, outsideParcels, skipped, skippedParcels);

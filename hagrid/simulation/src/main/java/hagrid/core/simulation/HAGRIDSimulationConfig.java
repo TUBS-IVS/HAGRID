@@ -256,6 +256,14 @@ public class HAGRIDSimulationConfig {
      */
     private final boolean drtEnforceRideCap;
 
+    /**
+     * Key {@code parcelSubmitOrder} (user decision 2026-11-27), drt_sharedUse with parcel agents only: which parcel
+     * sub-load gets which submit time inside the submit window
+     * ({@code hagrid.lausitz.shareduse.ParcelAgentGenerator.SubmitOrder}). Acts in the preparation step, hence part
+     * of the DRT inputs fingerprint. Default {@code random} = the state before the key.
+     */
+    private final String parcelSubmitOrder;
+
     /** Rule key and number of patched links the run verified ({@code fixFreezeLinks}); set by the runner. */
     private String freezeLinksRule = null;
     private Integer freezeLinksPatched = null;
@@ -1180,7 +1188,7 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Fullest form: adds the key {@code drtEnforceRideCap} (task DC).
+     * Adds the key {@code drtEnforceRideCap} (task DC); {@code parcelSubmitOrder=random}.
      *
      * @param drtEnforceRideCap {@code drtEnforceRideCap}: true = an insertion may not push a passenger already in
      *                          the schedule past that passenger's own maxRideDuration
@@ -1205,6 +1213,58 @@ public class HAGRIDSimulationConfig {
                           String chiGateForm, String depotLoading, String modularDispatch,
                           String backgroundTraffic, boolean drtOff, boolean fixFreezeLinks,
                           boolean rebalancingDepotZones, boolean drtEnforceRideCap) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled, zoneBasedCachingThresholdMeters,
+                uTurnPenaltyCost, tag, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold,
+                noParcels, seed, idleThreshold, maxTourDurationSeconds, openDepots, maxJobsPerDistrict,
+                maxConcurrentFreight, freightWindows, budgetMode, budgetSmoothing, budgetHeadroom,
+                budgetUrgencyLeadS, drtThreads, incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpenS, drtLastPickupS,
+                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, backgroundTraffic, drtOff,
+                fixFreezeLinks, rebalancingDepotZones, drtEnforceRideCap,
+                hagrid.lausitz.shareduse.ParcelAgentGenerator.SubmitOrder.RANDOM.key());
+    }
+
+    /**
+     * Fullest form: adds the key {@code parcelSubmitOrder} (user decision 2026-11-27).
+     *
+     * @param parcelSubmitOrder {@code parcelSubmitOrder}: {@code random} (default) = the state before the key;
+     *                          {@code sweep} = per depot the parcel sub-loads are submitted in the order of
+     *                          the angle of their stop around the depot, evenly over the unchanged submit
+     *                          window (drt_sharedUse with parcel agents only)
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
+                          boolean rideCongested, boolean accessEgressNative, boolean ptBus,
+                          String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
+                          boolean parcelFareExempt, String paxStopTimes,
+                          double drtMaxDetourAlpha, double drtMaxAbsoluteDetourS, double drtMaxPickupDelayS,
+                          double drtRequestOpenS, double drtLastPickupS,
+                          String drtStops, double drtPaxMaxWalkM,
+                          String chiGateForm, String depotLoading, String modularDispatch,
+                          String backgroundTraffic, boolean drtOff, boolean fixFreezeLinks,
+                          boolean rebalancingDepotZones, boolean drtEnforceRideCap,
+                          String parcelSubmitOrder) {
+        hagrid.lausitz.shareduse.ParcelAgentGenerator.SubmitOrder submitOrder =
+                hagrid.lausitz.shareduse.ParcelAgentGenerator.SubmitOrder.fromKey(parcelSubmitOrder);
+        if (submitOrder != hagrid.lausitz.shareduse.ParcelAgentGenerator.SubmitOrder.RANDOM) {
+            // The parser rejects the key elsewhere; this guards a programmatic config.
+            boolean sharedUse = HagridConfig.Scenario.tryParse(concept)
+                    .map(s -> s == HagridConfig.Scenario.DRT_SHAREDUSE).orElse(false);
+            if (!sharedUse || noParcels) {
+                throw new IllegalArgumentException("parcelSubmitOrder=" + submitOrder.key() + " acts on the parcel"
+                        + " agents of drt_sharedUse only, not on concept '" + concept + "'"
+                        + (sharedUse ? " with noParcels=true" : ""));
+            }
+        }
+        this.parcelSubmitOrder = submitOrder.key();
         if (drtEnforceRideCap) {
             // The parser rejects the key elsewhere; this guards a programmatic config.
             boolean drt = HagridConfig.Scenario.tryParse(concept).map(HagridConfig.Scenario::isDrt).orElse(false);
@@ -1717,6 +1777,11 @@ public class HAGRIDSimulationConfig {
      */
     public boolean isDrtEnforceRideCap() {
         return drtEnforceRideCap;
+    }
+
+    /** Key {@code parcelSubmitOrder}: {@code random} (default) or {@code sweep} (canonical spelling). */
+    public String getParcelSubmitOrder() {
+        return parcelSubmitOrder;
     }
 
     /** Key {@code fixFreezeLinks}: true = lengthen the QSim freeze links at network load; false (default). */

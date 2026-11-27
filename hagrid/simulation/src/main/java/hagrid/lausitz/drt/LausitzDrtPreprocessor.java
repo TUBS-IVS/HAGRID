@@ -381,7 +381,8 @@ public final class LausitzDrtPreprocessor {
             // drtStops=virtual: door access - the router uses exactly these links, so yard-gate stops are
             // shifted to a neighbour link instead of dropped (spec 4.7); door: as before the key
             ParcelAgentGenerator.Result r = ParcelAgentGenerator.generate(
-                    districts, area, drtNet, pop, 4711L, cfg.isVirtualStops());
+                    districts, area, drtNet, pop, 4711L, cfg.isVirtualStops(),
+                    ParcelAgentGenerator.SubmitOrder.fromKey(cfg.getParcelSubmitOrder()));
             LOG.info("SHAREDUSE: injected {} parcel-persons ({} parcels) into {}",
                     r.personsAdded(), r.parcels(), cfg.getPassengerPlansClipped());
             PopulationUtils.writePopulation(pop, cfg.getPassengerPlansClipped());

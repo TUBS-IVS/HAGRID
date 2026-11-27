@@ -62,6 +62,7 @@ public final class DrtInputsFingerprint {
     private static final String K_SEATS = "sharedUse.SEATS";
     private static final String K_PARCEL_SLOTS = "sharedUse.PARCEL_SLOTS";
     private static final String K_OPEN_DEPOTS = "openDepots";
+    private static final String K_PARCEL_SUBMIT_ORDER = "parcelSubmitOrder";
     private static final String K_INCOME_REFERENCE = "incomeReference";
     private static final String K_PT_BUS = "ptBus";
     private static final String K_REQUEST_OPEN = "drtRequestOpenS";
@@ -295,6 +296,14 @@ public final class DrtInputsFingerprint {
             TreeSet<String> depots = new TreeSet<>();
             cfg.getOpenDepots().forEach(d -> depots.add(d.trim().toLowerCase(Locale.ROOT)));
             m.put(K_OPEN_DEPOTS, depots.isEmpty() ? "all" : String.join(",", depots));
+            // parcelSubmitOrder (user decision 2026-11-27) sets the submit times in the prepared plans. Only
+            // sweep is recorded: with random the prepared plans are the ones before the key, so their
+            // fingerprints carry no new key and stay valid (no ARTIFACT_VERSION bump); a sweep/random mix of
+            // artifacts and run is a mismatch in either direction.
+            if (!cfg.getParcelSubmitOrder().equals(
+                    hagrid.lausitz.shareduse.ParcelAgentGenerator.SubmitOrder.RANDOM.key())) {
+                m.put(K_PARCEL_SUBMIT_ORDER, cfg.getParcelSubmitOrder());
+            }
         }
         // The LMD demand is hashed wherever the preprocessing actually consumes it (audit RUN-03):
         // 1c when parcels are injected, 1d always (its offline jsprit preprocessing runs
