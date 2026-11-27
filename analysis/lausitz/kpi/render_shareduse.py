@@ -308,7 +308,8 @@ def _insertion_tiles(k):
         idle = _kpi(k, "insertions_idle_vehicle_share")
         sub = ((_fmt_pct(idle) + " der Einfügungen auf ein Fahrzeug ohne Plan")
                if idle is not None else "")
-        t.append(_tile(_fmt_de(delay / 60.0, 1) + " min", "Fahrgast-Verzögerung je Paket", sub,
+        # seconds: the first real run has 5 s per parcel, which a tile in minutes showed as "0,1 min"
+        t.append(_tile(_fmt_de(delay, 1) + " s", "Fahrgast-Verzögerung je Paket", sub,
                        tip="insertion_pax_delay_s_per_parcel: Summe der Ankunftsverzögerungen, "
                            "die die Einfügungen den Fahrgästen einplanen, geteilt durch die "
                            "Pakete. Gezählt sind Fahrgäste an Bord und bereits eingeplante, "

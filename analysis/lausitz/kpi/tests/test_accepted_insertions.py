@@ -164,9 +164,17 @@ def test_two_tiles_say_what_a_parcel_costs_vehicle_and_passengers(tmp_path):
     html, _ = _tab(accepted_insertions.read(_run(tmp_path), "RUN"), KPIS)
     assert '<div class="v">2,5 min</div><div class="l">Fahrzeugzeit je Paket</div>' in html
     assert "0,4 h über 3 Einfügungen" in html
-    assert ('<div class="v">1,8 min</div><div class="l">Fahrgast-Verzögerung je Paket</div>'
+    assert ('<div class="v">108,1 s</div><div class="l">Fahrgast-Verzögerung je Paket</div>'
             in html)
     assert "33,3 % der Einfügungen auf ein Fahrzeug ohne Plan" in html
+
+
+def test_the_passenger_delay_tile_stays_readable_at_a_few_seconds(tmp_path):
+    # first real run (v2_L2rec_1c_f140): 5,05 s per parcel, which a tile in minutes showed as "0,1 min"
+    kpis = [(n, 5.04507 if n == "insertion_pax_delay_s_per_parcel" else v) for n, v in KPIS]
+    html, _ = _tab(accepted_insertions.read(_run(tmp_path), "RUN"), kpis)
+    assert ('<div class="v">5,0 s</div><div class="l">Fahrgast-Verzögerung je Paket</div>'
+            in html)
 
 
 def test_scatter_has_one_point_per_accepted_segment_in_minutes(tmp_path):
