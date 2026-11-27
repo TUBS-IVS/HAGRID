@@ -6249,7 +6249,7 @@ nur die Schranken-Größen (§2.106) und die Spreetal-Leerstunden (§2.105); War
 `trägt` (Definitionen, durch Tests belegt) · `vorläufig` (Befund Andocken: ein Mini-Lauf und der
 MATSim-Quelltext, Häufigkeit in echten Läufen ungemessen). Code 2026-11-26, Branch
 `dashboard-v2-fixes`: `AcceptedInsertionLog`, `RecordingRequestInsertionScheduler`,
-`ScheduleSnapshot`; verhaltensneutral (der Fahrplan wird nur gelesen). Noch kein Lauf mit der Datei.
+`ScheduleSnapshot`; verhaltensneutral (der Fahrplan wird nur gelesen; gemessen, siehe „Erster Lauf“).
 
 Datei `<prefix>.shareduse_accepted_insertions.csv`, letzte Iteration, eine Zeile je Segment, das
 der Dispatcher auf ein Fahrzeug nimmt. Geschrieben dort, wo die Einfügung in den Fahrplan kommt
@@ -6282,6 +6282,35 @@ der Dispatcher auf ein Fahrzeug nimmt. Geschrieben dort, wo die Einfügung in de
   verlängert das Beladen ihn nicht: Der Halt dauert im Mobsim 60 s. Größe im echten Lauf:
   Summe `vehicle_extra_s − vehicle_busy_until_shift_s` (Board-Kennzahl
   `insertion_estimate_gap_s_sum`). Für `depotLoading=additive` nicht geprüft.
+
+**Erster Lauf (2026-11-26):** `v2_L2rec_1c_f140` (Sim, 250 It., Spec = L2r, Commit `a257d5d`,
+Code-Fingerprint `76bb61e2…`; Versuch 2, Versuch 1 nativer Absturz it.32). Aufzeichnung it.250:
+
+| Größe | Wert |
+|---|---|
+| Zeilen / Segmente / Pakete | 956 / 956 / 6.045 (= zugestellt), 07:30–11:50 Uhr |
+| Fahrzeugzeit (`vehicle_busy_until_shift_s`) | 298,5 h; je Segment Mittel 1.124 s, Median 1.102 s; je Paket 177,8 s |
+| Einfügungen auf ein Fahrzeug ohne Halt voraus | 315 (32,9 %), dort 142,0 h |
+| Einfügungen mit Fahrgast im Fahrplan / mit Verzögerung > 0 | 242 (25,3 %) / 85 (8,9 %) |
+| Fahrgast-Begegnungen an Bord / eingeplant | 400 / 65 |
+| Verzögerung an Bord / eingeplant (davon spätere Abholung) | 3,94 h / 4,54 h (0,38 h); zusammen 8,47 h, je Paket 5,05 s |
+| je verzögernder Einfügung (Summe über ihre Fahrgäste) | Median 258 s, P90 801 s, Max 1.388 s |
+| andere Segmente im Fahrplan | 600 Begegnungen, 20,1 h |
+| χ-Wert der angenommenen Einfügungen (`vehicle_detour_s`) | Median 413 s, P90 740 s, Max 897 s (χ = 900) |
+| Schätzung − Fahrplan (`insertion_estimate_gap_s_sum`) | −3.541 s; gleich (≤ 1 s) in 907 Zeilen (94,9 %) |
+
+- **Andocken im echten Lauf vernachlässigbar:** Die Suche schätzt in 7 von 956 Einfügungen mehr,
+  als der Fahrplan wächst, zusammen 907 s. Gilt für `depotLoading=additive`.
+- Umgekehrt wächst der Fahrplan in 42 Einfügungen stärker als geschätzt (−4.456 s, Median −87 s),
+  davon −3.300 s auf Fahrzeugen ohne Halt voraus. Ursache nicht geprüft.
+- Die Segmente werden per Modellsetzung 07:30–10:00 Uhr eingereicht; 65 % der Fahrzeugzeit fällt
+  auf Einfügungen zwischen 08 und 10 Uhr (192,7 von 298,5 h).
+- **Verhaltensneutral, gemessen:** 3-It.-Smoke mit den Klassen von `7ba728f` (Stand vor der
+  Aufzeichnung) vor dem Sim-JAR im Klassenpfad (`v2_Spre_1c_f140`) gegen `v2_Srec_1c_f140`
+  (`a257d5d`, sonst gleich): `drt_customer_stats`, `drt_vehicle_stats`, `scorestats`, `modestats`
+  und `shareduse_channel_stats_iterations` in allen vier Iterationen gleich.
+- L2rec ist trotzdem nicht „L2r plus Datei“: Die beiden Läufe unterscheiden sich ab it.1 (§2.111).
+- Board: Kachel „Fahrgast-Verzögerung je Paket“ in Sekunden (`a8c4100`).
 
 ### 2.109 1d: Die Tourenzahl liegt an der harten Dauergrenze, nicht am Optimierer
 
@@ -6376,6 +6405,57 @@ lauta 4 / 4 / 4 / 3, elsterheide 2 / 2 / 2 / 2, spreetal 2 / 1 / 1 / 1.
   1d-Lauf folgen nach Abschluss von v2 mit den Kalibrierungsläufen.
 - Die Probe lief über System-Properties (`-Dhagrid.jsprit.foldCeilingS`, Commit `56d3d69`); die
   gibt es seit der Umstellung auf die Schlüssel nicht mehr.
+
+### 2.111 Gleicher Seed, anderer Lauf seit `e208556` (frühes Lesen der Hintergrund-Tabelle)
+
+`trägt` (Ursache, durch Smokes belegt) · `vorläufig` (Mechanismus, Größe bei 250 It. aus einem
+Paar) · 2026-11-27. Anlass: `v2_L2rec_1c_f140` (§2.108) weicht bei gleicher Spec und gleichem
+Seed ab it.1 von L2r ab; `output_config.xml` beider Läufe ist bis auf den Tag gleich.
+
+**Ursache:** `HAGRIDSimulationConfig.backgroundTrafficContentProblems` (`e208556`, Abschlussprüfung
+C3, „fail early“) ruft bei der Eingabeprüfung `BackgroundTraffic.profileMaxLinkTimes`. Das ist
+dateiseitig ein reiner Lesezugriff, legt aber über `Id.createLinkId` alle Link-Ids der Tabelle
+an, bevor das Netz geladen ist. Vermuteter Mechanismus (nicht einzeln nachgewiesen): MATSim
+vergibt den Id-Index in Erzeugungsreihenfolge, `Id.hashCode()` ist dieser Index; damit ändern sich
+Iterationsreihenfolgen und Gleichstände. it.0 bleibt gleich, ab it.1 nicht mehr.
+
+**Beleg** (1c, 3 It., Spec des Smokes `v2_Srec_1c_f140`, Seed 1337, alle auf dem Sim; verglichen
+`drt_customer_stats`, `drt_vehicle_stats`, `scorestats`, `modestats`,
+`shareduse_channel_stats_iterations` je Iteration):
+
+| Paar | Unterschied im Code | Ergebnis |
+|---|---|---|
+| `S4` (`ecb54ae`) gegen `HS` (`0f2f61a`) | Hygiene-Welle | gleich |
+| L2r Versuch 1 gegen L2r; L2rec Versuch 1 gegen L2rec | keiner (selbes JAR) | gleich (62 bzw. 32 It.) |
+| `HS` gegen `Srec` (`a257d5d`) | `e208556`, `ccc6c17`, Kommentare, Aufzeichnung | verschieden ab it.1 |
+| `Spre` (Klassen `7ba728f`) gegen `Srec` | nur die Aufzeichnung | gleich |
+| `Spre2` (Klassen `7ba728f` ohne die eine Zeile `profileMaxLinkTimes(dir)`) gegen `HS` | `ccc6c17`, Kommentare, Pfadauflösung | gleich |
+| `Spre2` gegen `Srec` | die eine Zeile (+ Aufzeichnung) | verschieden ab it.1 |
+
+`Spre`/`Spre2`: Projektklassen als dünnes JAR vor dem Sim-JAR (`FE68E981…`) im Klassenpfad; die
+Abhängigkeiten im alten (`6BC02594…`, Stand `0f2f61a`) und neuen Sim-JAR sind CRC-gleich,
+nur `hagrid/`-Klassen unterscheiden sich.
+
+**Größe bei 250 It. (L2rec − L2r, ein Paar):**
+
+| Kennzahl | Basis | L2r | L2rec | Δ | z (Boden §2.107) |
+|---|---|---|---|---|---|
+| Fahrgast-DRT-Fahrten | Plateau | 4.821,7 | 4.962,0 | +140,3 (+2,9 %) | 1,5 |
+| DRT-Fz-km | Plateau | 34.397,0 | 35.015,7 | +618,7 (+1,8 %) | 1,4 |
+| Fahrgast-DRT-Fahrten | it.250 | 4.841 | 4.951 | +110 (+2,3 %) | – |
+| DRT-Fz-km | it.250 | 34.190,0 | 34.966,7 | +776,7 (+2,3 %) | – |
+| Wartezeit Mittel (Fahrgäste) | it.250 | 513,5 s | 515,8 s | +2,3 s | – |
+| Pakete zugestellt | it.250 | 6.045 | 6.045 | 0 | – |
+
+- Die Abweichung hat die Größe eines Seed-Wechsels (z 1,4–1,5 auf geborgtem Boden; √2 · sd5 aus
+  den z-Werten in §2.107 zurückgerechnet: 95,2 Fahrten, 432,9 km).
+- **Folge:** Läufe mit Hintergrundverkehr und Betriebsfenster ab `e208556` (also `master`
+  `7ba728f`) sind mit L1r–L3r (JAR `78a6bcf4…`) nicht mehr bei gleichem Seed vergleichbar;
+  Differenzen zwischen beiden Ständen nur gegen den Seed-Boden lesen. Baseline und 1d sind nicht
+  gemessen; die Zeile läuft dort ebenso.
+- Keiner der beiden Stände ist der richtige; es sind zwei gleich gültige Reihenfolgen.
+- Nicht behoben (Entscheidung offen): Prüfung ohne `Id`-Erzeugung oder nach dem Netzladen würde
+  den Stand von L1r–L3r wiederherstellen; Nachweis über denselben Smoke (muss `HS` gleichen).
 
 ## 3 · Zurückgezogene Befunde
 
