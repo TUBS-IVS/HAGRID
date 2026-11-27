@@ -796,4 +796,35 @@ public final class DrtConfigComposer {
                 + " (parcels not capped)");
         return true;
     }
+
+    /**
+     * System property: {@code true} keeps MATSim's native detour path search (comparison runs). Not a runner
+     * key, because the sparse search changes no result ({@link SparsePathSearchModule}).
+     */
+    public static final String NATIVE_PATH_SEARCH_PROPERTY = "hagrid.drt.nativePathSearch";
+
+    /**
+     * Every arm: adds one {@link SparsePathSearchModule} per DRT mode with the extensive insertion search, unless
+     * {@value #NATIVE_PATH_SEARCH_PROPERTY}{@code =true}. The module overrides one QSim key only, so its position
+     * among the overriding modules does not matter.
+     *
+     * @return the number of modules added
+     */
+    public static int installSparsePathSearch(Config config,
+            java.util.function.Consumer<org.matsim.core.controler.AbstractModule> addOverridingModule) {
+        if (Boolean.parseBoolean(System.getProperty(NATIVE_PATH_SEARCH_PROPERTY, "false").trim())) {
+            LOG.warn("-D{}=true: native detour path search (slower, same results)", NATIVE_PATH_SEARCH_PROPERTY);
+            return 0;
+        }
+        int added = 0;
+        for (DrtConfigGroup drt : MultiModeDrtConfigGroup.get(config).getModalElements()) {
+            if (drt.getDrtInsertionSearchParams()
+                    instanceof org.matsim.contrib.drt.optimizer.insertion.extensive.ExtensiveInsertionSearchParams) {
+                addOverridingModule.accept(new SparsePathSearchModule(drt));
+                added++;
+            }
+        }
+        LOG.info("sparse-reset detour path search on {} DRT mode(s)", added);
+        return added;
+    }
 }

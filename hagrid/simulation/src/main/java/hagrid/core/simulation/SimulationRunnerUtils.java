@@ -239,6 +239,20 @@ public final class SimulationRunnerUtils {
         hagrid.lausitz.drt.DrtConfigComposer.installRideCap(config, addOverridingModule, cfg.isDrtEnforceRideCap());
     }
 
+    /**
+     * Every DRT arm with a fleet, no runner key: the sparse-reset detour path search
+     * ({@code hagrid.lausitz.drt.SparsePathSearchModule}, same results as MATSim's native search) unless the
+     * system property {@code hagrid.drt.nativePathSearch=true} asks for the native one. Which of the two the run
+     * uses is recorded in {@code cfg} for {@code run_metadata.json} ({@code drt_path_search}). A seam of its own,
+     * apart from {@link #installPassengerSwitchModules}: that one adds nothing without keys.
+     */
+    static void installPathSearch(org.matsim.core.config.Config config,
+            java.util.function.Consumer<org.matsim.core.controler.AbstractModule> addOverridingModule,
+            HAGRIDSimulationConfig cfg) {
+        int modes = hagrid.lausitz.drt.DrtConfigComposer.installSparsePathSearch(config, addOverridingModule);
+        cfg.setDrtPathSearch(modes > 0 ? "sparse" : "native");
+    }
+
     /** As the 5-arg seam with the operating window off ({@code drtLastPickup} default). */
     static void installPassengerSwitchModules(org.matsim.core.config.Config config,
             java.util.function.Consumer<org.matsim.core.controler.AbstractModule> addOverridingModule,
@@ -953,6 +967,7 @@ public final class SimulationRunnerUtils {
                     hagrid.lausitz.drt.fare.DrtFareSettings.of(cfg), window, cfg.isRebalancingDepotZones());
             installPassengerSwitchModules(controler.getConfig(), controler::addOverridingModule, cfg, sharedUse,
                     window);
+            installPathSearch(controler.getConfig(), controler::addOverridingModule, cfg);
             hagrid.lausitz.simulation.SimEndRecorder simEnd =
                     hagrid.lausitz.simulation.SimEndRecorder.install(controler);
             if (carrierModules) {

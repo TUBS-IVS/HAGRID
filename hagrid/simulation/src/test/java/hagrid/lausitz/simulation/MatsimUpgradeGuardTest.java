@@ -64,4 +64,51 @@ class MatsimUpgradeGuardTest {
         assertThat(text).contains("RejectSoftConstraintViolations").contains("DiscourageSoftConstraintViolations")
                 .contains("rejectRequestIfMaxWaitOrTravelTimeViolated");
     }
+
+    /**
+     * The sparse-reset detour path search (user decision 2026-11-27) mirrors these class files of matsim / dvrp /
+     * drt 2025.0 statement by statement: {@code SparseResetLeastCostPathTree} the search tree,
+     * {@code SparseResetOneToManyPathSearch} the one-to-many search and its calculator,
+     * {@code SparseDetourPathCalculator} the detour path calculator, {@code SparseDetourPathSearchQSimModule} the
+     * native provider (the anonymous class {@code ExtensiveInsertionSearchQSimModule$1}).
+     */
+    private static final String[][] SPARSE_PATH_SEARCH_PINS = {
+            {"org.matsim.core.router.speedy.LeastCostPathTree",
+                    "8d721e34da5b9ec0ac37fde5d6332567e5e1262f6fa03c20107ceca4a818a390"},
+            {"org.matsim.contrib.dvrp.path.OneToManyPathSearch",
+                    "d1b38345888fe77f4f6e3daf4b8509fe94e2f924e29d4c0f77ebd58835f7fe42"},
+            {"org.matsim.contrib.dvrp.path.OneToManyPathCalculator",
+                    "aa82817e8ffd1af2e1c926a03c9dc50ed9ce044006c5758c943ce0ec34a7168b"},
+            {"org.matsim.contrib.drt.optimizer.insertion.extensive.MultiInsertionDetourPathCalculator",
+                    "fc2841f707b0b203286d5ef99f268a9fe6fafdae89121cd39eadbb5cb9fa7bd0"},
+            {"org.matsim.contrib.drt.optimizer.insertion.extensive.ExtensiveInsertionSearchQSimModule$1",
+                    "fdbaca940993dc45f3c494939e28f9b14f75200ff33a93d8fa15c69782d36c4b"},
+    };
+
+    @Test
+    @DisplayName("the classes the sparse-reset detour path search mirrors are the 2025.0 ones")
+    void sparsePathSearchMirrorsThePinnedClasses() throws Exception {
+        for (String[] pin : SPARSE_PATH_SEARCH_PINS) {
+            Class<?> type = Class.forName(pin[0]);
+            byte[] bytes;
+            try (InputStream in = type.getResourceAsStream(pin[0].substring(pin[0].lastIndexOf('.') + 1) + ".class")) {
+                assertThat(in).as(pin[0]).isNotNull();
+                bytes = in.readAllBytes();
+            }
+            assertThat(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)))
+                    .as(pin[0] + " changed (MATSim upgrade?): compare it with its HAGRID counterpart"
+                            + " (SparseResetLeastCostPathTree, SparseResetOneToManyPathSearch,"
+                            + " SparseDetourPathCalculator, SparseDetourPathSearchQSimModule), adjust the"
+                            + " counterpart, re-run the equivalence tests, then update the pin")
+                    .isEqualTo(pin[1]);
+        }
+        // positive control that the pinned provider is the one binding the detour path calculator
+        byte[] provider;
+        try (InputStream in = Class.forName(SPARSE_PATH_SEARCH_PINS[4][0])
+                .getResourceAsStream("ExtensiveInsertionSearchQSimModule$1.class")) {
+            provider = in.readAllBytes();
+        }
+        assertThat(new String(provider, java.nio.charset.StandardCharsets.ISO_8859_1))
+                .contains("MultiInsertionDetourPathCalculator").contains("TravelDisutilityFactory");
+    }
 }

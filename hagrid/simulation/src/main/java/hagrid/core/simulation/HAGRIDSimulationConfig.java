@@ -256,6 +256,9 @@ public class HAGRIDSimulationConfig {
      */
     private final boolean drtEnforceRideCap;
 
+    /** Run-time fact, not a key: see {@link #getDrtPathSearch()}. */
+    private String drtPathSearch;
+
     /**
      * Key {@code parcelSubmitOrder} (user decision 2026-11-27), drt_sharedUse with parcel agents only: which parcel
      * sub-load gets which submit time inside the submit window
@@ -1888,6 +1891,20 @@ public class HAGRIDSimulationConfig {
     /** Records the bound and reserve the runner resolved from the inputs fingerprint (window on only). */
     public void setServiceWindowBounds(hagrid.lausitz.drt.ServiceWindow.Bounds bounds) {
         this.serviceWindowBounds = bounds;
+    }
+
+    /**
+     * @return {@code sparse} or {@code native}: the detour path search of the DRT insertion search this run
+     *         installed ({@code SimulationRunnerUtils.installPathSearch}); null before the run installs its DRT
+     *         modules and on runs without a DRT fleet. Not a key: both searches yield the same results.
+     */
+    public String getDrtPathSearch() {
+        return drtPathSearch;
+    }
+
+    /** Records which detour path search the runner installed ({@code sparse} / {@code native}). */
+    public void setDrtPathSearch(String drtPathSearch) {
+        this.drtPathSearch = drtPathSearch;
     }
 
     /**

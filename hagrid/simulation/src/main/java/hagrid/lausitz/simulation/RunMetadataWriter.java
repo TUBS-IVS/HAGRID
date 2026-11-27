@@ -138,6 +138,10 @@ public final class RunMetadataWriter {
         // Ride-time cap for passengers already in the schedule (task DC): true/false on a DRT run with a fleet, null
         // elsewhere (LMD baseline, Hannover, drtOff)
         m.put("drt_enforce_ride_cap", drt ? cfg.isDrtEnforceRideCap() : null);
+        // Detour path search of the DRT insertion search: sparse (default) or native (system property
+        // hagrid.drt.nativePathSearch=true); same results, recorded for run-time comparisons. null without a
+        // DRT fleet and when written before the run installed its modules
+        m.put("drt_path_search", cfg.getDrtPathSearch());
         m.put("drt_with_freight", cfg.isDrtWithFreight());
         // I2/M5: chiThreshold/noParcels define the DRT_SHAREDUSE sweep point but are NOT part
         // of the runId — persisting them here is the only machine-readable binding between a
