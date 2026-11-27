@@ -6408,8 +6408,8 @@ lauta 4 / 4 / 4 / 3, elsterheide 2 / 2 / 2 / 2, spreetal 2 / 1 / 1 / 1.
 
 ### 2.111 Gleicher Seed, anderer Lauf seit `e208556` (frühes Lesen der Hintergrund-Tabelle)
 
-`trägt` (Ursache, durch Smokes belegt) · `vorläufig` (Mechanismus, Größe bei 250 It. aus einem
-Paar) · 2026-11-27. Anlass: `v2_L2rec_1c_f140` (§2.108) weicht bei gleicher Spec und gleichem
+`trägt` (Ursache und Fix, durch Smokes belegt) · `vorläufig` (Mechanismus, Größe bei 250 It. aus
+einem Paar) · 2026-11-27. Anlass: `v2_L2rec_1c_f140` (§2.108) weicht bei gleicher Spec und gleichem
 Seed ab it.1 von L2r ab; `output_config.xml` beider Läufe ist bis auf den Tag gleich.
 
 **Ursache:** `HAGRIDSimulationConfig.backgroundTrafficContentProblems` (`e208556`, Abschlussprüfung
@@ -6431,6 +6431,7 @@ Iterationsreihenfolgen und Gleichstände. it.0 bleibt gleich, ab it.1 nicht mehr
 | `Spre` (Klassen `7ba728f`) gegen `Srec` | nur die Aufzeichnung | gleich |
 | `Spre2` (Klassen `7ba728f` ohne die eine Zeile `profileMaxLinkTimes(dir)`) gegen `HS` | `ccc6c17`, Kommentare, Pfadauflösung | gleich |
 | `Spre2` gegen `Srec` | die eine Zeile (+ Aufzeichnung) | verschieden ab it.1 |
+| `Sfix` (Branch-Stand mit Fix) gegen `HS` | alles seit `0f2f61a`, Prüfung ohne `Id`-Erzeugung | gleich |
 
 `Spre`/`Spre2`: Projektklassen als dünnes JAR vor dem Sim-JAR (`FE68E981…`) im Klassenpfad; die
 Abhängigkeiten im alten (`6BC02594…`, Stand `0f2f61a`) und neuen Sim-JAR sind CRC-gleich,
@@ -6449,13 +6450,23 @@ nur `hagrid/`-Klassen unterscheiden sich.
 
 - Die Abweichung hat die Größe eines Seed-Wechsels (z 1,4–1,5 auf geborgtem Boden; √2 · sd5 aus
   den z-Werten in §2.107 zurückgerechnet: 95,2 Fahrten, 432,9 km).
-- **Folge:** Läufe mit Hintergrundverkehr und Betriebsfenster ab `e208556` (also `master`
-  `7ba728f`) sind mit L1r–L3r (JAR `78a6bcf4…`) nicht mehr bei gleichem Seed vergleichbar;
+- **Folge:** Läufe mit Hintergrundverkehr und Betriebsfenster ab `e208556` bis zum Fix (also
+  `master` `7ba728f`) sind mit L1r–L3r (JAR `78a6bcf4…`) nicht bei gleichem Seed vergleichbar;
   Differenzen zwischen beiden Ständen nur gegen den Seed-Boden lesen. Baseline und 1d sind nicht
   gemessen; die Zeile läuft dort ebenso.
 - Keiner der beiden Stände ist der richtige; es sind zwei gleich gültige Reihenfolgen.
-- Nicht behoben (Entscheidung offen): Prüfung ohne `Id`-Erzeugung oder nach dem Netzladen würde
-  den Stand von L1r–L3r wiederherstellen; Nachweis über denselben Smoke (muss `HS` gleichen).
+- **Behoben (User 2026-11-27: „Entschärfen“), Branch `dashboard-v2-fixes`:** Die Eingabeprüfung ruft
+  `BackgroundTraffic.checkProfileTables`; das liest beide Tabellen mit denselben Prüfungen als Text
+  und legt keine `Id` an. `profileMaxLinkTimes` (der Leser des Laufs) liefert dasselbe wie vorher.
+  Test `BackgroundTrafficTest.validationCreatesNoLinkIds` (`Id.getNumberOfIds(Link.class)` vor und
+  nach der Prüfung, mit Link-Namen, die sonst niemand anlegt; fünf Mutationsproben rot).
+- **Nachweis:** Smoke `v2_Sfix_1c_f140` (Klassen des Branch-Stands mit Fix, Aufzeichnung und
+  Falt-Schlüsseln) gleicht `HS` in allen fünf Statistikdateien über alle vier Iterationen und
+  schreibt die Aufzeichnungsdatei. Der Branch-Stand reproduziert damit den Stand von L1r–L3r;
+  für Baseline und 1d ist das nicht eigens gemessen (dieselbe Prüfung, derselbe Fix).
+- **Betroffen bleiben** nur Läufe mit einem JAR zwischen `e208556` und dem Fix, mit
+  Hintergrundverkehr und Betriebsfenster: `v2_L2rec_1c_f140` (§2.108) und alles, was sonst von
+  `master` `7ba728f` gebaut lief.
 
 ## 3 · Zurückgezogene Befunde
 
