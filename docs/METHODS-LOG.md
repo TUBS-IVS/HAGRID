@@ -6476,6 +6476,9 @@ nur `hagrid/`-Klassen unterscheiden sich.
   Falt-Schlüsseln) gleicht `HS` in allen fünf Statistikdateien über alle vier Iterationen und
   schreibt die Aufzeichnungsdatei. Der Branch-Stand reproduziert damit den Stand von L1r–L3r;
   für Baseline und 1d ist das nicht eigens gemessen (dieselbe Prüfung, derselbe Fix).
+- **Nachweis am ausgelieferten JAR (2026-11-27):** `master` `525aa68`, auf dem Sim gebaut (JAR
+  `AD737051…`, Code-Fingerprint `edbabb32…`): Smoke `v2_Smaster_1c_f140` gleicht `HS` ebenfalls in
+  allen fünf Statistikdateien über alle vier Iterationen.
 - **Betroffen bleiben** nur Läufe mit einem JAR zwischen `e208556` und dem Fix, mit
   Hintergrundverkehr und Betriebsfenster: `v2_L2rec_1c_f140` (§2.108) und alles, was sonst von
   `master` `7ba728f` gebaut lief.
