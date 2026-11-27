@@ -6301,8 +6301,13 @@ Code-Fingerprint `76bb61e2…`; Versuch 2, Versuch 1 nativer Absturz it.32). Auf
 
 - **Andocken im echten Lauf vernachlässigbar:** Die Suche schätzt in 7 von 956 Einfügungen mehr,
   als der Fahrplan wächst, zusammen 907 s. Gilt für `depotLoading=additive`.
-- Umgekehrt wächst der Fahrplan in 42 Einfügungen stärker als geschätzt (−4.456 s, Median −87 s),
-  davon −3.300 s auf Fahrzeugen ohne Halt voraus. Ursache nicht geprüft.
+- Umgekehrt wächst der Fahrplan in 42 Einfügungen stärker als geschätzt (−4.456 s, Median −87 s):
+  23 auf Fahrzeugen ohne Halt voraus (−3.309 s), 19 mit Halt voraus (−1.147 s). Wahrscheinliche
+  Ursache der ersten Gruppe (Review 2026-11-27, aus dem Code, nicht an den Zeilen geprüft): Für
+  ein Fahrzeug ohne Halt zählt die Aufzeichnung ab dem Einfügezeitpunkt, die Suche ab dem
+  Startpunkt des Fahrzeugs; fährt es gerade (Rebalancing), ist das das Ende des laufenden Links,
+  und die Differenz ist der Rest dieses Links. Für die 19 Zeilen mit Halt voraus gibt es keine
+  Erklärung.
 - Die Segmente werden per Modellsetzung 07:30–10:00 Uhr eingereicht; 65 % der Fahrzeugzeit fällt
   auf Einfügungen zwischen 08 und 10 Uhr (192,7 von 298,5 h).
 - **Verhaltensneutral, gemessen:** 3-It.-Smoke mit den Klassen von `7ba728f` (Stand vor der
@@ -6405,6 +6410,13 @@ lauta 4 / 4 / 4 / 3, elsterheide 2 / 2 / 2 / 2, spreetal 2 / 1 / 1 / 1.
   1d-Lauf folgen nach Abschluss von v2 mit den Kalibrierungsläufen.
 - Die Probe lief über System-Properties (`-Dhagrid.jsprit.foldCeilingS`, Commit `56d3d69`); die
   gibt es seit der Umstellung auf die Schlüssel nicht mehr.
+- **Nach dem Review (2026-11-27):** Falten, das verlangt ist, aber nicht laufen kann (mehr als ein
+  Fahrzeug je Carrier, Fahrzeugtyp ohne Fixkosten), bricht ab, statt den Plan still ungefaltet zu
+  lassen: Metadaten und Cache-Schlüssel würden sonst „gefaltet“ sagen. Ein gefalteter Plan wird
+  nur angenommen, wenn seine längste Tour die Obergrenze einhält (zusätzlich zu jsprits eigener
+  Schranke). Ein Depot, dessen normaler Plan schon Stopps offen lässt, wird nie gefaltet. Der
+  Weg der Schlüssel vom Lauf zur Tourenplanung hat jetzt einen Test
+  (`SimulationRunnerUtils.modularInputs`).
 
 ### 2.111 Gleicher Seed, anderer Lauf seit `e208556` (frühes Lesen der Hintergrund-Tabelle)
 
@@ -6484,6 +6496,7 @@ Iteration (Events, `output_drt_legs`, `run_metadata.json`), ohne Seed-Boden (§2
 | `parcel_depot_wait_*` | Wartezeit eines Paket-Segments am Depot, Einreichung bis Abholung (1c) | – |
 | `tour_duration_target_s`, `tour_fold_ceiling_s` | Tourregel des 1d-Plans aus `run_metadata.json` (§2.110); Kachel „Tourdauer im Plan“ | – |
 | `insertion_*` | Aufzeichnung je angenommener Paket-Einfügung (1c), §2.108 | dort |
+| `modular_tour_hours_gap_h` (meta) | nur wenn ungleich 0: Summe der Dauern der abgeschlossenen Touren (Events) minus `freight_vehicle_hours` (`modular_tour_stats.csv`). Beides zählt dieselben Touren; eine Lücke heißt, dass Events und Statistikdatei nicht zum selben Tag gehören. Sichtbarer Hinweis im Kapsel-Tausch-Tab | L3r, v1 `d1d_f130_d30_th02`: keine Zeile (169,803 / 178,309 h auf beiden Wegen) |
 
 - **Erster Schnitt des Fracht-Anteils war falsch:** nach den Stundenkategorien des Bedienprofils
   gezählt ergab 1c 4,9 % statt 5,8 %, weil dort die Anfahrt zu einem Fahrgast mit Paket an Bord
@@ -6492,6 +6505,15 @@ Iteration (Events, `output_drt_legs`, `run_metadata.json`), ohne Seed-Boden (§2
   Kapsel, geschnitten an „Kapsel an Bord“ und „letzter Stopp bedient“ (Abschnitte wie in der
   Tourtabelle); Stopps auf der Mitte ihres Links. Gegenprobe v1 `d1d_f130_d30_th02`: 54 Touren,
   892 von 892 Stopps gezeichnet.
+- **Fracht-km auf kurzen Läufen (Review 2026-11-27):** Die Skalierung auf die DRT-km nimmt den
+  Wert der letzten Iteration: den Zwilling `drt_vehicle_km_final_iteration`, oder bei Läufen, die
+  das Plateaufenster nie erreichen (Smokes, 150 Iterationen), `drt_vehicle_km` selbst. Vorher
+  fielen solche Läufe still auf unskalierte Event-km zurück (~2 % niedriger).
+- **Laufübersicht (Review 2026-11-27):** Läufe, deren `kpis_long.csv` noch keine Basis-Spalten
+  hat, tragen die Marke „KPI alt“; gemischt mit aktuellen gibt es eine Warnung. Ein Lauf, der auf
+  der Basis „letzte Iteration“ keinen Wert hat, wird unter dem Diagramm genannt statt still zu fehlen.
+- **Neubau ändert keine alten Werte:** L2r mit dem Branch-Code auf dem Sim neu gebaut: 267 von 267
+  bisherigen Zeilen wertgleich, 32 neue, keine entfällt.
 - **Konfigurations-Abgleich:** Der Ort des Klons wird am repo-internen Verzeichnis
   (`hagrid/simulation`, `parcel-demand-2-matsim-pipeline`) erkannt, nicht mehr nur am Namen
   `HAGRID`; L2r gegen L2rec: 307 Parameterpfade, 0 Unterschiede.
