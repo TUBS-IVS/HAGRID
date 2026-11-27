@@ -6242,6 +6242,115 @@ schwach, der ÖV-Boden (v1-Anteil 0,5 %) nicht repräsentativ.
 nur die Schranken-Größen (§2.106) und die Spreetal-Leerstunden (§2.105); Wartezeit, Nachfrage,
 χ-Anstieg, Anfahrt-Plus in 1d und Morgenreserve sind konfundiert.
 
+### 2.111 Kurztests an L1r–L3r: Paket-Wiederholungsschleife und Zusage-Treue
+
+`trägt` (letzte Iteration, ein Seed je Arm) · 2026-11-26 · ohne neuen Lauf, aus den Ausgaben von
+L1r/L2r/L3r (§2.107). Skript `analysis/lausitz/kurztests/kt_retry_promise.py`. Nummern 2.108–2.110
+sind auf dem Branch `dashboard-v2-fixes` vergeben.
+
+- **Wiederholungsschleife 1c (L2r):** kein Laufzeithebel.
+
+| Größe | Wert |
+|---|---|
+| Paketsegmente / Pakete | 956 / 6.045 |
+| beim ersten Angebot eingeplant | 747 (78,1 %) |
+| Wiederholungen (aus der Wartezeit abgeleitet, Raster 300 s) | 1.790 = 23,6 % der Einfügesuchen |
+| davon mit Wegesuche (obere Schranke) | ≤ 364 = ≤ 6,1 % der Wegesuch-Runden |
+| Pakete je Segment: erstes Angebot / wiederholt | 4,8 / 11,9 (41 % der Pakete) |
+| Anteil wiederholter Segmente nach Abgabezeit | 5 % (07:30) → 33 % (09:30) |
+
+  Die Wiederholungen scheitern fast immer schon im Vorfilter. Die Schleife sendet kein Event; die
+  Versuchszahl ist aus der Zeit bis zur Einplanung abgeleitet (Kontrolle: Rest modulo 300 s am
+  Rasterversatz).
+- **Zusage-Treue (Fahrgäste):** Die Reisezeitschätzung des Dispatchers ist unter Hintergrundverkehr
+  nicht merklich zu optimistisch.
+
+| Größe | Spanne über L1r / L2r / L3r |
+|---|---|
+| Abholung nach `latestDepartureTime` | 0,25–0,33 % der Fahrten |
+| Ankunft nach `latestArrivalTime` | 0,52–0,65 % |
+| größte Überschreitung | 42–74 s |
+| Abholung > 60 s später als bei Einplanung geschätzt | 11,3–11,5 % |
+| dto. > 300 s | ~2 % |
+
+  Gilt für f120–f140; bei knappen Flotten neu zu messen.
+
+### 2.112 1c: Einreich-Reihenfolge der Paketsegmente (`parcelSubmitOrder`)
+
+`trägt` (Richtung) · `vorläufig` (Größe: 12 kalte Iterationen, zwei Seeds) · 2026-11-27 · Schalter
+`parcelSubmitOrder=sweep` (Code-Default `random` = Stand vor dem Schlüssel), Commit `6b6f0d8`.
+**User 2026-11-27: `sweep` ist Teil der v2-Grundkonfiguration von 1c.** L2r lief mit `random` und
+bleibt so reproduzierbar.
+
+- **Mechanik:** Die Abgabezeit je Segment war gleichverteilt zufällig in 07:30–10:00. Mit `sweep`
+  werden die Segmente je Depot nach dem Winkel ihres Ziels um das Depot geordnet und gleichmäßig
+  über dasselbe Fenster verteilt. Die Randverteilung der Abgabezeiten bleibt, nur die Zuordnung
+  ändert sich; Personen, Lasten und Zufallszüge bleiben gleich. Der Schlüssel wirkt im
+  Vorbereitungsschritt: `sweep` steht im Eingaben-Fingerprint (`random` schreibt keinen neuen
+  Schlüssel, alte Fingerprints bleiben gültig) und in `run_metadata.json` (`parcel_submit_order`).
+- **Kurztest:** L2r-Spec, 12 kalte Iterationen, Sim-PC, hintereinander; Mittel der Iterationen 8–12,
+  Fahrgäste und Pakete getrennt aus den Leg-Tabellen. Differenz zur Referenz desselben Seeds:
+
+| Kennzahl | Referenz s1337 / s1338 | Seed-Spanne | `sweep` s1337 / s1338 | Segmentgrenze 8 s1337 / s1338 |
+|---|---|---|---|---|
+| Fahrgast-Wartezeit, Mittel [s] | 448,5 / 444,6 | 3,9 | −3,5 / +0,6 | +35,9 / +28,8 |
+| Fahrgast-Wartezeit, p95 [s] | 1.117 / 1.119 | 1,9 | −1,5 / +1,4 | +20,7 / +15,9 |
+| Flotten-km | 25.879 / 26.012 | 132 | −363 / −506 | +1.011 / +576 |
+| Paket-Wartezeit am Depot [s] | 1.151 / 1.124 | 27 | −38 / −31 | +779 / +874 |
+| Ablehnungen (alle Anfragen) | 25,6 / 22,2 | 3,4 | +0,8 / +3,0 | +8,0 / +7,0 |
+
+- **Lesart:** `sweep` senkt die Flotten-km um rund 1,5 % (in 25 von 26 Iterationen unter der
+  Referenz, einmal gleich), die Fahrgäste merken nichts. Die Größenordnung entspricht dem
+  1c-Paareffekt aus L1r/L2r (≈ 0, §2.107); am Plateau zu bestätigen mit dem nächsten 1c-Lauf.
+- **Verworfen:** Segmente auf höchstens 8 statt 20 Pakete begrenzen (aus 956 werden 1.265
+  Segmente, mehr Depotanfahrten); in jeder Kennzahl schlechter, der Schalter ist entfernt.
+- **Kontrollen:** Wiederholung mit gleichem Seed bytegleich; alle Arme stellen 6.045 von 6.045
+  Paketen zu. Neuer JAR mit `sweep` gegen den Kurztest-Arm (alter JAR, Testschalter): alle 13
+  Iterations-Leg-Tabellen bytegleich; ohne Schlüssel gegen die Referenz ebenso.
+- **Grenzen:** kein Plateau (Fahrgast-Fahrten fallen in It. 11–12 in allen Armen); zwei Seeds sind
+  ein Sieb, kein Test; Anteil „beim ersten Angebot eingeplant“ nicht ausgewertet.
+- Auswertung `analysis/lausitz/kurztests/kt_order_eval.py`, Ausgabe und Schlangen-Log in
+  `analysis/lausitz/kurztests/results/`.
+
+### 2.113 Laufzeit: Wegesuche der DRT-Einfügung ohne netzweites Rücksetzen
+
+`trägt` · 2026-11-27 · Commit `d67efe1`, in jedem DRT-Arm aktiv, kein Schlüssel (ergebnisgleich).
+`-Dhagrid.drt.nativePathSearch=true` hält die native Suche für Vergleichsläufe;
+`run_metadata.json` `drt_path_search` = `sparse` / `native`.
+
+- **Befund:** Ein `SpeedyGraph` ist über die globalen Id-Zähler dimensioniert, nicht über das Netz,
+  aus dem er gebaut wird: 264.184 Knoten- und 474.453 Link-Plätze bei einem DRT-Netz von 1.315
+  Knoten. Je Wegesuche der Einfügung (vier je Anfrage) legte MATSim (drt/dvrp/matsim 2025.0) eine
+  `IdMap` über alle Link-Ids für eine Handvoll Ziel-Links an und setzte den Suchbaum über alle
+  Plätze zurück. Flight Recorder, v2, 12 Iterationen: `IdMap$DataIterator.findNext` 17,8 % +
+  `Arrays.fill` 19,1 % = 36,9 % aller Stichproben.
+- **Umsetzung:** HAGRID-Klassen in den MATSim-Paketen (die nativen sind package-private),
+  Anweisung für Anweisung gespiegelt: `SparseResetLeastCostPathTree` setzt nur zurück, was die
+  letzte Suche berührt hat; `SparseDetourPathCalculator` liefert die Ziel-Links in der nativen
+  Reihenfolge aus einer kleinen Tabelle. Kein MATSim-Fork, MATSim-Version unverändert. Bei
+  Abbiegeverboten im DRT-Netz fällt die Suche auf die native zurück.
+- **Nachweis gleicher Ergebnisse:** Suchbaum (alle Felder und beide Pfad-Iteratoren) über 600
+  Suchen, Wegdaten über 400 Suchen gegen die nativen Klassen; QSim-Lauf je Arm (Baseline, 1c, 1d)
+  mit denselben Ereignissen; vier Mutationsproben schlagen an; `MatsimUpgradeGuardTest` hält die
+  fünf gespiegelten Klassendateien fest. Am Szenario (1c, L2r-Spec mit `sweep`, 12 Iterationen,
+  Seed 1337, Sim-PC, hintereinander): alle 13 Iterations-Leg-Tabellen (55.748 Zeilen) und die
+  Lauf-Tabellen bytegleich zwischen nativer und neuer Suche.
+- **Laufzeit (derselbe JAR, hintereinander):**
+
+| | native Suche | neue Suche | Änderung |
+|---|---|---|---|
+| Mobsim je Iteration, It. 8–12 [s] | 40,8 | 23,8 | −42 % |
+| Mobsim, 13 Iterationen [s] | 483 | 301 | −38 % |
+| Iterationen gesamt [s] | 590 | 400 | −32 % |
+| Lauf ohne Vorbereitung [s] | 704 | 510 | −28 % |
+
+  Mit der neuen Suche hängt die Mobsim-Zeit kaum noch an der Fahrtenzahl (21–22 s in It. 1–11).
+  Im Profil stehen danach `Arrays.binarySearch0` (7,8 %) und `TreeMap.put` (6,3 %) oben, nicht
+  untersucht. Für volle Läufe (250 Iterationen) nicht gemessen.
+- **Reichweite:** 1c am Szenario gemessen; Baseline und 1d nur über die Tests (ihr erster Lauf mit
+  neuem JAR zahlt den jsprit-Cache-Miss). Vergleich `analysis/lausitz/kurztests/kt_identity.py`,
+  Ausgaben in `analysis/lausitz/kurztests/results/`.
+
 ---
 
 ## 3 · Zurückgezogene Befunde

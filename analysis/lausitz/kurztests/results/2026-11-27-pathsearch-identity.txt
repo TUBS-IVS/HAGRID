@@ -1,0 +1,45 @@
+A = kt_sweep_s1337
+B = vf_sparse_s1337
+  iteration leg tables: 13 compared (55748 rows in A), 13 byte-identical, 0 identical as a set of rows, 0 different
+  drt_customer_stats_drt.csv: identical (14 rows)
+  drt_vehicle_stats_drt.csv: identical (14 rows)
+  shareduse_channel_stats_iterations.csv: identical (14 rows)
+  mobsim seconds, all 13 iterations: A 487, B 301 (B/A 0.62) ; iterations 8-12: A 40.8, B 23.8 per iteration (B/A 0.58)
+VERDICT: IDENTICAL
+
+A = kt_sweep_s1337
+B = vf_native_s1337
+  iteration leg tables: 13 compared (55748 rows in A), 13 byte-identical, 0 identical as a set of rows, 0 different
+  drt_customer_stats_drt.csv: identical (14 rows)
+  drt_vehicle_stats_drt.csv: identical (14 rows)
+  shareduse_channel_stats_iterations.csv: identical (14 rows)
+  mobsim seconds, all 13 iterations: A 487, B 483 (B/A 0.99) ; iterations 8-12: A 40.8, B 40.8 per iteration (B/A 1.00)
+VERDICT: IDENTICAL
+
+A = vf_native_s1337
+B = vf_sparse_s1337
+  iteration leg tables: 13 compared (55748 rows in A), 13 byte-identical, 0 identical as a set of rows, 0 different
+  drt_customer_stats_drt.csv: identical (14 rows)
+  drt_vehicle_stats_drt.csv: identical (14 rows)
+  shareduse_channel_stats_iterations.csv: identical (14 rows)
+  mobsim seconds, all 13 iterations: A 483, B 301 (B/A 0.62) ; iterations 8-12: A 40.8, B 23.8 per iteration (B/A 0.58)
+VERDICT: IDENTICAL
+
+A = vf_native_s1337
+B = vf_jfr_s1337
+  iteration leg tables: 13 compared (55748 rows in A), 13 byte-identical, 0 identical as a set of rows, 0 different
+  drt_customer_stats_drt.csv: identical (14 rows)
+  drt_vehicle_stats_drt.csv: identical (14 rows)
+  shareduse_channel_stats_iterations.csv: identical (14 rows)
+  mobsim seconds, all 13 iterations: A 483, B 308 (B/A 0.64) ; iterations 8-12: A 40.8, B 24.4 per iteration (B/A 0.60)
+VERDICT: IDENTICAL
+
+A = kt_ref_s1337
+B = vf_ref_s1337
+  iteration leg tables: 13 compared (55436 rows in A), 13 byte-identical, 0 identical as a set of rows, 0 different
+  drt_customer_stats_drt.csv: identical (14 rows)
+  drt_vehicle_stats_drt.csv: identical (14 rows)
+  shareduse_channel_stats_iterations.csv: identical (14 rows)
+  mobsim seconds, all 13 iterations: A 480, B 301 (B/A 0.63) ; iterations 8-12: A 40.2, B 23.6 per iteration (B/A 0.59)
+VERDICT: IDENTICAL
+
