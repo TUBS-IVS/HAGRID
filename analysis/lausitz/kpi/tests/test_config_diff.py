@@ -134,3 +134,41 @@ def test_drt_off_fixture_diff_is_not_blind_to_a_scoring_change(tmp_path):
     keys = [k for k, _, _ in config_diff.diff(_DRT_OFF / "drt_on.output_config.xml.gz", changed)["real"]]
     assert [k for k in keys if not k.startswith(_DRT_SECTIONS)] == [
         "scoring/scoringParameters/marginalUtilityOfMoney"]
+
+
+_NEW_LAYOUT = ('<config><module name="multiModeDrt"><parameterset type="drt">'
+               '<param name="drtServiceAreaShapeFile" value="{root}/hagrid/simulation/input/lausitz/'
+               'drt/drt-service-area.shp" />'
+               '<param name="numberOfThreads" value="{threads}" /></parameterset></module></config>')
+
+
+@pytest.mark.parametrize("root_a,root_b", [
+    ("C:/lv2", "C:/Users/Hendrik Bimmermann/Documents/GitHub/HAGRID"),   # Sim clone vs dev checkout
+    ("C:/h1c", "C:/Users/Simrechner/HAGRID-1d"),                         # two clones not named HAGRID
+    ("/home/hendrik/HAGRID-1c", "C:/lv2"),
+])
+def test_a_clone_not_named_hagrid_is_not_a_difference(tmp_path, root_a, root_b):
+    """Found 2026-11-26 on the run overview: runs from C:/lv2, C:/h1c or HAGRID-1d showed their
+    input paths as substantive differences, because only a checkout called HAGRID was recognised."""
+    a = tmp_path / "a.xml"
+    b = tmp_path / "b.xml"
+    a.write_text(_NEW_LAYOUT.format(root=root_a, threads=12), encoding="utf-8")
+    b.write_text(_NEW_LAYOUT.format(root=root_b.replace("/", chr(92)), threads=12), encoding="utf-8")
+    assert config_diff.diff(a, b)["real"] == []
+    b.write_text(_NEW_LAYOUT.format(root=root_b, threads=14), encoding="utf-8")
+    assert [k for k, _, _ in config_diff.diff(a, b)["real"]] == ["multiModeDrt/drt/numberOfThreads"]
+
+
+def test_a_different_file_inside_the_clone_is_still_a_difference(tmp_path):
+    a = tmp_path / "a.xml"
+    b = tmp_path / "b.xml"
+    a.write_text(_NEW_LAYOUT.format(root="C:/lv2", threads=12), encoding="utf-8")
+    b.write_text(_NEW_LAYOUT.format(root="C:/h1c", threads=12).replace("drt-service-area", "other-area"),
+                 encoding="utf-8")
+    assert [k for k, _, _ in config_diff.diff(a, b)["real"]] == ["multiModeDrt/drt/drtServiceAreaShapeFile"]
+
+
+def test_the_old_pipeline_layout_is_anchored_the_same_way(tmp_path):
+    a = _cfg(tmp_path, "a.xml", "C:/Users/Simrechner/HAGRID-n5")
+    b = _cfg(tmp_path, "b.xml", "D:/work/h")
+    assert config_diff.diff(a, b)["real"] == []
