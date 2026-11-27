@@ -604,7 +604,8 @@ public final class SimulationRunnerUtils {
         }
         if (tourFoldCeilingS == 0 && map.containsKey("tourFoldBudgetS")) {
             throw new IllegalArgumentException("tourFoldBudgetS=" + map.get("tourFoldBudgetS")
-                    + " has no effect without tourFoldCeilingS > 0. Remove the key or set tourFoldCeilingS.");
+                    + " has no effect without tourFoldCeilingS > 0. Remove the key"
+                    + (isModular ? " or set tourFoldCeilingS." : "."));
         }
 
         // Lausitz-bound concepts (all DRT scenarios + LMD_BASELINE) require LAUSITZ_HOYERSWERDA.
@@ -853,6 +854,23 @@ public final class SimulationRunnerUtils {
     /**
      * Runs a single HAGRID MATSim simulation.
      */
+    /**
+     * The jsprit inputs of the 1d capsule tours exactly as the run takes them from {@code cfg}: tour
+     * duration target, tour folding, open depots, district size, background traffic and freeze rule. The
+     * one place where the run configuration is handed to the tour planning, and package-visible so a test
+     * can read what arrives there (review 2026-11-27, I1: a slip here would plan unfolded tours while
+     * {@code run_metadata.json} says they were folded).
+     */
+    static hagrid.lausitz.freight.LmdPreprocessInputs modularInputs(
+            HAGRIDSimulationConfig cfg, hagrid.lausitz.simulation.FreezeLinks.Rule freezeRule) {
+        return hagrid.lausitz.freight.LausitzFreightPreprocessor.modularInputs(
+                cfg.getLmdDemandShapefile(), cfg.getLmdDepotCsv(), cfg.getLausitzNetworkRaw(),
+                cfg.getLmdVehicleTypes(), cfg.getJspritIterations(), cfg.getDrtServiceAreaShapefile(),
+                cfg.getMaxTourDurationSeconds(), cfg.getOpenDepots(), cfg.getMaxJobsPerDistrict(),
+                cfg.getBackgroundTraffic(), freezeRule, cfg.getTourFoldCeilingSeconds(),
+                cfg.getTourFoldBudgetSeconds());
+    }
+
     public static void runSimulation(HAGRIDSimulationConfig cfg) throws Exception {
         // Fail fast on an output path native SQLite cannot write (METHODS-LOG 2.51), before any work.
         OutputPathGuard.enforce(cfg);
@@ -894,12 +912,8 @@ public final class SimulationRunnerUtils {
                 // jsprit YES (capsule type + tour cap), CarrierModule NO (design §3.4). Always
                 // runs regardless of the freight flag — 1d needs the LMD trio unconditionally.
                 jspritCache = hagrid.lausitz.freight.LausitzFreightPreprocessor.runModular(
-                        cfg.getLmdDemandShapefile(), cfg.getLmdDepotCsv(), cfg.getLausitzNetworkRaw(),
-                        cfg.getLmdVehicleTypes(), cfg.getLmdCarriersRouted(), cfg.getJspritIterations(),
-                        cfg.getDrtServiceAreaShapefile(), cfg.getMaxTourDurationSeconds(),
-                        cfg.getOpenDepots(), cfg.getMaxJobsPerDistrict(), cfg.getJspritCacheDir(),
-                        cfg.getBackgroundTraffic(), freezeRule, cfg.getTourFoldCeilingSeconds(),
-                        cfg.getTourFoldBudgetSeconds());
+                        modularInputs(cfg, freezeRule), freezeRule, cfg.getLmdCarriersRouted(),
+                        cfg.getJspritCacheDir());
                 log().info("DRT_MODULAR: jsprit tours routed (cap {}s, tour folding {}, openDepots={}, "
                         + "maxJobsPerDistrict={}); freight flag ignored - the DRT fleet executes "
                         + "them (no CarrierModule).", cfg.getMaxTourDurationSeconds(),

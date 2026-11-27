@@ -72,6 +72,23 @@ class TourFoldKeyTest {
     }
 
     @Test
+    @DisplayName("the run hands target, ceiling and budget to the tour planning as parsed")
+    void runHandsTheKeysToTheTourPlanning() {
+        // different values for target, ceiling and budget: a swap anywhere on the way would show
+        hagrid.lausitz.freight.LmdPreprocessInputs in = SimulationRunnerUtils.modularInputs(
+                SimulationRunnerUtils.parseScenario(BASE + ",tourFoldCeilingS=14400,tourFoldBudgetS=1800"), null);
+        assertThat(in.maxTourDurationSeconds()).isEqualTo(10800);
+        assertThat(in.tourFoldCeilingSeconds()).isEqualTo(14400);
+        assertThat(in.tourFoldBudgetSeconds()).isEqualTo(1800);
+
+        hagrid.lausitz.freight.LmdPreprocessInputs off =
+                SimulationRunnerUtils.modularInputs(SimulationRunnerUtils.parseScenario(BASE), null);
+        assertThat(off.maxTourDurationSeconds()).isEqualTo(10800);
+        assertThat(off.tourFoldCeilingSeconds()).as("no key = no folding").isNull();
+        assertThat(off.tourFoldBudgetSeconds()).isNull();
+    }
+
+    @Test
     @DisplayName("parser: a budget without a ceiling is rejected (it would be recorded without effect)")
     void budgetNeedsCeiling() {
         assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario(BASE + ",tourFoldBudgetS=7200"))

@@ -157,7 +157,7 @@ public class HAGRIDRouterUtils {
 
     /**
      * Same as the 6-arg overload plus an optional SOFT target on the route duration below the hard
-     * cap ({@link SoftTourDuration}; probe for the 1d tour folding, 2026-11-26). {@code null}
+     * cap ({@link SoftTourDuration}; the 1d tour folding, runner key {@code tourFoldCeilingS}). {@code null}
      * installs nothing: the algorithm is the 6-arg one, objective and constraints untouched.
      *
      * @param softTourDuration the price of route seconds beyond a target, or null

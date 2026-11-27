@@ -346,12 +346,38 @@ public final class LausitzFreightPreprocessor {
                                                List<String> openDepots, int maxJobsPerDistrict, Path cacheDir,
                                                String backgroundTraffic, FreezeLinks.Rule freezeRule,
                                                int tourFoldCeilingSeconds, int tourFoldBudgetSeconds) {
-        JspritPlanCache cache = JspritPlanCache.fromSystem(cacheDir);
-        LmdPreprocessInputs in = LmdPreprocessInputs.modular(demandShp, depotCsv, networkFile, vanTypesFile,
+        return runModular(modularInputs(demandShp, depotCsv, networkFile, vanTypesFile, jspritIterations,
+                serviceAreaShp, maxTourDurationSeconds, openDepots, maxJobsPerDistrict, backgroundTraffic,
+                freezeRule, tourFoldCeilingSeconds, tourFoldBudgetSeconds), freezeRule, carriersOut, cacheDir);
+    }
+
+    /**
+     * Everything the planning of the 1d capsule tours depends on, as one value: what
+     * {@link #runModular(LmdPreprocessInputs, FreezeLinks.Rule, String, Path)} plans from and what the jsprit
+     * cache keys on. Own method so that the path from the run configuration to these inputs can be tested
+     * without planning anything (review 2026-11-27, I1).
+     */
+    public static LmdPreprocessInputs modularInputs(String demandShp, String depotCsv, String networkFile,
+                                                    String vanTypesFile, int jspritIterations,
+                                                    String serviceAreaShp, int maxTourDurationSeconds,
+                                                    List<String> openDepots, int maxJobsPerDistrict,
+                                                    String backgroundTraffic, FreezeLinks.Rule freezeRule,
+                                                    int tourFoldCeilingSeconds, int tourFoldBudgetSeconds) {
+        return LmdPreprocessInputs.modular(demandShp, depotCsv, networkFile, vanTypesFile,
                 jspritIterations, serviceAreaShp, maxTourDurationSeconds, openDepots, maxJobsPerDistrict)
                 .withBackgroundProfile(CongestedStaticTravelTime.profile(backgroundTraffic, serviceAreaShp))
                 .withNetworkPatch(freezeRule == null ? null : freezeRule.key())
                 .withTourFolding(tourFoldCeilingSeconds, tourFoldBudgetSeconds);
+    }
+
+    /**
+     * Plans the capsule tours of {@code in} (or replays them from the jsprit cache) and writes them to
+     * {@code carriersOut}. {@code freezeRule} must be the rule {@code in} was built with
+     * ({@link #modularInputs}); it patches the routing network.
+     */
+    public static JspritCacheResult runModular(LmdPreprocessInputs in, FreezeLinks.Rule freezeRule,
+                                               String carriersOut, Path cacheDir) {
+        JspritPlanCache cache = JspritPlanCache.fromSystem(cacheDir);
         TourFolding folding = TourFolding.of(in);   // refuses a ceiling at or below the target, before any work
         JspritCacheKey keyBeforeReading = cache.keyBeforeReading(in);   // before step 1, see run()
 

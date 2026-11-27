@@ -124,6 +124,12 @@ final class ScheduleSnapshot {
     /**
      * Until when the vehicle is bound by its stops: the end of the last stop ahead, of the stop it
      * stands at when nothing is ahead, and {@code now} when it has no stop at all.
+     *
+     * <p>For a vehicle without stops the difference after - before therefore counts from {@code now},
+     * while the insertion search counts from the vehicle's start point: the end of the link it is on when
+     * it is driving (a relocation), the service begin when its schedule has not started. Such a row's
+     * {@code vehicle_busy_until_shift_s} is larger than its {@code vehicle_extra_s} by the rest of that
+     * link or the time until service begin (review 2026-11-27, M7; METHODS-LOG 2.108).
      */
     double busyUntil(double now) {
         return Double.isNaN(lastStopEnd) ? now : lastStopEnd;

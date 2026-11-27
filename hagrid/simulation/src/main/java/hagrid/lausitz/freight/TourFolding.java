@@ -38,7 +38,11 @@ import java.util.List;
  * it nothing here runs and the plan is the one from before. Both reach this class as components of
  * {@link LmdPreprocessInputs} and so enter the jsprit cache key ({@link JspritCacheKey}).
  * Measured on the L3r spec: 51 instead of 54 tours (METHODS-LOG 2.110).
- * Single vehicle type only (the capsule); a carrier with several types is left as planned.
+ * Single vehicle type only (the capsule); a carrier with several vehicles or without a fixed cost
+ * fails, because the run would otherwise be labelled as folded without being it.
+ *
+ * <p>A carrier whose normal plan already leaves stops unassigned is never folded: every candidate is
+ * incomplete too. The ceiling is not used to rescue such stops (Lausitz has none).
  */
 final class TourFolding {
 
@@ -77,17 +81,17 @@ final class TourFolding {
                                        int jspritIterations, VehicleRoutingProblemSolution planned) {
         VehicleRoutingProblem base = HAGRIDRouterUtils.createRoutingProblem(carrier, network, costs);
         List<Vehicle> templates = new ArrayList<>(base.getVehicles());
+        // Folding that is asked for but cannot run fails: run_metadata.json and the jsprit cache key
+        // say "folded", so a plan that silently is not would be mislabelled (review 2026-11-27, M1).
         if (templates.size() != 1) {
-            LOG.warn("tour folding skipped for carrier {}: {} vehicle types/vehicles, folding needs exactly one",
-                    carrier.getId(), templates.size());
-            return planned;
+            throw new IllegalStateException("tour folding (tourFoldCeilingS) needs exactly one vehicle per"
+                    + " carrier, carrier " + carrier.getId() + " has " + templates.size());
         }
         Vehicle template = templates.get(0);
         double fixedCost = template.getType().getVehicleCostParams().fix;
         if (!(fixedCost > 0)) {
-            LOG.warn("tour folding skipped for carrier {}: the vehicle type has no fixed cost to trade against",
-                    carrier.getId());
-            return planned;
+            throw new IllegalStateException("tour folding (tourFoldCeilingS) trades the vehicle's fixed cost"
+                    + " against excess time, the vehicle type of carrier " + carrier.getId() + " has none");
         }
         SoftTourDuration soft = new SoftTourDuration(targetSeconds, fixedCost / excessBudgetSeconds);
         double unassignedCost = 10.0 * fixedCost * Math.max(1, planned.getRoutes().size());
@@ -104,11 +108,14 @@ final class TourFolding {
             VehicleRoutingProblemSolution candidate = Solutions.bestOf(algorithm.searchSolutions());
             double cost = soft.objective(vrp, unassignedCost).getCosts(candidate);
             boolean complete = candidate.getUnassignedJobs().isEmpty();
+            // jsprit holds the ceiling as an insertion constraint; checked here so that "no folded tour
+            // is longer than the ceiling" does not rest on that alone (review 2026-11-27, M2)
+            boolean withinCeiling = longest(candidate, costs) <= ceilingSeconds + 1e-6;
             LOG.info("tour folding {}: {} -> {} tours, complete={}, cost {} -> {}, excess {} s, longest {} s",
                     carrier.getId(), best.getRoutes().size(), candidate.getRoutes().size(), complete,
                     Math.round(bestCost), Math.round(cost),
                     Math.round(soft.totalExcessSeconds(candidate, costs)), Math.round(longest(candidate, costs)));
-            if (!complete || cost >= bestCost) {
+            if (!complete || !withinCeiling || cost >= bestCost) {
                 break;
             }
             best = candidate;

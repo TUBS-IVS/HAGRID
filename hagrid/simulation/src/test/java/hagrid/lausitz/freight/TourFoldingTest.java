@@ -160,6 +160,24 @@ class TourFoldingTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("above the tour duration target");
     }
 
+    @Test
+    @DisplayName("folding that cannot run fails instead of leaving a plan that is labelled as folded")
+    void failsWhereItCannotFold() {
+        Fixture noFixedCost = new Fixture();
+        noFixedCost.types.getVehicleTypes().values().iterator().next().getCostInformation().setFixedCost(0.0);
+        assertThatThrownBy(() -> route(noFixedCost, folding(10800, 7200)))
+                .hasStackTraceContaining("tourFoldCeilingS").hasStackTraceContaining("fixed cost");
+
+        Fixture twoVehicles = new Fixture();
+        Carrier carrier = twoVehicles.carriers.getCarriers().values().iterator().next();
+        var first = carrier.getCarrierCapabilities().getCarrierVehicles().values().iterator().next();
+        CarriersUtils.addCarrierVehicle(carrier, org.matsim.freight.carriers.CarrierVehicle.Builder
+                .newInstance(Id.createVehicleId("second"), first.getLinkId(), first.getType())
+                .setEarliestStart(first.getEarliestStartTime()).setLatestEnd(first.getLatestEndTime()).build());
+        assertThatThrownBy(() -> route(twoVehicles, folding(10800, 7200)))
+                .hasStackTraceContaining("exactly one vehicle");
+    }
+
     private static final class Fixture {
         final Network net = NetworkUtils.createNetwork();
         final CarrierVehicleTypes types = new CarrierVehicleTypes();

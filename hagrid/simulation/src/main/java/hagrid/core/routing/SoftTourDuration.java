@@ -22,11 +22,11 @@ import java.util.List;
  * ({@link MaxRouteDurationConstraint}) stays what it is; this prices the stretch between the
  * target and that cap.
  *
- * <p>Probe-only (2026-11-26, tour folding of the 1d capsule tours, see
+ * <p>Used by the tour folding of the 1d capsule tours only (runner key {@code tourFoldCeilingS}, see
  * {@code hagrid.lausitz.freight.TourFolding}): it is installed only by
  * {@link HAGRIDRouterUtils#configureAlgorithm(VehicleRoutingProblem, int, int,
  * org.matsim.api.core.v01.network.Network, double, int, SoftTourDuration)} with a non-null
- * instance. Every production path passes none and is untouched.
+ * instance. Every other path passes none and is untouched.
  *
  * <p>Two parts, because jsprit 1.8 scores a solution and prices an insertion separately:
  * <ul>

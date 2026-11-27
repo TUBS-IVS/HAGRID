@@ -484,6 +484,10 @@ class BackgroundTrafficTest {
                     .containsOnly(Map.entry(Id.createLinkId(fresh + "a"), 12.5),
                             Map.entry(Id.createLinkId(fresh + "b"), 7.0), Map.entry(Id.createLinkId(fresh + "c"), 3.0));
             assertThat(Id.getNumberOfIds(Link.class)).isEqualTo(before + 3);
+            // ... in file order: daily-max table first (a, b), then what the jsprit table adds (c)
+            assertThat(Id.createLinkId(fresh + "a").index()).isEqualTo(before);
+            assertThat(Id.createLinkId(fresh + "b").index()).isEqualTo(before + 1);
+            assertThat(Id.createLinkId(fresh + "c").index()).isEqualTo(before + 2);
         } finally {
             System.clearProperty("hagrid.pipeline.root");
         }
