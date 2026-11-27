@@ -170,3 +170,35 @@ def test_modular_emissions_split_freight_from_pax_km_without_residue(tmp_path):
     # ... and no van mix either: both 1d fleets carry the fixed N1-III
     # substitution, so a share over them would be 1.0 by construction
     assert "segment_km_share_n1_iii" not in v
+
+
+# Review 2026-11-27 (I4, I5) ---------------------------------------------------------------------
+
+def test_the_capsule_tours_reach_the_map_data(tmp_path):
+    """build() hands the tours it read to the map: without that the capsule map is gone from
+    every board, and no other test noticed."""
+    import json
+    d = _copy_fixture(tmp_path)
+
+    out = build(d, no_events=False, out_dir=tmp_path / "out")
+
+    md = json.loads((out / "map_data.json").read_text(encoding="utf-8"))
+    assert [t["id"] for t in md["modular"]["tours"]] == ["dhl_t0"]
+    assert "map_mod_" in (out / "kpi_dashboard.html").read_text(encoding="utf-8")
+
+
+def test_tour_hours_that_do_not_add_up_to_the_day_total_are_reported(tmp_path):
+    """The tab draws the tours from the events and the day's Fracht-Fahrzeugstunden from
+    modular_tour_stats.csv; on a real run the two agree to the second. This fixture's files do
+    not belong together (one tour of 1.220 s against 21,75 h), which must be said, not hidden."""
+    import csv
+    d = _copy_fixture(tmp_path)
+
+    out = build(d, no_events=False, out_dir=tmp_path / "out")
+
+    with open(out / "kpis_long.csv", encoding="utf-8") as fh:
+        rows = {r["kpi_name"]: r for r in csv.DictReader(fh, delimiter=";")}
+    gap = rows["modular_tour_hours_gap_h"]
+    assert float(gap["value"]) == pytest.approx(1220.0 / 3600.0 - 21.75, abs=1e-4)
+    assert gap["kpi_group"] == "meta"
+    assert "Tourstunden passen nicht" in (out / "kpi_dashboard.html").read_text(encoding="utf-8")

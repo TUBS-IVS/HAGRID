@@ -282,3 +282,39 @@ def test_headline_names_the_basis_per_bar_when_the_runs_differ_in_it():
     h = _js(_payload([a, b], keys), "ovHeadline(OV, ovPick(OV, ['A', 'B']))")[0]
     assert h["ticks"] == [["A", "Plateau It. 226-250"], ["B", "Plateau It. 126-150"]]
     assert h["sub"] == ""
+
+
+# Review 2026-11-27 (I1, I3) ---------------------------------------------------------------------
+
+@needs_node
+def test_headline_names_a_run_that_has_no_final_iteration_twin():
+    """Mixed bases put the chart on the final iteration. A run whose KPI file has the plateau
+    mean but no twin has no value there: its bar is missing, and the chart must say so
+    (render.NO_TWIN_NOTE on the Python page) instead of dropping it without a word."""
+    keys = [["passenger", "drt_rides", "trips"]]
+    old = _r("OLDBASE", "DRT_BASELINE", 0, [[0, 4100.0, "plateau", "Plateau It. 226-250"]])
+    new = _r("SHARED", "DRT_SHAREDUSE", 1, [[0, 4000.0, "final_iteration", "Iteration 250"]])
+    h = _js(_payload([old, new], keys), "ovHeadline(OV, ovPick(OV, ['OLDBASE', 'SHARED']))")[0]
+    assert h["values"] == [4000.0]
+    assert h["noTwin"] == ["OLDBASE"]
+    assert "Ohne Balken" in h["sub"] and "OLDBASE" in h["sub"]
+    # same basis everywhere: nothing is missing, nothing is said
+    both = _js(_payload([old, _r("B", "DRT_BASELINE", 0, [[0, 1.0, "plateau", "Plateau It. 226-250"]])],
+                        keys), "ovHeadline(OV, ovPick(OV, ['OLDBASE', 'B']))")[0]
+    assert both["noTwin"] == [] and "Ohne Balken" not in both["sub"]
+
+
+@needs_node
+def test_warning_when_old_and_current_kpi_files_are_mixed():
+    a, b = _two_arms()
+    stale = _r("stale", "DRT_BASELINE", 0, [], oldKpi=True)
+    p = _payload([a, b, stale], KEYS)
+    w = _js(p, "ovWarnings(ovPick(OV, ['BASE', 'stale']))")
+    assert [x[0] for x in w] == ["KPI-Dateien verschiedenen Stands gemischt"]
+    assert _js(p, "ovWarnings(ovPick(OV, ['BASE', 'SHARED']))") == []
+    assert _js(p, "ovWarnings(ovPick(OV, ['stale']))") == []
+
+
+def test_page_tags_runs_with_an_old_kpi_file():
+    import render_overview
+    assert "KPI alt" in render_overview.UI_JS and "oldKpi" in render_overview.UI_JS

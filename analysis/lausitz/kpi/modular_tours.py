@@ -159,6 +159,29 @@ def kpi_rows(tours):
     return rows
 
 
+#: Tolerance of the tour-hour identity: modular_tour_stats.csv is written with limited digits.
+IDENTITY_TOLERANCE_H = 0.001
+
+
+def identity_rows(tours, day_hours):
+    """[] when the durations of the completed tours add up to the day's
+    `freight_vehicle_hours` (modular_tour_stats.csv: completedAt - dispatchedAt over the
+    tours dispatched and completed), else one meta row with the gap in hours (events minus
+    stats). Both are the same events seen twice, so on a real run they agree; a gap means the
+    event stream and the stats file do not belong to the same iteration or one is truncated,
+    and then the tour table and the day totals of the tab do not describe the same day.
+    `day_hours` None (no stats row) gives nothing to compare."""
+    if day_hours is None:
+        return []
+    done = [t["completed_s"] - t["dispatched_s"] for t in tours if t["completed_s"] is not None]
+    gap = sum(done) / 3600.0 - float(day_hours)
+    if abs(gap) <= IDENTITY_TOLERANCE_H:
+        return []
+    return [row("meta", "modular_tour_hours_gap_h", gap, "h",
+                SRC + ": sum of the durations of the %d completed tours minus "
+                "freight_vehicle_hours (modular_tour_stats); should be 0" % len(done))]
+
+
 def _ts(series, hour, value, unit):
     return {"series": series, "hour": hour, "value": value, "unit": unit}
 

@@ -18,7 +18,9 @@ the Cargo-Hitching tab. A board built without events has no tour table and keeps
 totals. Charts that had nothing to compare are gone: bars of zero losses, one bar of the
 largest tour, swaps beside their own peak.
 """
-from render import _kpi, _tile, _fmt_de, _fmt_pct, _render_group, _series, _fold
+import html
+
+from render import _kpi, _tile, _fmt_de, _fmt_pct, _render_group, _series, _fold, note
 # One definition of the fleet-use classes and their charts for both integrated arms.
 from render_shareduse import (_KM_USE, _HOURS_BY_USE, _HOURS_USE, _nonzero, _grouped_bar,
                               _parcels_delivered_chart)
@@ -307,8 +309,9 @@ def _tiles(data):
         sub = (_fmt_pct(share) + " der Flotten-km") if share is not None else ""
         t.append(_tile(_fmt_de(v) + " km", "Fracht-km", sub,
                        tip="fleet_km_freight: gefahrene km in den Fracht-Aufgaben (Anfahrt zum "
-                           "Tourdepot, beladene Tour, Rückfahrt), aus den Events (METHODS-LOG "
-                           "§2.100)."))
+                           "Tourdepot, beladene Tour, Rückfahrt): Klassen-km aus den Events, auf "
+                           "die DRT-km aus drt_vehicle_stats skaliert (METHODS-LOG §2.100, "
+                           "§2.112)."))
 
     dead, serv = _kpi(k, "deadhead_km_planned"), _kpi(k, "service_km_planned")
     if dead is not None and serv is not None and (dead + serv) > 0:
@@ -503,7 +506,8 @@ def _coupling_charts(k, depots, uid):
 # ---------------------------------------------------------------------------
 
 def _td(cells):
-    return "<tr>" + "".join("<td>" + str(c) + "</td>" for c in cells) + "</tr>"
+    # tour ids, depot and vehicle names come from the run's own output: escaped like any text
+    return "<tr>" + "".join("<td>" + html.escape(str(c)) + "</td>" for c in cells) + "</tr>"
 
 
 def _depot_row(name, d, peak):
@@ -557,6 +561,21 @@ def _tour_table(tl):
                  str(len(tl)) + " Touren")
 
 
+def _identity_note(k):
+    """A visible note when the tours of the event stream do not add up to the day's
+    Fracht-Fahrzeugstunden (modular_tours.identity_rows); "" otherwise."""
+    gap = _kpi(k, "modular_tour_hours_gap_h")
+    if gap is None:
+        return ""
+    return ('<p class="cov">' + note(
+        "modular_tour_hours_gap_h: Die Dauern der abgeschlossenen Touren aus den Events ergeben "
+        + _fmt_de(gap, 2) + " h " + ("mehr" if gap > 0 else "weniger") + " als die "
+        "Fracht-Fahrzeugstunden aus modular_tour_stats.csv. Beides zählt dieselben Touren und "
+        "stimmt in einem vollständigen Lauf überein. Tourtabelle, Karte und Tagesverlauf (aus den "
+        "Events) und die Tagessummen der Kacheln beschreiben hier nicht denselben Tag.",
+        label="Tourstunden passen nicht zur Tagessumme (" + _fmt_de(gap, 2) + " h)") + "</p>")
+
+
 def build_tab(data, uid, compact=False, map_block=None):
     """1d mechanism tab. Signature matches render_drt/render_lmd.build_tab.
 
@@ -587,7 +606,7 @@ def build_tab(data, uid, compact=False, map_block=None):
         if title == "Touren im Tagesverlauf":
             groups_html.append(_depot_table(k, depots))
 
-    html = ('<div class="tiles">' + _tiles(data) + "</div>" + map_html + "".join(groups_html)
-            + _tour_table(tl))
+    html = ('<div class="tiles">' + _tiles(data) + "</div>" + _identity_note(k) + map_html
+            + "".join(groups_html) + _tour_table(tl))
     js = "\n".join(g for g in groups_js if g) + map_js
     return html, js

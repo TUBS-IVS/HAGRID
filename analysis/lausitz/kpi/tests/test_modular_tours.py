@@ -225,3 +225,16 @@ def test_a_rebuild_without_events_removes_the_tour_table_of_the_build_before(tmp
     assert (out / modular_tours.FILE).exists()
     build(d, no_events=True, out_dir=tmp_path / "out")
     assert not (out / modular_tours.FILE).exists()
+
+
+# Review 2026-11-27 (I5): sum of the tour durations against the day total -------------------------
+
+def test_no_gap_row_when_the_tours_add_up_to_the_day_total(tmp_path):
+    tours = modular_tours.read_tours(_cache(tmp_path))
+    done_h = (30000 - 25200) / 3600.0                       # hoy_nord_t0, the one completed tour
+    assert modular_tours.identity_rows(tours, done_h) == []
+    assert modular_tours.identity_rows(tours, done_h + 0.0004) == []     # rounding of the stats file
+    assert modular_tours.identity_rows(tours, None) == []                 # no day total: nothing to compare
+    (row,) = modular_tours.identity_rows(tours, done_h + 2.0)
+    assert (row["kpi_group"], row["kpi_name"]) == ("meta", "modular_tour_hours_gap_h")
+    assert row["value"] == pytest.approx(-2.0)

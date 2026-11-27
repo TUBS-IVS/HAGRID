@@ -148,6 +148,9 @@ def run_entry(run_dir, root, keys):
         "date": created, "fleet": ident["fleet"], "seed": ident["seed"],
         "iterations": ident["iterations"],
         "model": ident["model"], "v1": ident["model"] == "v1",
+        # a KPI file without the basis columns predates the plateau / final-iteration layer
+        # and several KPI redefinitions; this page never rebuilds it, so it marks it
+        "oldKpi": not has_cov,
         "drtOff": bool(drt_off),
         "href": (run_dir.relative_to(root) / "analysis" / BOARD).as_posix()
                 if (analysis / BOARD).exists() else None,

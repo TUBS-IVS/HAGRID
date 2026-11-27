@@ -195,3 +195,17 @@ def test_build_overview_writes_one_page_into_the_output_root(tmp_path):
     assert out == tmp_path / "kpi_overview.html"
     html = out.read_text(encoding="utf-8")
     assert "v2_L1_base_f120" in html and "<title>HAGRID-Läufe: Übersicht und Vergleich</title>" in html
+
+
+# Review 2026-11-27 (I3) -------------------------------------------------------------------------
+
+def test_run_entry_says_when_the_kpi_file_predates_the_basis_columns(tmp_path):
+    """A kpis_long.csv without coverage columns was written before the plateau / final
+    iteration basis existed (and before several KPI redefinitions). The overview never
+    rebuilds a board, so it has to mark such a file."""
+    old = _run(tmp_path, BASE, "DRT_BASELINE", [("passenger", "drt_rides", 1.0, "trips", "s")],
+               cov=False)
+    new = _run(tmp_path, SHARED, "DRT_SHAREDUSE",
+               [("passenger", "drt_rides", 1.0, "trips", "s", "final_iteration", "250")], cov=True)
+    assert bo.run_entry(old, tmp_path, bo.Keys())["oldKpi"] is True
+    assert bo.run_entry(new, tmp_path, bo.Keys())["oldKpi"] is False

@@ -74,8 +74,8 @@ def _tip_src(desc, kpis, name):
 
 # ---------------------------------------------------------------------------
 # 1d MODULAR contamination banner (Task 4, review I1/I8/I4 -- METHODS-LOG
-# 2.14 points 3-4). Same `warnbanner` CSS class/pattern as the Konvergenz-
-# group banner below (:~700), reused rather than re-invented: on a run
+# 2.14 points 3-4). Same note mark (render.note, a small "(i)" with tooltip since
+# 2026-11-25) as the Konvergenz group below, reused rather than re-invented: on a run
 # without either meta marker row (baseline/Shared-Use/LMD/no-events builds
 # that predate Task 3) both helpers return "" and every affected tile/chart
 # renders byte-identical to before.
@@ -113,7 +113,7 @@ _MODULAR_BADGE_KPIS = frozenset((
 
 
 def _contamination_badge(kpis, kpi_name):
-    """The warnbanner badge for one tile's KPI, or "" when either the tile's
+    """The contamination badge for one tile's KPI, or "" when either the tile's
     KPI is not one of the affected `_MODULAR_BADGE_KPIS` (a coding mistake at
     the call site should never leak a badge onto an unrelated tile) or the
     `meta/modular_contaminated_kpis` marker row (Task 3, extract_drt) is
@@ -906,9 +906,9 @@ def build_tab(data, uid, compact=False, map_block=None):
             # unfiltered (there is no per-iteration parcel identity to filter on,
             # see pax_only's KNOWN-GAP note), so on a Shared-Use run these series
             # include parcel-agents and their LEVELS contradict the pax-only tiles
-            # above. The banner sits between the <h2> and the charts so the group
-            # cannot be screenshot without it. Baseline runs carry no
-            # CONTAMINATION_KPI row -> no banner, page unchanged.
+            # above. The note mark sits between the <h2> and the charts; its text is a
+            # tooltip (user 2026-11-25), so a screenshot shows the mark, not the text.
+            # Baseline runs carry no CONTAMINATION_KPI row -> no mark, page unchanged.
             if _kpi(kpis, pax_only.CONTAMINATION_KPI) is not None:
                 banner = render.note('Iterationsreihen enthalten '
                                      'Paket-Agenten (drt_customer_stats, nicht pax-bereinigt) '

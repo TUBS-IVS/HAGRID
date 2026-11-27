@@ -133,6 +133,27 @@ _SWITCH_KEYS = (
 )
 
 
+def fleet_km_totals(rows):
+    """(van km, DRT fleet km of the final iteration) from the KPI rows built so far, None each
+    when the run has none -- the two totals service_peak.km_rows needs for the freight share.
+
+    The DRT km must be the final iteration, like the event km they scale: the twin
+    `drt_vehicle_km_final_iteration` on a run with a plateau window, `drt_vehicle_km` itself
+    on a run that never reached the window (a smoke, a 150-iteration run), where that row IS
+    the final iteration. A plateau mean without a twin (an old CSV) is not taken."""
+    by_name = {r["kpi_name"]: r for r in rows}
+    vans = by_name.get("freight_vehicle_km")
+    twin = by_name.get("drt_vehicle_km_final_iteration")
+    plain = by_name.get("drt_vehicle_km")
+    if twin is not None:
+        drt = twin["value"]
+    elif plain is not None and plain.get(coverage.COVERAGE_KEY) == coverage.FINAL_ITERATION:
+        drt = plain["value"]
+    else:
+        drt = None
+    return (None if vans is None else vans["value"]), drt
+
+
 def _run_provenance_rows(meta):
     """Meta rows from run_metadata.json that label the whole run (C10a):
 
@@ -303,6 +324,9 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
         import modular_tours
         capsule_tours = modular_tours.read_tours(drt_cache)
         rows += modular_tours.kpi_rows(capsule_tours)
+        day_hours = next((r["value"] for r in rows if r["kpi_name"] == "freight_vehicle_hours"),
+                         None)
+        rows += modular_tours.identity_rows(capsule_tours, day_hours)
     # Bedienspitze (spec 4.9, Task A16): 5-min service profile from the task
     # sequence + passenger ids. Needs the reconstruction; a DRT run without its
     # drt stream gets a meta row instead of a peak of 0. A freight-only run's
@@ -385,10 +409,7 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
     # 1c/1d the freight km are a class of the DRT fleet's own km.
     if (recon is not None and recon["per_veh"] and veh_path_ts is not None
             and link_geo is not None):
-        lmd_km = next((r["value"] for r in rows if r["kpi_name"] == "freight_vehicle_km"),
-                      None)
-        drt_total_km = next((r["value"] for r in rows
-                             if r["kpi_name"] == "drt_vehicle_km_final_iteration"), None)
+        lmd_km, drt_total_km = fleet_km_totals(rows)
         rows += service_peak.km_rows(
             service_peak.km_by_use(recon, drt_cache, veh_path_ts, link_geo),
             lmd_km=lmd_km, drt_total_km=drt_total_km)

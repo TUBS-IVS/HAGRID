@@ -181,6 +181,7 @@ COVERAGE = {
     "drt_off_control": _F, "background_traffic": _F, "model_v1": _F, "retimer_repairs_unavailable": _F,
     "fix_freeze_links": _F, "rebalancing_depot_zones": _F, "drt_enforce_ride_cap": _F,
     "tour_duration_target_s": _F, "tour_fold_ceiling_s": _F,
+    "modular_tour_hours_gap_h": _F,
     "window_rejection_split_unavailable": _F, "pax_walk_fallback_trips_unavailable": _F,
     # describes the plateau window itself (requested vs used) -> plateau, with that window
     "plateau_window": _P,

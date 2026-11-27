@@ -116,7 +116,7 @@ function ovHeadline(OV, runs) {
     var covs = {};
     runs.forEach(function (r) { var e = r.byName[name]; if (e && e[2]) covs[e[2]] = 1; });
     var finalBasis = Object.keys(covs).length > 1;
-    var labels = [], values = [], slots = [], names = [], covsOf = [];
+    var labels = [], values = [], slots = [], names = [], covsOf = [], noTwin = [];
     var anyResidual = false, anyWithout = false;
     runs.forEach(function (r) {
       var v, cov, label = r.label, without = false;
@@ -126,6 +126,8 @@ function ovHeadline(OV, runs) {
         if (v !== null && !km[1]) { label += ' (Restweg nicht verfügbar)'; without = true; }
       } else {
         var hv = ovHeadValue(r, name, finalBasis); v = hv[0]; cov = hv[1];
+        // the run has the KPI, but only as a plateau mean without a final-iteration twin
+        if ((v === null || v === undefined) && finalBasis && r.byName[name]) noTwin.push(r.label);
       }
       if (v === null || v === undefined) return;
       if (cov) label += ' \u00b7 ' + cov;
@@ -146,8 +148,10 @@ function ovHeadline(OV, runs) {
     var sub = [];
     if (sameCov && covsOf[0]) sub.push(covsOf[0]);
     if (anyWithout) sub.push('* Restweg nicht verfügbar');
+    if (noTwin.length) sub.push('Ohne Balken (KPI-Datei ohne Wert der letzten Iteration, ' +
+                                'KPI-Build neu laufen lassen): ' + noTwin.join(', '));
     out.push({name: name, title: title + (unit ? ' [' + unit + ']' : ''),
-              labels: labels, values: values, slots: slots,
+              labels: labels, values: values, slots: slots, noTwin: noTwin,
               ticks: names.map(function (n, i) { return (sameCov || !covsOf[i]) ? [n] : [n, covsOf[i]]; }),
               sub: sub.join(' \u00b7 ')});
   });
@@ -250,6 +254,15 @@ function ovWarnings(runs) {
     out.push(['v1- und v2-Läufe gemischt',
               'Die Auswahl enthält Läufe vor und nach dem Lausitz-v2-Update. Deren Zahlen ' +
               'nicht ungekennzeichnet nebeneinander stellen (METHODS-LOG 2.81).']);
+  }
+  var oldKpi = runs.some(function (r) { return r.oldKpi; });
+  var newKpi = runs.some(function (r) { return !r.oldKpi; });
+  if (oldKpi && newKpi) {
+    out.push(['KPI-Dateien verschiedenen Stands gemischt',
+              'Bei den mit „KPI alt“ markierten Läufen stammt kpis_long.csv aus der Zeit vor der ' +
+              'Kennzeichnung der Basis (Plateau / letzte Iteration). Einige Kennzahlen sind seither ' +
+              'neu definiert. Diese Seite baut keine Boards neu: für einen sauberen Vergleich den ' +
+              'KPI-Build dieser Läufe neu laufen lassen.']);
   }
   return out;
 }
@@ -364,7 +377,9 @@ function drawList() {
       toggle(r.id);
     }}}, [
       el('td', {}, [cb]),
-      el('td', {}, [el('span', {'class': 'ov-name'}, [swatch(r.slot), r.label])]),
+      el('td', {}, [el('span', {'class': 'ov-name'}, [swatch(r.slot), r.label,
+        r.oldKpi ? el('span', {'class': 'ov-tag', text: 'KPI alt',
+                               title: 'kpis_long.csv ohne Basis-Kennzeichnung: KPI-Build ist älter als die heutigen Definitionen'}) : null])]),
       el('td', {text: scenName(r.scenario)}),
       el('td', {text: r.model || '\u2013'}),
       el('td', {'class': 'num', text: r.fleet === null ? '\u2013' : String(r.fleet)}),
@@ -394,6 +409,7 @@ function drawChips(runs) {
     box.appendChild(el('span', {'class': 'ov-chip', title: r.id}, [
       swatch(r.slot), r.label,
       r.v1 ? el('span', {'class': 'ov-tag', text: 'v1'}) : null,
+      r.oldKpi ? el('span', {'class': 'ov-tag', text: 'KPI alt'}) : null,
       (i === 0 && runs.length > 1) ? el('span', {'class': 'ov-tag', text: 'Referenz'}) : null,
       r.href ? el('a', {href: r.href, target: '_blank', rel: 'noopener', text: 'Board'}) : null,
       el('button', {'aria-label': r.label + ' entfernen', text: '\u00d7', on: {click: function () { toggle(r.id); }}})

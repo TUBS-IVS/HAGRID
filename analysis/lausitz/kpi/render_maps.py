@@ -19,6 +19,7 @@ Colors are computed in JS on the page's theme tokens (the JS globals `V`,
 in every page): DRT occupancy reuses the Plan-C alpha ramp on `--seq` (occ 0
 gray), LMD provider colors resolve PROVIDER_SLOTS -> CAT (unknown -> gray).
 Only the CARTO basemap tiles are an online dependency."""
+import html
 import json
 from pathlib import Path
 
@@ -53,7 +54,8 @@ def build_head(map_data, uid):
 def _options(pairs, all_value, all_label):
     opts = ['<option value="' + all_value + '">' + all_label + "</option>"]
     for value in pairs:
-        opts.append('<option value="' + str(value) + '">' + str(value) + "</option>")
+        text = html.escape(str(value), quote=True)   # vehicle, carrier, tour ids of the run
+        opts.append('<option value="' + text + '">' + text + "</option>")
     return "".join(opts)
 
 
@@ -438,12 +440,13 @@ _MODULAR_JS = """
   }
   function fillTours(){
     if (!elTour) return;
-    elTour.innerHTML = '<option value="__all__">Alle</option>' + ofDepot().map(function(t){
-      return '<option value="' + t.id + '">' + t.id + '</option>'; }).join('');
+    elTour.textContent = '';
+    elTour.appendChild(new Option('Alle', '__all__'));
+    ofDepot().forEach(function(t){ elTour.appendChild(new Option(t.id, t.id)); });
   }
   function draw(fit){
     layer.clearLayers();
-    var list = selected(), single = list.length === 1, pts = [], nStops = 0, nParcels = 0;
+    var list = selected(), single = list.length === 1, pts = [], nStops = 0, nParcels = 0, nUndrawn = 0;
     list.forEach(function(t){
       SECTIONS.forEach(function(sec){
         ((t.segs || {})[sec] || []).forEach(function(run){
@@ -454,6 +457,7 @@ _MODULAR_JS = """
         });
       });
       nStops += (t.stops || []).length + (t.stops_missing || 0);
+      nUndrawn += t.stops_missing || 0;
       nParcels += t.parcels || 0;
       if (elStops && elStops.checked)
         (t.stops || []).forEach(function(s){
@@ -465,7 +469,9 @@ _MODULAR_JS = """
     });
     if (elInfo){
       var text = list.length + (list.length === 1 ? ' Tour' : ' Touren') + ', ' + nStops
-               + (nStops === 1 ? ' Stopp' : ' Stopps') + ', ' + nParcels + ' Pakete geplant';
+               + (nStops === 1 ? ' Stopp' : ' Stopps')
+               + (nUndrawn ? ' (' + nUndrawn + ' ohne bekannten Ort, nicht gezeichnet)' : '')
+               + ', ' + nParcels.toLocaleString('de-DE') + ' Pakete geplant';
       if (single)
         text = list[0].veh + ', ' + clock(list[0].t0) + '\u2013'
              + (list[0].t1 === null ? 'nicht zur\u00fcck' : clock(list[0].t1)) + ' Uhr, ' + text;
