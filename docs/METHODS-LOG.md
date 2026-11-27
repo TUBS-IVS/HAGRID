@@ -6468,6 +6468,34 @@ nur `hagrid/`-Klassen unterscheiden sich.
   Hintergrundverkehr und Betriebsfenster: `v2_L2rec_1c_f140` (§2.108) und alles, was sonst von
   `master` `7ba728f` gebaut lief.
 
+### 2.112 Board-Kennzahlen des Dashboard-Pakets: Definitionen
+
+`trägt` (Definitionen, durch Tests und Gegenproben belegt) · 2026-11-27. Alle aus der letzten
+Iteration (Events, `output_drt_legs`, `run_metadata.json`), ohne Seed-Boden (§2.103). Code: `analysis/lausitz/kpi`.
+
+| Kennzahl | Definition | Gegenprobe |
+|---|---|---|
+| `vehicle_km_<Klasse>` | km der DRT-Flotte nach Nutzung des Fahrzeugs beim Betreten des Links; Klassen exklusiv, die erste zutreffende gewinnt: `mixed` (Fahrgast und Paket an Bord), `passenger`, `parcel_only`, `freight_task` (1d-Frachtaufgabe), `empty_to_parcel`, `empty_to_passenger`, `rebalancing`, `homing`, `empty_other`. Rohe Event-km | Summe der Klassen = Event-km der Flotte |
+| `fleet_km_freight`, `fleet_km_freight_share` | Fracht-km = `parcel_only` + `freight_task` + `empty_to_parcel`, auf die DRT-km aus `drt_vehicle_stats` (it.250) skaliert, plus Van-km der Baseline; Anteil an DRT-km + Van-km. Das ist die Definition aus §2.100. Die Event-km liegen ~2 % unter `drt_vehicle_stats`, der Skalierungsfaktor steht in der Quelle der Zeile | v1 s1337: 5,1 / 5,7 / 2,6 % gegen §2.100 5,10 / 5,8 / 2,6 % |
+| `fleet_km_freight_share_incl_mixed` | wie oben, zusätzlich die `mixed`-km im Zähler | L2r: 11,2 % (§2.107) |
+| `vehicle_hours_use_<Klasse>` | Fahrzeugstunden auf denselben Klassen; der Rest ist `idle` (im Betriebsfenster) oder `off_duty` | Summe = Fahrzeuge × Horizont (v1 1c: 3.360 h = 140 × 24) |
+| `service_peak_vehicles` | Maximum über 5-min-Intervalle der mittleren Zahl Fahrzeuge im Fahrgastbetrieb; Kachel „Bedienspitze (Fahrgast)“ | – |
+| `fleet_in_use_peak_vehicles`, `_time_s` | wie oben, aber Fahrgast + Fracht + Rebalancing; ohne Heimfahrt, weil zum Betriebsende die ganze Flotte gleichzeitig heimfährt (L2r: 110,5 Fz um 23:00) | L2r: 133,5 Fz um 08:00 = §2.107 |
+| `parcel_depot_wait_*` | Wartezeit eines Paket-Segments am Depot, Einreichung bis Abholung (1c) | – |
+| `tour_duration_target_s`, `tour_fold_ceiling_s` | Tourregel des 1d-Plans aus `run_metadata.json` (§2.110); Kachel „Tourdauer im Plan“ | – |
+| `insertion_*` | Aufzeichnung je angenommener Paket-Einfügung (1c), §2.108 | dort |
+
+- **Erster Schnitt des Fracht-Anteils war falsch:** nach den Stundenkategorien des Bedienprofils
+  gezählt ergab 1c 4,9 % statt 5,8 %, weil dort die Anfahrt zu einem Fahrgast mit Paket an Bord
+  als Fahrgastbetrieb zählt. Deshalb Klassen nach Belegung.
+- **Karte der Kapsel-Touren (1d):** Weg des Fahrzeugs von der Disposition bis zum Absetzen der
+  Kapsel, geschnitten an „Kapsel an Bord“ und „letzter Stopp bedient“ (Abschnitte wie in der
+  Tourtabelle); Stopps auf der Mitte ihres Links. Gegenprobe v1 `d1d_f130_d30_th02`: 54 Touren,
+  892 von 892 Stopps gezeichnet.
+- **Konfigurations-Abgleich:** Der Ort des Klons wird am repo-internen Verzeichnis
+  (`hagrid/simulation`, `parcel-demand-2-matsim-pipeline`) erkannt, nicht mehr nur am Namen
+  `HAGRID`; L2r gegen L2rec: 307 Parameterpfade, 0 Unterschiede.
+
 ## 3 · Zurückgezogene Befunde
 
 Chronologisch nach Zurückziehung. Format: **was geglaubt wurde → was gemessen wurde → was bleibt.**
