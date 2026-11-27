@@ -2378,7 +2378,7 @@ public class HAGRIDSimulationConfig {
      * Final review C3 (fail early): the checks the run would otherwise make only after the offline jsprit routing
      * (up to an hour on a cache miss) - the manifest contract ({@code BackgroundTraffic.checkOutput}, which
      * {@code DrtScenarioBuilder} repeats at scenario build) and, with the service window on, the two travel-time
-     * tables the B6 bounds read ({@code BackgroundTraffic.profileMaxLinkTimes}). Pure reads: a valid output passes
+     * tables the B6 bounds read ({@code BackgroundTraffic.checkProfileTables}). Pure reads: a valid output passes
      * unchanged, an invalid one fails with the same message, only earlier. Without the window the daily-max table
      * is never read by the run, so it is not parsed here either.
      *
@@ -2389,7 +2389,9 @@ public class HAGRIDSimulationConfig {
         try {
             hagrid.lausitz.simulation.BackgroundTraffic.checkOutput(dir);
             if (isServiceWindowOn()) {
-                hagrid.lausitz.simulation.BackgroundTraffic.profileMaxLinkTimes(dir);
+                // not profileMaxLinkTimes: that creates the tables' link ids before the network is loaded,
+                // which changes the run from iteration 1 on at the same seed (METHODS-LOG 2.111)
+                hagrid.lausitz.simulation.BackgroundTraffic.checkProfileTables(dir);
             }
             return List.of();
         } catch (RuntimeException e) {

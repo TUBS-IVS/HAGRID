@@ -452,6 +452,44 @@ class BackgroundTrafficTest {
     }
 
     @Test
+    @DisplayName("validateInputFiles creates no link ids: the id index order is that of the run, not of the early check (METHODS-LOG 2.111)")
+    void validationCreatesNoLinkIds(@TempDir Path tmp) throws Exception {
+        System.setProperty("hagrid.pipeline.root", tmp.toAbsolutePath().toString());
+        try {
+            Path bg = backgroundDir(tmp.resolve("bg"), List.of(nce(3600, 0.1)));
+            // links no other test has named: an id that exists already would hide its creation
+            String fresh = "idorder_" + System.nanoTime() + "_";
+            String dailyMax = "# BG_VERSION=bg-1\nlink;max_slot_tt_s;slot_start_s;n_slot\n"
+                    + fresh + "a;12.5;28800;4\n" + fresh + "b;7.0;61200;2\n";
+            String jspritTt = "# BG_VERSION=bg-1\nlink;mean_tt_s;n\n" + fresh + "a;9.0;40\n" + fresh + "c;3.0;11\n";
+            Files.writeString(bg.resolve(BackgroundTraffic.DAILY_MAX_FILE), dailyMax);
+            Files.writeString(bg.resolve(BackgroundTraffic.JSPRIT_TT_FILE), jspritTt);
+            HAGRIDSimulationConfig cfg = SimulationRunnerUtils.parseScenario(
+                    BASE + ",drtRequestOpen=18000,drtLastPickup=82800,backgroundTraffic=" + bg);
+
+            int before = Id.getNumberOfIds(Link.class);
+            // valid tables: no background problem (the rest of the inputs are missing in this sandbox)
+            assertThatThrownBy(cfg::validateInputFiles).hasMessageNotContaining("Invalid background traffic");
+            assertThat(Id.getNumberOfIds(Link.class)).as("link ids after the early check").isEqualTo(before);
+
+            // the early check still reads both tables to the end: a link listed twice is reported
+            Files.writeString(bg.resolve(BackgroundTraffic.JSPRIT_TT_FILE), jspritTt + fresh + "c;4.0;2\n");
+            assertThatThrownBy(cfg::validateInputFiles).hasMessageContaining("Invalid background traffic")
+                    .hasMessageContaining(BackgroundTraffic.JSPRIT_TT_FILE).hasMessageContaining("listed twice");
+            Files.writeString(bg.resolve(BackgroundTraffic.JSPRIT_TT_FILE), jspritTt);
+            assertThat(Id.getNumberOfIds(Link.class)).as("link ids after a failed early check").isEqualTo(before);
+
+            // positive control: the reader the run uses does create them, in the same tables
+            assertThat(BackgroundTraffic.profileMaxLinkTimes(bg))
+                    .containsOnly(Map.entry(Id.createLinkId(fresh + "a"), 12.5),
+                            Map.entry(Id.createLinkId(fresh + "b"), 7.0), Map.entry(Id.createLinkId(fresh + "c"), 3.0));
+            assertThat(Id.getNumberOfIds(Link.class)).isEqualTo(before + 3);
+        } finally {
+            System.clearProperty("hagrid.pipeline.root");
+        }
+    }
+
+    @Test
     @DisplayName("ARTIFACT_VERSION bumped for the background reserve (v2-5)")
     void artifactVersionBumped() throws Exception {
         java.lang.reflect.Field f = hagrid.lausitz.drt.DrtInputsFingerprint.class.getDeclaredField("ARTIFACT_VERSION");
