@@ -66,6 +66,8 @@ from pax_only import PARCEL_PREFIX
 
 CATEGORIES = ("passenger", "freight", "rebalancing", "homing", "idle", "off_duty")
 ACTIVE = ("passenger", "freight", "rebalancing", "homing")
+#: The categories of the fleet-in-use peak (kpi_rows): ACTIVE without the drive home.
+IN_USE = ("passenger", "freight", "rebalancing")
 COLUMNS = ("slot_start_s", "slot_end_s") + CATEGORIES + ("mixed_diag",)
 PROFILE_FILE = "service_profile_5min.csv"
 STEP_S = 300
@@ -292,6 +294,15 @@ def kpi_rows(df, totals):
         out.append(row("system", "service_peak_vehicles", float(df["passenger"].iloc[k]),
                        "vehicles", src))
         out.append(row("system", "service_peak_time_s", float(df["slot_start_s"].iloc[k]),
+                       "s", src + " (slot start)"))
+        # the fleet's own peak: vehicles out for passengers, freight or rebalancing. In 1c it lies
+        # in the morning parcel wave, hours before the passenger peak above. Without homing: at
+        # service end the whole fleet drives home at once, which is no peak of the service.
+        in_use = df[list(IN_USE)].sum(axis=1)
+        k = int(in_use.values.argmax())
+        out.append(row("system", "fleet_in_use_peak_vehicles", float(in_use.iloc[k]), "vehicles",
+                       src + "; " + " + ".join(IN_USE)))
+        out.append(row("system", "fleet_in_use_peak_time_s", float(df["slot_start_s"].iloc[k]),
                        "s", src + " (slot start)"))
     for c in ACTIVE + ("idle", "off_duty"):
         out.append(row("system", "vehicle_hours_" + c, vs[c] / 3600.0, "h", src))

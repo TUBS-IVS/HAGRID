@@ -215,12 +215,28 @@ def _tiles(data):
     if v is not None:
         at = _kpi(kpis, "service_peak_time_s")
         sub = (_fmt_clock(at) + " Uhr") if at is not None else ""
-        t.append(_ctile("service_peak_vehicles", _fmt_de(v, 1) + " Fzg", "Bedienspitze", sub,
+        t.append(_ctile("service_peak_vehicles", _fmt_de(v, 1) + " Fzg", "Bedienspitze (Fahrgast)",
+                        sub,
                         tip="Maximum ueber 5-min-Intervalle der mittleren Zahl Fahrzeuge "
                             "mit Fahrgast an Bord oder auf Anfahrt zu einem Fahrgast "
                             "(ohne Rebalancing, ohne Heimfahrt, ohne reinen Paket"
                             "betrieb). Aus Tasks und Fahrgast-IDs der Event-"
                             "Rekonstruktion; Untertitel = Intervallbeginn."))
+
+    # 6c. the fleet's own peak: with freight on the fleet (1c, 1d) it is not the passenger peak
+    v = _kpi(kpis, "fleet_in_use_peak_vehicles")
+    if v is not None:
+        at = _kpi(kpis, "fleet_in_use_peak_time_s")
+        fleet = _kpi(kpis, "drt_vehicles")
+        subs = [_fmt_clock(at) + " Uhr"] if at is not None else []
+        if fleet is not None:
+            subs.append("von " + _fmt_de(fleet))
+        t.append(_ctile("fleet_in_use_peak_vehicles", _fmt_de(v, 1) + " Fzg",
+                        "Fahrzeuge im Einsatz (Spitze)", " \u00b7 ".join(subs),
+                        tip="Maximum ueber 5-min-Intervalle der mittleren Zahl Fahrzeuge im "
+                            "Einsatz: Fahrgastbetrieb, Fracht und Rebalancing (ohne Heimfahrt "
+                            "zum Betriebsende, ohne Leerlauf). Mit Fracht auf der Flotte "
+                            "liegt diese Spitze nicht bei der Bedienspitze der Fahrgaeste."))
 
     # 7. Fahrzeug-km [sub: drt_empty_ratio Leeranteil] -- B6b review I2: incl. the homing
     # residual when the run has it (v2), MATSim's drt_vehicle_km with "nicht verfügbar" on v1.

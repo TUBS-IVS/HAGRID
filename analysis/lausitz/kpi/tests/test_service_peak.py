@@ -321,6 +321,49 @@ def test_build_without_events_flags_the_missing_peak(tmp_path):
     assert not (out / "service_profile_5min.csv").exists()
 
 
+def test_fleet_in_use_peak_counts_passenger_freight_and_rebalancing(tmp_path):
+    """1c (v2_L2r): the passenger peak is 65 vehicles in the afternoon, while 133 of 140 are out
+    in the morning parcel wave. Homing does not count: at service end the whole fleet drives
+    home at once (v2_L2r: 110 vehicles at 23:00), which is no peak of the service."""
+    df = pd.DataFrame({"slot_start_s": [0.0, 300.0, 600.0], "slot_end_s": [300.0, 600.0, 900.0],
+                       "passenger": [2.0, 1.0, 3.0], "freight": [0.0, 4.5, 0.0],
+                       "rebalancing": [0.5, 1.0, 0.0], "homing": [0.0, 0.25, 9.0],
+                       "idle": [7.5, 3.25, 0.0], "off_duty": [0.0, 0.0, 0.0],
+                       "mixed_diag": [0.0, 0.0, 0.0]})
+    totals = {"vehicle_seconds": {c: 0.0 for c in sp.CATEGORIES + ("mixed_diag",)},
+              "overtime_s": 0.0, "unattributed_service_s": 0.0, "unattributed_service_tasks": 0,
+              "unknown_task_s": 0.0, "windows_known": True}
+    rows = {r["kpi_name"]: r for r in sp.kpi_rows(df, totals)}
+    assert rows["service_peak_vehicles"]["value"] == pytest.approx(3.0)       # passenger only, slot 600
+    assert rows["service_peak_time_s"]["value"] == 600.0
+    assert rows["fleet_in_use_peak_vehicles"]["value"] == pytest.approx(6.5)   # 1 + 4.5 + 1
+    assert rows["fleet_in_use_peak_time_s"]["value"] == 300.0
+    assert rows["fleet_in_use_peak_vehicles"]["kpi_group"] == "system"
+
+
+def test_render_shows_the_fleet_in_use_peak_next_to_the_passenger_peak():
+    import render_drt
+    data = _run_data(False)
+    extra = pd.DataFrame([
+        {"kpi_group": "system", "kpi_name": "fleet_in_use_peak_vehicles", "value": 133.5,
+         "unit": "vehicles", "source": "events"},
+        {"kpi_group": "system", "kpi_name": "fleet_in_use_peak_time_s", "value": 28800.0,
+         "unit": "s", "source": "events"},
+        {"kpi_group": "system", "kpi_name": "drt_vehicles", "value": 140.0,
+         "unit": "vehicles", "source": "drt_vehicle_stats"}])
+    data.kpis = pd.concat([data.kpis, extra], ignore_index=True)
+    html, _ = render_drt.build_tab(data, "t")
+    assert '<div class="l">Bedienspitze (Fahrgast)</div>' in html and "54,8 Fzg" in html
+    assert '<div class="v">133,5 Fzg</div><div class="l">Fahrzeuge im Einsatz (Spitze)</div>' in html
+    assert "08:00 Uhr \u00b7 von 140" in html
+
+
+def test_a_board_without_the_new_row_shows_no_in_use_tile():
+    import render_drt
+    html, _ = render_drt.build_tab(_run_data(False), "t")
+    assert "Fahrzeuge im Einsatz" not in html
+
+
 # render ---------------------------------------------------------------------------
 
 def _run_data(with_profile):

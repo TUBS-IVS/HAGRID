@@ -92,6 +92,7 @@ COVERAGE = {
     "ride_over_cap_over_300s_share_realized": _F, "ride_over_cap_max_excess_s_realized": _F,
     # --- service_peak (events) ----------------------------------------------------------
     "service_peak_vehicles": _F, "service_peak_time_s": _F,
+    "fleet_in_use_peak_vehicles": _F, "fleet_in_use_peak_time_s": _F,
     "vehicle_hours_overtime": _F, "vehicle_hours_mixed_diag": _F,
     "fleet_km_freight": _F,
     "fleet_km_freight_share": _F, "fleet_km_freight_share_incl_mixed": _F,
