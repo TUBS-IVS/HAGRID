@@ -167,6 +167,19 @@ def _run_provenance_rows(meta):
                 "meta", key, 1 if on else 0, "flag",
                 what + (" ON" if on else " OFF") + " (run_metadata " + key + "="
                 + ("true" if on else "false") + ")"))
+    # 1d: the duration rule the capsule tours were planned under. With folding
+    # (tourFoldCeilingS > 0) max_tour_duration_s is the target and the ceiling the hard limit.
+    if getattr(meta, "scenario", None) == "DRT_MODULAR" and raw.get("max_tour_duration_s") is not None:
+        out.append(common_row(
+            "meta", "tour_duration_target_s", raw["max_tour_duration_s"], "s",
+            "planned duration of a capsule tour (jsprit): the hard limit, or the target when "
+            "tours are folded (run_metadata max_tour_duration_s)"))
+        if raw.get("tour_fold_ceiling_s") is not None:
+            out.append(common_row(
+                "meta", "tour_fold_ceiling_s", raw["tour_fold_ceiling_s"], "s",
+                "tour folding (tourFoldCeilingS): hard limit of a folded plan, 0 = folding off; "
+                "budget per saved tour " + str(raw.get("tour_fold_budget_s")) + " s "
+                "(run_metadata tour_fold_ceiling_s, tour_fold_budget_s)"))
     if is_v1_model(meta):
         out.append(common_row(
             "meta", "model_v1", 1, "flag",
@@ -533,7 +546,8 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
                                  link_geo=link_geo, fev=fev,
                                  carriers=pf.carriers if pf is not None else None,
                                  excluded=pf.excluded if pf is not None else None,
-                                 veh_path_ts=veh_path_ts, freight_wins=freight_wins)
+                                 veh_path_ts=veh_path_ts, freight_wins=freight_wins,
+                                 capsule_tours=capsule_tours)
         maps.write(md, out / "map_data.json")
         blocks = render_maps.build_blocks(md, uid="m0")
 

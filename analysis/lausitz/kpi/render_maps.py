@@ -370,6 +370,123 @@ _LMD_JS = """
 """
 
 
+#: Sections of a capsule tour as drawn: key (maps.TOUR_SECTIONS), label. Colours are the
+#: first three categorical slots, in the order of the tab's stacked section bars.
+_TOUR_SECTIONS = (("approach", "Anfahrt"), ("delivery", "Zustellung"), ("return", "Rückfahrt"))
+
+
+def _modular_html(modular, uid):
+    tours = modular.get("tours") or []
+    districts = sorted({t.get("district") for t in tours if t.get("district")})
+    legend = "".join(
+        '<span data-sec="' + key + '" style="display:inline-block;width:14px;height:4px;'
+        'border-radius:2px;margin:0 4px 0 12px;vertical-align:middle"></span>' + label
+        for key, label in _TOUR_SECTIONS)
+    return (
+        '<div class="panel"><h3>Kapsel-Touren: Wege und Stopps</h3>'
+        '<div style="' + _CTRL_STYLE + '">'
+        '<label>Depot <select id="mod_depot_' + uid + '">'
+        + _options(districts, "__all__", "Alle") + "</select></label>"
+        '<label>Tour <select id="mod_tour_' + uid + '">'
+        + _options([t.get("id") for t in tours], "__all__", "Alle") + "</select></label>"
+        '<label><input type="checkbox" id="mod_stops_' + uid + '" checked> Stopps</label>'
+        '<span id="mod_info_' + uid + '" style="color:var(--muted)"></span>'
+        "</div>"
+        '<div id="mod_legend_' + uid + '" style="font-size:11px;color:var(--muted);'
+        'margin:0 0 6px">Weg des Fahrzeugs von der Disposition bis zum Absetzen der Kapsel:'
+        + legend + "</div>"
+        '<div id="map_mod_' + uid + '" style="' + _MAP_STYLE + '"></div></div>')
+
+
+_MODULAR_JS = """
+(function(){
+  var ROOT = MAP_DATA___UID__ || {};
+  var TOURS = (ROOT.modular || {}).tours || [];
+  var DRT = ROOT.drt || {};
+  var map = L.map('map_mod___UID__', {preferCanvas: true}).setView(ROOT.center || [51.44, 14.24], 11);
+  __TILE__
+  var SECTIONS = ['approach', 'delivery', 'return'];
+  var SEC_COLOR = {approach: CAT[0], delivery: CAT[1], 'return': CAT[2]};
+  Array.prototype.forEach.call(
+    document.querySelectorAll('#mod_legend___UID__ [data-sec]'), function(el){
+      el.style.background = SEC_COLOR[el.getAttribute('data-sec')];
+    });
+  (DRT.service_area || []).forEach(function(ring){
+    L.polygon(ring, {color: V('--axis'), weight: 1, fill: false, dashArray: '4 3'}).addTo(map);
+  });
+  (DRT.depots || []).forEach(function(d){
+    L.circleMarker([d.lat, d.lon], {radius: 7, color: V('--ink2'), fillColor: V('--seq'),
+      fillOpacity: 0.9, weight: 2}).bindTooltip('Depot: ' + d.name).addTo(map);
+  });
+  var layer = L.layerGroup().addTo(map);
+  var elDepot = document.getElementById('mod_depot___UID__');
+  var elTour = document.getElementById('mod_tour___UID__');
+  var elStops = document.getElementById('mod_stops___UID__');
+  var elInfo = document.getElementById('mod_info___UID__');
+  function clock(s){
+    if (s === null || s === undefined) return '?';
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
+  }
+  function ofDepot(){
+    var d = elDepot ? elDepot.value : '__all__';
+    return TOURS.filter(function(t){ return d === '__all__' || t.district === d; });
+  }
+  function selected(){
+    var id = elTour ? elTour.value : '__all__';
+    return ofDepot().filter(function(t){ return id === '__all__' || t.id === id; });
+  }
+  function fillTours(){
+    if (!elTour) return;
+    elTour.innerHTML = '<option value="__all__">Alle</option>' + ofDepot().map(function(t){
+      return '<option value="' + t.id + '">' + t.id + '</option>'; }).join('');
+  }
+  function draw(fit){
+    layer.clearLayers();
+    var list = selected(), single = list.length === 1, pts = [], nStops = 0, nParcels = 0;
+    list.forEach(function(t){
+      SECTIONS.forEach(function(sec){
+        ((t.segs || {})[sec] || []).forEach(function(run){
+          if (!run || run.length < 2) return;
+          L.polyline(run, {color: SEC_COLOR[sec], weight: single ? 4 : 3, opacity: 0.85})
+            .bindTooltip(t.id + ' (' + t.veh + ')', {sticky: true}).addTo(layer);
+          pts = pts.concat(run);
+        });
+      });
+      nStops += (t.stops || []).length + (t.stops_missing || 0);
+      nParcels += t.parcels || 0;
+      if (elStops && elStops.checked)
+        (t.stops || []).forEach(function(s){
+          L.circleMarker([s.lat, s.lon], {radius: single ? 6 : 3.5, color: V('--ink2'), weight: 1,
+            fillColor: SEC_COLOR.delivery, fillOpacity: 0.9})
+            .bindTooltip(t.id + ' \u00b7 Stopp ' + s.n + ' \u00b7 ' + clock(s.t) + ' Uhr \u00b7 '
+                         + s.p + (s.p === 1 ? ' Paket' : ' Pakete')).addTo(layer);
+        });
+    });
+    if (elInfo){
+      var text = list.length + (list.length === 1 ? ' Tour' : ' Touren') + ', ' + nStops
+               + (nStops === 1 ? ' Stopp' : ' Stopps') + ', ' + nParcels + ' Pakete geplant';
+      if (single)
+        text = list[0].veh + ', ' + clock(list[0].t0) + '\u2013'
+             + (list[0].t1 === null ? 'nicht zur\u00fcck' : clock(list[0].t1)) + ' Uhr, ' + text;
+      elInfo.textContent = text;
+    }
+    if (fit && pts.length) map.fitBounds(L.latLngBounds(pts), {padding: [24, 24]});
+  }
+  if (elDepot) elDepot.addEventListener('change', function(){ fillTours(); draw(true); });
+  if (elTour) elTour.addEventListener('change', function(){ draw(true); });
+  if (elStops) elStops.addEventListener('change', function(){ draw(false); });
+  draw(false);
+  window.addEventListener('resize', function(){ map.invalidateSize(); });
+  setTimeout(function(){ map.invalidateSize(); }, 120);
+})();
+"""
+
+
+def _modular_js(uid):
+    return _MODULAR_JS.replace("__TILE__", _TILE_JS).replace("__UID__", uid)
+
+
 def _drt_js(uid):
     return _DRT_JS.replace("__TILE__", _TILE_JS).replace("__UID__", uid)
 
@@ -381,11 +498,16 @@ def _lmd_js(uid):
 
 
 def build_blocks(map_data, uid):
-    """{"drt": {"html","js"}, "lmd": {"html","js"}, "head": "..."}."""
+    """{"drt": {"html","js"}, "lmd": {"html","js"}, "head": "..."}, plus "modular" (the
+    map of the capsule tours) when the map data carries tours (1d)."""
     drt = map_data.get("drt") or {}
     lmd = map_data.get("lmd") or {}
-    return {
+    blocks = {
         "drt": {"html": _drt_html(drt, uid), "js": _drt_js(uid)},
         "lmd": {"html": _lmd_html(lmd, uid), "js": _lmd_js(uid)},
         "head": build_head(map_data, uid),
     }
+    modular = map_data.get("modular") or {}
+    if modular.get("tours"):
+        blocks["modular"] = {"html": _modular_html(modular, uid), "js": _modular_js(uid)}
+    return blocks

@@ -242,6 +242,24 @@ def _tiles(data):
                            "zum Depot, beider Kapsel-Tausche und Rückfahrt. So lange fehlt das "
                            "Fahrzeug dem Fahrgastbetrieb. Letzte Iteration."))
 
+    v = _kpi(k, "tour_duration_target_s")
+    if v is not None:
+        ceiling = _kpi(k, "tour_fold_ceiling_s")
+        if ceiling is None:
+            sub = ""
+        elif ceiling > 0:
+            sub = "Ziel; gefaltet bis " + _fmt_de(ceiling / 3600.0, 1) + " h"
+        else:
+            sub = "harte Grenze, kein Falten"
+        t.append(_tile(_fmt_de(v / 3600.0, 1) + " h", "Tourdauer im Plan", sub,
+                       tip="tour_duration_target_s / tour_fold_ceiling_s (run_metadata): die Regel, "
+                           "unter der jsprit die Kapsel-Touren geplant hat. Ohne Falten ist der "
+                           "Wert die harte Grenze je Tour. Mit Falten ist er das Ziel: Ein Depot "
+                           "wird mit einer Tour weniger neu geplant, wenn das trotz Zuschlag für "
+                           "die Zeit über dem Ziel günstiger ist; die Obergrenze gilt dann hart. "
+                           "Geplante Dauer ab Depot, ohne Anfahrt des Fahrzeugs und ohne die "
+                           "Kapsel-Tausche (anders als die Ø Tourdauer daneben)."))
+
     v = _kpi(k, "parcels_per_tour_mean")
     if v is not None:
         biggest = _kpi(k, "max_parcels_per_tour")

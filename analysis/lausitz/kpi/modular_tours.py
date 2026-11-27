@@ -55,8 +55,10 @@ def district_of(tour_id):
 
 
 def read_tours(drt_cache):
-    """One dict per dispatched tour (COLUMNS plus `stop_hours`: [(hour, parcels), ...]),
-    in dispatch order."""
+    """One dict per dispatched tour (COLUMNS plus `stop_hours`: [(hour, parcels), ...] and
+    `stop_points`: [{"link", "start_s", "served_s", "parcels"}, ...] in serving order), in
+    dispatch order. Link and start of a stop come from its MODULAR_FREIGHT_STOP task start
+    and are None when that was not recorded."""
     tours, stop_start = {}, {}
     with open(drt_cache, "r", encoding="utf-8") as f:
         for line in f:
@@ -67,7 +69,7 @@ def read_tours(drt_cache):
             t = float(a["time"])
             if not is_tour:
                 if a.get("type") == "dvrpTaskStarted":
-                    stop_start[a.get("dvrpVehicle")] = t
+                    stop_start[a.get("dvrpVehicle")] = (t, a.get("link"))
                 continue
             phase, tid = a.get("phase"), a.get("tourId")
             if phase == "DISPATCHED":
@@ -80,7 +82,7 @@ def read_tours(drt_cache):
                     "service_km": float(a.get("serviceMeters", 0.0)) / 1000.0,
                     "planned_duration_s": float(a.get("plannedDurationS", 0.0)),
                     "routed_duration_s": float(a.get("routedDurationS", 0.0)),
-                    "stop_hours": []})
+                    "stop_hours": [], "stop_points": []})
                 continue
             tour = tours.get(tid)
             if tour is None:
@@ -90,7 +92,9 @@ def read_tours(drt_cache):
                     tour["capsule_on_s"] = t
             elif phase == "STOP_SERVED":
                 n = int(a.get("parcels", 0))
-                start = stop_start.pop(a.get("vehicle"), None)
+                start, link = stop_start.pop(a.get("vehicle"), (None, None))
+                tour["stop_points"].append({"link": link, "start_s": start, "served_s": t,
+                                            "parcels": n})
                 tour["stops"] += 1
                 tour["parcels_served"] += n
                 tour["last_stop_s"] = t

@@ -758,7 +758,7 @@ _MECHANISM_TABS = {
 }
 
 
-def _second_tab(data, uid, compact=False, map_block=None):
+def _second_tab(data, uid, compact=False, map_block=None, modular_block=None):
     """The tab beside DRT, as (label, html, js): the LMD tab for arms with
     their own van fleet, a mechanism tab for the integrated scenarios.
 
@@ -769,11 +769,14 @@ def _second_tab(data, uid, compact=False, map_block=None):
     `map_block` is the LMD map (van tours, stops, link heat) and goes to the
     LMD tab only. The integrated arms have no van fleet, so their map data is
     empty: handed to a mechanism tab it drew a blank map under provider /
-    carrier / vehicle selectors with nothing to select."""
+    carrier / vehicle selectors with nothing to select.
+
+    `modular_block` is the map of the capsule tours (render_maps, 1d only) and goes to the
+    Kapsel-Tausch tab only."""
     label, module = _MECHANISM_TABS.get(_scenario_of(data.kpis), ("LMD", "render_lmd"))
     renderer = importlib.import_module(module)
-    h, j = renderer.build_tab(data, uid, compact=compact,
-                              map_block=map_block if module == "render_lmd" else None)
+    block = {"render_lmd": map_block, "render_modular": modular_block}.get(module)
+    h, j = renderer.build_tab(data, uid, compact=compact, map_block=block)
     return label, h, j
 
 
@@ -816,7 +819,8 @@ def render_run_page(data, title, maps=None, overview_href=None):
         tab_defs.append(("DRT", html, js))
 
     if has_freight_tab:
-        tab_defs.append(_second_tab(data, "rl", map_block=maps.get("lmd")))
+        tab_defs.append(_second_tab(data, "rl", map_block=maps.get("lmd"),
+                                    modular_block=maps.get("modular")))
 
     banner = overview_link(overview_href) + _run_banner(kpis)
     if not tab_defs:

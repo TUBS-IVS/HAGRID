@@ -486,11 +486,63 @@ def _compute_center(pu, do, link_geo, depots):
     return [round(lat, 5), round(lon, 5)]
 
 
+# --------------------------------------------------------------- capsule tours (1d)
+
+#: The three sections of a capsule tour (modular_tours), in driving order.
+TOUR_SECTIONS = ("approach", "delivery", "return")
+
+
+def build_modular(tours, veh_path_ts, link_geo):
+    """{"tours": [...]} for the map of the capsule tours, {} without tours. Per tour:
+
+        id, district, veh, t0 (dispatched), t1 (completed, None if it never came back), parcels
+        segs    {"approach"|"delivery"|"return": [[[lat, lon], ...] per run]} -- the links the
+                vehicle entered between dispatch and completion, cut where the capsule came
+                aboard and where the last stop was served (the sections of modular_tours)
+        stops   [{"n", "lat", "lon", "t", "p"}] in serving order, on the midpoint of the stop's
+                link; `t` = start of the stop, `p` = parcels
+        stops_missing   served stops that cannot be drawn (no link recorded, or the link is
+                not in `link_geo`)
+
+    `tours` = modular_tours.read_tours, `veh_path_ts` = geometry.reconstruct_drt_paths_detailed.
+    A tour without stops has no delivery section: its capsule time counts as return, as in
+    modular_tours.sections."""
+    out = []
+    for tour in tours or []:
+        t0, t1 = tour["dispatched_s"], tour["completed_s"]
+        end = t1 if t1 is not None else float("inf")
+        on = tour["capsule_on_s"] if tour["capsule_on_s"] is not None else end
+        last = tour["last_stop_s"] if tour["last_stop_s"] is not None else on
+        by_section = {s: [] for s in TOUR_SECTIONS}
+        for link_id, _pax, _parcels, t in (veh_path_ts or {}).get(tour["vehicle"]) or []:
+            if t < t0 or t > end:
+                continue
+            key = "approach" if t < on else ("delivery" if t <= last else "return")
+            by_section[key].append((link_id, 0))
+        segs = {}
+        for key in TOUR_SECTIONS:
+            runs = _polyline_runs(by_section[key], link_geo)
+            if runs:
+                segs[key] = runs
+        stops, missing = [], 0
+        for n, point in enumerate(tour.get("stop_points") or [], 1):
+            mid = _link_midpoint(link_geo, point["link"]) if point["link"] else None
+            if mid is None:
+                missing += 1
+                continue
+            start = point["start_s"] if point["start_s"] is not None else point["served_s"]
+            stops.append({"n": n, "lat": mid[0], "lon": mid[1], "t": start, "p": point["parcels"]})
+        out.append({"id": tour["tour"], "district": tour["district"], "veh": tour["vehicle"],
+                    "t0": t0, "t1": t1, "parcels": tour["parcels_planned"], "segs": segs,
+                    "stops": stops, "stops_missing": missing})
+    return {"tours": out} if out else {}
+
+
 # --------------------------------------------------------------- public API
 
 def build_map_data(run_dir, prefix, veh_path=None, link_geo=None, fev=None,
                     carriers=None, excluded=None, n_sample=None,
-                    veh_path_ts=None, freight_wins=None):
+                    veh_path_ts=None, freight_wins=None, capsule_tours=None):
     """Assembles the map_data dict consumed verbatim by render_maps.py
     (Task 8). `lmd` stays `{}` unless `fev` (a freight_events.FreightEvents)
     is supplied, in which case it is built from `fev`/`carriers`/`excluded`/
@@ -527,7 +579,12 @@ def build_map_data(run_dir, prefix, veh_path=None, link_geo=None, fev=None,
     if fev is not None:
         lmd = _build_lmd(fev, carriers, excluded, link_geo, depots)
 
-    return {"center": center, "drt": drt, "lmd": lmd}
+    md = {"center": center, "drt": drt, "lmd": lmd}
+    # 1d: the capsule tours one by one (render_maps draws them on the Kapsel-Tausch tab)
+    modular = build_modular(capsule_tours, veh_path_ts, link_geo)
+    if modular:
+        md["modular"] = modular
+    return md
 
 
 def write(map_data, out_file):
