@@ -163,7 +163,9 @@ def _run_provenance_rows(meta):
       (NCE SHA-256, bg_version) in the source. Only when the metadata carries the key: a
       run written before C3 cannot say either way, so it gets no row rather than a 0.
     * `fix_freeze_links`, `rebalancing_depot_zones`, `drt_enforce_ride_cap` -- 1 on / 0 off
-      (final review N1); no row when the key is null (non-DRT run) or absent (older run)."""
+      (final review N1); no row when the key is null (non-DRT run) or absent (older run).
+    * `parcel_submit_order_sweep` (1c with parcel agents) and `drt_path_search_sparse` (DRT
+      fleet) -- 1 / 0 from the string keys; no row when null or absent."""
     out = []
     if meta.drt_off:
         out.append(common_row(
@@ -201,6 +203,26 @@ def _run_provenance_rows(meta):
                 "tour folding (tourFoldCeilingS): hard limit of a folded plan, 0 = folding off; "
                 "budget per saved tour " + str(raw.get("tour_fold_budget_s")) + " s "
                 "(run_metadata tour_fold_ceiling_s, tour_fold_budget_s)"))
+    # 1c: submit order of the parcel sub-loads (parcelSubmitOrder, METHODS-LOG 2.114). Written
+    # for every scenario; a row only where it acts (drt_sharedUse with parcel agents)
+    if (getattr(meta, "scenario", None) == "DRT_SHAREDUSE" and not raw.get("no_parcels")
+            and raw.get("parcel_submit_order") is not None):
+        sweep = raw["parcel_submit_order"] == "sweep"
+        out.append(common_row(
+            "meta", "parcel_submit_order_sweep", 1 if sweep else 0, "flag",
+            "submit order of the 1c parcel sub-loads (parcelSubmitOrder): "
+            + ("sweep = by angle around the depot" if sweep else "random = the state before the key")
+            + " (run_metadata parcel_submit_order=" + str(raw["parcel_submit_order"]) + ")"))
+    # Detour path search of the DRT insertion (METHODS-LOG 2.115): same results either way,
+    # labelled for run-time comparisons; null without a DRT fleet, absent on older runs
+    if raw.get("drt_path_search") is not None:
+        sparse = raw["drt_path_search"] == "sparse"
+        out.append(common_row(
+            "meta", "drt_path_search_sparse", 1 if sparse else 0, "flag",
+            "detour path search of the DRT insertion: "
+            + ("sparse reset (default)" if sparse else "native MATSim (hagrid.drt.nativePathSearch=true)")
+            + ", same results, different run time (run_metadata drt_path_search="
+            + str(raw["drt_path_search"]) + ")"))
     if is_v1_model(meta):
         out.append(common_row(
             "meta", "model_v1", 1, "flag",

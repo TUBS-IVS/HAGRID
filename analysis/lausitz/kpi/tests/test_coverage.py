@@ -807,6 +807,32 @@ def test_v2_switches_get_on_off_provenance_rows(tmp_path):
         assert name not in k, name
 
 
+def test_submit_order_and_path_search_rows(tmp_path):
+    """parcel_submit_order (2.114) labels a 1c run with parcel agents only; drt_path_search
+    (2.115) labels every DRT run; null or absent keys give no row instead of a 0."""
+    d = tmp_path / "run"
+    shutil.copytree(DRT_FIX, d)
+    _set_meta(d, scenario="DRT_SHAREDUSE", no_parcels=False, parcel_submit_order="sweep",
+              drt_path_search="sparse")
+    k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "on")))
+    assert k["parcel_submit_order_sweep"]["value"] == "1"
+    assert "parcel_submit_order=sweep" in k["parcel_submit_order_sweep"]["source"]
+    assert k["drt_path_search_sparse"]["value"] == "1"
+    for name in ("parcel_submit_order_sweep", "drt_path_search_sparse"):
+        assert k[name]["kpi_group"] == "meta", name
+        assert coverage.COVERAGE[name] == coverage.FINAL_ITERATION, name
+    _set_meta(d, parcel_submit_order="random", drt_path_search="native")
+    k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "off")))
+    assert k["parcel_submit_order_sweep"]["value"] == "0"
+    assert k["drt_path_search_sparse"]["value"] == "0"
+    _set_meta(d, no_parcels=True, drt_path_search=None)
+    k = _by_name(_long_rows(build(d, no_events=True, out_dir=tmp_path / "noparcels")))
+    assert "parcel_submit_order_sweep" not in k and "drt_path_search_sparse" not in k
+    # the key is written for every scenario; on a baseline run it says nothing
+    k = _by_name(_long_rows(build(DRT_FIX, no_events=True, out_dir=tmp_path / "absent")))
+    assert "parcel_submit_order_sweep" not in k and "drt_path_search_sparse" not in k
+
+
 def test_v1_metadata_without_the_key_gets_no_background_row(tmp_path):
     k = _by_name(_long_rows(build(DRT_FIX, no_events=True, out_dir=tmp_path)))
     assert "background_traffic" not in k
