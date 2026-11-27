@@ -591,3 +591,24 @@ def test_depot_chart_uses_sorted_union_and_aligns_arrivals():
     # fixed per-series slots preserved (Abfahrten=0, Ankünfte=1)
     slots = {d["label"]: d.get("__slot") for d in cfg["data"]["datasets"]}
     assert slots["Abfahrten"] == 0 and slots["Ankünfte"] == 1
+
+
+def test_missed_parcels_tile_is_labelled_as_the_overlay():
+    """parcels_missed is the not-at-home overlay (METHODS-LOG 2.66): a label on parcels that
+    were driven and handed over, not a transport outcome. L1 showed "Verpasste Pakete 387"
+    beside "Zustellquote 100 %"."""
+    html, _ = render_lmd.build_tab(_data(_full_kpis(), _full_provider()), uid="lmd")
+    assert "Verpasste Pakete" not in html
+    assert '<div class="l">Not-at-home-Overlay</div>' in html
+    assert "nicht in der Zustellquote" in html
+
+
+def test_distance_and_tour_hour_tiles_carry_the_figures_comparable_to_the_integrated_arms():
+    """Part 2 (2026-11-25): van km as a share of the fleet km and parcels per tour hour, the
+    counterparts of the Cargo-Hitching tab's Fracht-km and Pakete je Fracht-Fzg-h."""
+    rows = _full_kpis() + _kpi_rows([("fleet_km_freight_share", 0.093542)], group="system")
+    html, _ = render_lmd.build_tab(_data(rows, _full_provider()), uid="lmd")
+    assert "9,4 % der Flotten-km" in html
+    kp = {r["kpi_name"]: r["value"] for r in rows}
+    per_h = kp["parcels_total"] / kp["freight_tour_hours"]
+    assert ("{:.1f}".format(per_h).replace(".", ",") + " Pakete je Tourstunde") in html

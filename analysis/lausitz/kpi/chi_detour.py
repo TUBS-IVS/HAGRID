@@ -57,6 +57,7 @@ from pathlib import Path
 
 import pandas as pd
 
+import run_meta
 from common import row
 from distributions import bin_fixed, dist_row
 
@@ -82,6 +83,18 @@ def has_detour_csv(run_dir, meta):
     return (Path(run_dir) / (meta.prefix + FILE_SUFFIX)).exists()
 
 
+def parcels_by_segment(run_dir, prefix):
+    """{parcel person id: parcels in the segment} from the detour file ({} without it). The
+    `segment` column is the id of the segment's parcel person, so it joins on the events."""
+    path = Path(run_dir) / (prefix + FILE_SUFFIX)
+    if not path.exists():
+        return {}
+    df = pd.read_csv(path, sep=";")
+    if df.empty:
+        return {}
+    return {str(s): int(n) for s, n in zip(df["segment"], df["parcels"])}
+
+
 def extract(run_dir, prefix):
     """Returns (long_rows, distribution_rows)."""
     path = Path(run_dir) / (prefix + FILE_SUFFIX)
@@ -103,6 +116,14 @@ def extract(run_dir, prefix):
         row("channel", "chi_detour_evaluations_total", int(df["evaluations"].sum()),
             "attempts", "shareduse_detour_min"),
     ]
+    # The file has no version stamp, but the run's metadata can prove the vintage:
+    # RunMetadataWriter writes `chi_gate_form` only since 1e0114f (2026-11-19), long after the
+    # 2026-08-13 gate fix. Its presence marks the file post-fix; its absence proves nothing.
+    meta = run_meta.read_metadata_json(run_dir) or {}
+    if "chi_gate_form" in meta:
+        rows.append(row("channel", "chi_detour_post_fix", 1, "flag",
+                        "run_metadata.json chi_gate_form=" + str(meta["chi_gate_form"])
+                        + " (key exists only in code after the 2026-08-13 gate fix)"))
     dist_rows = []
 
     delivered = df[df["outcome"].isin(DELIVERED_OUTCOMES)]["min_detour_s"]

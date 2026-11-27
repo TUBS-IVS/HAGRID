@@ -26,6 +26,10 @@ HOME_RE = re.compile(r'(?i)[a-z]:/Users/[^/]+')
 # the checkout location of the repo itself: C:/Users/<u>/Documents/GitHub/HAGRID/ on Windows,
 # /home/<u>/HAGRID/ on the Lausitz VM -- same files, not a parameter difference
 REPO_RE = re.compile(r'[^;,"]*?/HAGRID/')   # spaces allowed: "C:/Users/Hendrik Bimmermann/..."
+# ... and a clone that is not called HAGRID (C:/lv2, C:/h1c, HAGRID-1d): anchored at the directory
+# every run path goes through inside the repo, in the current and in the old layout
+REPO_DIRS = ('hagrid/simulation', 'parcel-demand-2-matsim-pipeline')
+REPO_ANCHOR_RE = re.compile(r'[^;,"]*?/(?=(?:' + '|'.join(REPO_DIRS) + r')/)')
 NODE_RE = re.compile(
     r'<(module|parameterset)\s+(?:name|type)="([^"]+)"'
     r'|</(?:module|parameterset)>'
@@ -62,6 +66,7 @@ def params(path):
                 if sweep:
                     out.setdefault(SWEEP_KEY, []).append(sweep.group(1))
             val = TAG_RE.sub('<RUN>', val)
+            val = REPO_ANCHOR_RE.sub('<REPO>/', val)
             val = REPO_RE.sub('<REPO>/', val)
             val = HOME_RE.sub('<HOME>', val)
             val = val.replace('/./', '/')

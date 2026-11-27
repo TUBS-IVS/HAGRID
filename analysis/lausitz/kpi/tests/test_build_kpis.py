@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import gzip
+import pytest
 import json
 import shutil
 import sys
@@ -591,3 +592,129 @@ def test_build_has_no_fallback_rows_when_run_metadata_carries_both_times(tmp_pat
     assert "sim_end_source" not in m
     # the open STAY task is still closed at the sim end: counted, from run_metadata's end
     assert m["open_tasks_closed"][6] == "1"
+
+
+def test_build_writes_the_vehicle_km_by_category_rows(tmp_path):
+    """Dashboard package part 2 (2026-11-25): the km twin of the vehicle hours must reach
+    kpis_long.csv, i.e. be appended before kpi_writer.write_long. mini_events' DRT links
+    are not in the mini network, so the values are 0 -- this pins the wiring, the values
+    are pinned in test_service_peak."""
+    d = _make_mini_events_run(tmp_path)
+
+    out = build(d, no_events=False, out_dir=tmp_path / "out")
+
+    long_txt = (out / "kpis_long.csv").read_text(encoding="utf-8")
+    for name in ("vehicle_km_passenger", "vehicle_km_mixed", "vehicle_km_parcel_only",
+                 "vehicle_km_freight_task", "vehicle_km_empty_to_parcel",
+                 "vehicle_km_empty_to_passenger", "vehicle_km_rebalancing",
+                 "vehicle_km_homing", "vehicle_km_empty_other", "fleet_km_freight"):
+        assert ";system;" + name + ";" in long_txt, name
+
+
+def test_build_writes_the_vehicle_hours_by_use_rows(tmp_path):
+    """2026-11-25: the hour twin of vehicle_km_*; needs the reconstruction only, not the
+    network, so it must be there even when the links have no geometry."""
+    d = _make_mini_events_run(tmp_path)
+
+    out = build(d, no_events=False, out_dir=tmp_path / "out")
+
+    long_txt = (out / "kpis_long.csv").read_text(encoding="utf-8")
+    for name in ("vehicle_hours_use_passenger", "vehicle_hours_use_idle",
+                 "vehicle_hours_use_off_duty", "vehicle_hours_use_empty_to_parcel"):
+        assert ";system;" + name + ";" in long_txt, name
+
+
+def test_corrupt_detour_file_does_not_abort_the_build(tmp_path):
+    """Policy of the chi-detour block: a detour file that exists but cannot be read is
+    flagged (meta/chi_detour_skipped), never fatal. The parcel-deliveries series added on
+    2026-11-25 reads the same file for the segment sizes and must follow that policy."""
+    d = _make_mini_events_run(tmp_path)
+    (d / "MINI.shareduse_detour_min.csv").write_text("not;the;right;columns\n1;2;3;4\n",
+                                                     encoding="utf-8")
+
+    out = build(d, no_events=False, out_dir=tmp_path / "out")
+
+    assert ";meta;chi_detour_skipped;" in (out / "kpis_long.csv").read_text(encoding="utf-8")
+    assert (out / "kpi_timeseries.csv").exists()
+
+
+# Link to the run overview (2026-11-26) ---------------------------------------------------------
+
+def test_board_in_the_run_dir_links_to_the_overview_two_levels_up(tmp_path):
+    """<root>/<run>/analysis/kpi_dashboard.html -> <root>/kpi_overview.html, with this run
+    pre-selected. A board written elsewhere (--out-dir) has no known way there: no link."""
+    d = tmp_path / "DRT_BASELINE_13052025_x y_iter1_jsprit1"
+    shutil.copytree(FIX, d)
+    out = build(d, no_events=True)
+    html = (out / "kpi_dashboard.html").read_text(encoding="utf-8")
+    assert 'href="../../kpi_overview.html#sel=DRT_BASELINE_13052025_x%20y_iter1_jsprit1"' in html
+    other = build(d, no_events=True, out_dir=tmp_path / "elsewhere")
+    assert "kpi_overview" not in (other / "kpi_dashboard.html").read_text(encoding="utf-8")
+
+
+# Review 2026-11-27 (I2, I4): wiring of the build that no test pinned ---------------------------
+
+def _built_rows(out):
+    import csv
+    import coverage
+    rows = []
+    with open(out / "kpis_long.csv", encoding="utf-8") as fh:
+        for r in csv.DictReader(fh, delimiter=";"):
+            try:
+                value = float(r["value"])
+            except ValueError:
+                continue
+            rows.append({"kpi_name": r["kpi_name"], "value": value,
+                         coverage.COVERAGE_KEY: r["coverage"]})
+    return rows
+
+
+def test_fleet_km_totals_finds_the_rows_the_extractors_really_write(tmp_path):
+    """The freight share needs the van km and the DRT km of the final iteration, looked up by
+    row name. Read from a real build, so a rename in an extractor shows here: with both names
+    broken the Baseline share became 0 % on unscaled km and the suite stayed green."""
+    import build_kpis
+    d = tmp_path / "modularrun_copy"
+    shutil.copytree(Path(__file__).parent / "fixtures" / "modularrun", d)
+    out = build(d, no_events=True, out_dir=tmp_path / "out")
+
+    lmd_km, drt_km = build_kpis.fleet_km_totals(_built_rows(out))
+
+    assert lmd_km == pytest.approx(4047.69)
+    # this run has no plateau window: drt_vehicle_km IS its final iteration, there is no twin
+    assert drt_km == pytest.approx(48885.5)
+
+
+def test_fleet_km_totals_takes_the_final_iteration_and_never_a_plateau_mean():
+    import build_kpis
+    import coverage
+    key = coverage.COVERAGE_KEY
+    plateau = {"kpi_name": "drt_vehicle_km", "value": 100.0, key: coverage.PLATEAU}
+    twin = {"kpi_name": "drt_vehicle_km_final_iteration", "value": 90.0, key: coverage.FINAL_ITERATION}
+    short = {"kpi_name": "drt_vehicle_km", "value": 80.0, key: coverage.FINAL_ITERATION}
+    assert build_kpis.fleet_km_totals([plateau, twin]) == (None, 90.0)
+    assert build_kpis.fleet_km_totals([short]) == (None, 80.0)       # run shorter than the window
+    assert build_kpis.fleet_km_totals([plateau]) == (None, None)     # old CSV: a mean, no twin
+    assert build_kpis.fleet_km_totals([]) == (None, None)
+
+
+def test_build_writes_the_parcel_series_of_a_run_with_parcel_persons(tmp_path):
+    """1c: segments loaded and dropped off per hour reach kpi_timeseries.csv."""
+    import csv
+    d = _make_mini_events_run(tmp_path)
+    events = d / "MINI.output_events.xml.gz"
+    with gzip.open(events, "rt", encoding="utf-8") as fh:
+        text = fh.read()
+    extra = ('<event time="30000.0" type="PersonEntersVehicle" person="parcel_x_1" vehicle="drt_veh_1"/>\n'
+             '<event time="33000.0" type="PersonLeavesVehicle" person="parcel_x_1" vehicle="drt_veh_1"/>\n')
+    assert text.count("</events>") == 1
+    with gzip.open(events, "wt", encoding="utf-8") as fh:
+        fh.write(text.replace("</events>", extra + "</events>"))
+
+    out = build(d, no_events=False, out_dir=tmp_path / "out")
+
+    with open(out / "kpi_timeseries.csv", encoding="utf-8") as fh:
+        ts = {(r["series"], int(float(r["hour"]))): float(r["value"])
+              for r in csv.DictReader(fh, delimiter=";")}
+    assert ts[("parcel_segments_picked_up", 8)] == 1.0
+    assert ts[("parcel_segments_delivered", 9)] == 1.0

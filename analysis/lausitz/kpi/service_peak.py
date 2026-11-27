@@ -66,6 +66,8 @@ from pax_only import PARCEL_PREFIX
 
 CATEGORIES = ("passenger", "freight", "rebalancing", "homing", "idle", "off_duty")
 ACTIVE = ("passenger", "freight", "rebalancing", "homing")
+#: The categories of the fleet-in-use peak (kpi_rows): ACTIVE without the drive home.
+IN_USE = ("passenger", "freight", "rebalancing")
 COLUMNS = ("slot_start_s", "slot_end_s") + CATEGORIES + ("mixed_diag",)
 PROFILE_FILE = "service_profile_5min.csv"
 STEP_S = 300
@@ -202,7 +204,13 @@ def _vehicle(seq, events, window, horizon):
     off_duty = rest & ~in_window
     masks = {"passenger": passenger, "freight": freight, "rebalancing": rebalancing,
              "homing": homing, "idle": idle, "off_duty": off_duty,
-             "mixed_diag": pax_on & parcel_on}
+             "mixed_diag": pax_on & parcel_on,
+             # un-ranked state for km_by_use, which splits by occupancy first
+             "_raw": {"pax_on": pax_on, "parcel_on": parcel_on, "pax_task": in_pax_task,
+                      "parcel_task": in_parcel_task,
+                      "freight_bucket": np.isin(bucket, FREIGHT_BUCKETS),
+                      "rebalance": bucket == "REBALANCE", "homing": bucket == "HOMING",
+                      "in_window": in_window}}
     dur = np.diff(b)
     active = passenger | freight | rebalancing | homing
     extras = {"overtime_s": float(dur[active & ~in_window].sum()),
@@ -287,6 +295,15 @@ def kpi_rows(df, totals):
                        "vehicles", src))
         out.append(row("system", "service_peak_time_s", float(df["slot_start_s"].iloc[k]),
                        "s", src + " (slot start)"))
+        # the fleet's own peak: vehicles out for passengers, freight or rebalancing. In 1c it lies
+        # in the morning parcel wave, hours before the passenger peak above. Without homing: at
+        # service end the whole fleet drives home at once, which is no peak of the service.
+        in_use = df[list(IN_USE)].sum(axis=1)
+        k = int(in_use.values.argmax())
+        out.append(row("system", "fleet_in_use_peak_vehicles", float(in_use.iloc[k]), "vehicles",
+                       src + "; " + " + ".join(IN_USE)))
+        out.append(row("system", "fleet_in_use_peak_time_s", float(df["slot_start_s"].iloc[k]),
+                       "s", src + " (slot start)"))
     for c in ACTIVE + ("idle", "off_duty"):
         out.append(row("system", "vehicle_hours_" + c, vs[c] / 3600.0, "h", src))
     out.append(row("system", "vehicle_hours_overtime", totals["overtime_s"] / 3600.0, "h",
@@ -309,6 +326,157 @@ def kpi_rows(df, totals):
         out.append(row("meta", "service_profile_no_windows", 1, "flag",
                        "no fleet file: every vehicle on duty for the whole horizon, "
                        "off_duty is 0 by construction"))
+    return out
+
+
+#: Exclusive use classes of the DRT fleet km, first match wins (km_by_use).
+KM_CLASSES = ("mixed", "passenger", "parcel_only", "freight_task", "empty_to_parcel",
+              "empty_to_passenger", "rebalancing", "homing", "empty_other")
+#: The classes that are freight km of the DRT fleet (METHODS-LOG 2.100).
+KM_FREIGHT = ("parcel_only", "freight_task", "empty_to_parcel")
+
+
+def _use_split(raw, sel=slice(None)):
+    """The exclusive use classes over `raw[...][sel]`, first match wins: {class: bool array}
+    for the eight named classes of KM_CLASSES plus `empty_other` for what is left."""
+    pax, parcel = raw["pax_on"][sel], raw["parcel_on"][sel]
+    rest = np.ones(len(pax), bool)
+    out = {}
+    for name, m in (("mixed", pax & parcel), ("passenger", pax), ("parcel_only", parcel),
+                    ("freight_task", raw["freight_bucket"][sel]),
+                    ("empty_to_parcel", raw["parcel_task"][sel]),
+                    ("empty_to_passenger", raw["pax_task"][sel]),
+                    ("rebalancing", raw["rebalance"][sel]),
+                    ("homing", raw["homing"][sel])):
+        out[name] = rest & m
+        rest = rest & ~out[name]
+    out["empty_other"] = rest
+    return out
+
+
+#: Use classes of the fleet's TIME: the km classes, with what is left split by the service
+#: window like in the hour profile.
+HOUR_CLASSES = KM_CLASSES[:-1] + ("idle", "off_duty")
+
+
+def hours_by_use(recon, drt_cache):
+    """Vehicle hours of the DRT fleet by the use classes of `km_by_use`, {class: h} over
+    `HOUR_CLASSES`. Unlike the km, time also passes at stops: `empty_to_parcel` and
+    `empty_to_passenger` hold the approach AND the stop it leads to with nobody aboard
+    (loading at the depot, the delivery dwell after the parcel left, boarding, alighting).
+    Everything else is `idle` inside the vehicle's service window and `off_duty` outside,
+    so the classes sum to vehicles x horizon.
+
+    These are NOT the categories of the hour profile (`vehicle_hours_passenger` etc.): there
+    a drive with passenger and parcel aboard is `passenger`, here it is `mixed`."""
+    horizon = float(recon.get("sim_horizon") or recon["fleet"].get("sim_end_s") or 0.0)
+    windows = recon["fleet"].get("windows") or {}
+    hours = {c: 0.0 for c in HOUR_CLASSES}
+    if horizon <= 0:
+        return hours
+    boardings = read_boardings(drt_cache)
+    for v in recon["per_veh"]:
+        b, masks, _ = _vehicle(recon["per_veh"][v].get("task_seq", []), boardings.get(v, []),
+                               windows.get(v, (0.0, horizon)), horizon)
+        dur = np.diff(b)
+        raw = masks["_raw"]
+        split = _use_split(raw)
+        rest = split.pop("empty_other")
+        for name, m in split.items():
+            hours[name] += float(dur[m].sum()) / 3600.0
+        hours["idle"] += float(dur[rest & raw["in_window"]].sum()) / 3600.0
+        hours["off_duty"] += float(dur[rest & ~raw["in_window"]].sum()) / 3600.0
+    return hours
+
+
+def hours_rows(hours):
+    """KPI rows for `hours_by_use` (group `system`), named `vehicle_hours_use_<class>` to
+    keep them apart from the hour-profile categories `vehicle_hours_<category>`."""
+    src = ("events: task_seq + passenger ids, use class by who is aboard and where the "
+           "vehicle is heading (same classes as vehicle_km_*)")
+    return [row("system", "vehicle_hours_use_" + c, hours[c], "h", src) for c in HOUR_CLASSES]
+
+
+def km_by_use(recon, drt_cache, veh_path_ts, link_geo):
+    """Vehicle-km of the DRT fleet by use class, {class: km} over `KM_CLASSES`.
+
+    A link counts for the state of the vehicle at the moment it ENTERS the link
+    (`veh_path_ts` = geometry.reconstruct_drt_paths_detailed: per vehicle
+    [(link_id, occ_pax, occ_parcels, t)]). Loaded km go by who is aboard, empty km by where
+    the drive leads:
+
+    1. ``mixed``              passenger AND parcel aboard
+    2. ``passenger``          passenger aboard, no parcel
+    3. ``parcel_only``        parcel aboard, no passenger (1c)
+    4. ``freight_task``       a Modular freight task (1d: approach to the tour depot, loaded
+                              tour, return; the capsule carries no parcel persons)
+    5. ``empty_to_parcel``    empty, on the approach to a parcel pickup
+    6. ``empty_to_passenger`` empty, on the approach to a passenger pickup
+    7. ``rebalancing`` / 8. ``homing``   the RELOCATE drives
+    9. ``empty_other``        any other empty drive
+
+    This is deliberately NOT the category split of the hour profile, where the approach to a
+    passenger pickup is `passenger` even with a parcel aboard. The km classes follow
+    METHODS-LOG 2.100 (parcel-only + empty runs to parcel pickups = freight), so the board
+    and the log show one number. "Approach" is the same rule as in the hour profile
+    (_task_flags). Links without geometry are skipped, as in the veh_km of build_kpis."""
+    horizon = float(recon.get("sim_horizon") or recon["fleet"].get("sim_end_s") or 0.0)
+    windows = recon["fleet"].get("windows") or {}
+    boardings = read_boardings(drt_cache)
+    km = {c: 0.0 for c in KM_CLASSES}
+    if horizon <= 0:
+        return km
+    for v, path in (veh_path_ts or {}).items():
+        if v not in recon["per_veh"] or not path:
+            continue
+        b, masks, _ = _vehicle(recon["per_veh"][v].get("task_seq", []), boardings.get(v, []),
+                               windows.get(v, (0.0, horizon)), horizon)
+        if len(b) < 2:
+            continue
+        t = np.array([p[3] for p in path], float)
+        length = np.array([link_geo[p[0]].length_m if p[0] in link_geo else 0.0 for p in path])
+        seg = np.clip(np.searchsorted(b, t, side="right") - 1, 0, len(b) - 2)
+        for name, m in _use_split(masks["_raw"], seg).items():
+            km[name] += float(length[m].sum()) / 1000.0
+    return km
+
+
+def km_rows(km, lmd_km=None, drt_total_km=None):
+    """KPI rows for `km_by_use` (group `system`) and the freight share of the fleet km.
+
+    `lmd_km`: km of a separate van fleet (Baseline, freight_vehicle_km).
+    `drt_total_km`: the DRT fleet km of the final iteration from drt_vehicle_stats -- the
+    authoritative total; the event reconstruction runs a few percent low. The share is
+    freight km over ALL fleet km, DRT plus vans, so the three arms read on one definition
+    (METHODS-LOG 2.100): Baseline = vans / (DRT + vans), 1c = parcel-only + empty runs to
+    parcel pickups, 1d = Modular freight tasks, each over the DRT km."""
+    src = "events: entered link x link length, use class of the vehicle at link entry"
+    out = [row("system", "vehicle_km_" + c, km[c], "km", src + " (raw event km)")
+           for c in KM_CLASSES]
+    vans = float(lmd_km or 0.0)
+    event_total = sum(km.values())
+    # The class km are scaled to the authoritative DRT total before they meet the van km:
+    # unscaled, the DRT freight km would sit on a smaller base than the vans and the total.
+    if drt_total_km and event_total > 0:
+        factor, drt_total = float(drt_total_km) / event_total, float(drt_total_km)
+        basis = "event km x %.4f = drt_vehicle_stats km of the final iteration" % factor
+    else:
+        factor, drt_total = 1.0, event_total
+        basis = "event km (no drt_vehicle_stats total)"
+    freight = sum(km[c] for c in KM_FREIGHT) * factor + vans
+    total = drt_total + vans
+    parts = "parcel_only + freight_task + empty_to_parcel" + (
+        " + van km (freight_vehicle_km)" if vans else "")
+    out.append(row("system", "fleet_km_freight", freight, "km",
+                   src + "; " + parts + "; " + basis))
+    if total > 0:
+        over = "; over the DRT km" + (" + van km" if vans else "") + "; " + basis
+        out.append(row("system", "fleet_km_freight_share", freight / total, "share",
+                       src + "; " + parts + over))
+        out.append(row("system", "fleet_km_freight_share_incl_mixed",
+                       (freight + km["mixed"] * factor) / total, "share",
+                       src + "; " + parts + ", plus the km with passenger AND parcel aboard"
+                       + over))
     return out
 
 

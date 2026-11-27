@@ -107,6 +107,50 @@ def extract(run_dir, prefix, freight_cache=None):
     return rows
 
 
+_RE_PERSON = re.compile(r'person="([^"]+)"')
+_RE_VEHICLE = re.compile(r'vehicle="([^"]+)"')
+
+
+def parcel_deliveries(drt_cache, parcels_by_segment):
+    """1c: parcel segments loaded per hour (`parcel_segments_picked_up`), dropped off per
+    hour (`parcel_segments_delivered`) and, when every delivered segment has a known size,
+    the parcels in them (`parcels_delivered`). Loading and drop-off are the
+    PersonEntersVehicle / PersonLeavesVehicle of a parcel person on a DRT vehicle -- the
+    physical events, unlike the hourly rides, which are bucketed by the hour the request
+    was placed. Final iteration. [] on a run without parcel persons.
+
+    `parcels_by_segment`: chi_detour.parcels_by_segment. If a delivered segment is missing
+    there the parcel series is left out entirely -- a curve that silently lacks segments
+    would read low without saying so."""
+    seg, picked, parcels, known = {}, {}, {}, True
+    with open(drt_cache, "r", encoding="utf-8") as f:
+        for line in f:
+            enters = 'type="PersonEntersVehicle"' in line
+            if not enters and 'type="PersonLeavesVehicle"' not in line:
+                continue
+            mp, mv, mt = _RE_PERSON.search(line), _RE_VEHICLE.search(line), RE_TIME.search(line)
+            if not (mp and mv and mt):
+                continue
+            person = mp.group(1)
+            if not person.startswith(pax_only.PARCEL_PREFIX) or not mv.group(1).startswith("drt_"):
+                continue
+            h = int(float(mt.group(1)) // 3600)
+            if enters:
+                picked[h] = picked.get(h, 0) + 1
+                continue
+            seg[h] = seg.get(h, 0) + 1
+            if person in parcels_by_segment:
+                parcels[h] = parcels.get(h, 0) + parcels_by_segment[person]
+            else:
+                known = False
+    rows = [_ts("parcel_segments_picked_up", h, picked[h], "segments/h")
+            for h in sorted(picked)]
+    rows += [_ts("parcel_segments_delivered", h, seg[h], "segments/h") for h in sorted(seg)]
+    if known:
+        rows += [_ts("parcels_delivered", h, parcels[h], "parcels/h") for h in sorted(parcels)]
+    return rows
+
+
 def write(series_rows, meta, out_file):
     with open(out_file, "w", encoding="utf-8", newline="") as f:
         w = csv.writer(f, delimiter=";")

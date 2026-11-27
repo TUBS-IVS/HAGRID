@@ -181,3 +181,25 @@ def test_rows_within_the_channel_group(tmp_path):
     for r in chi_detour.extract(tmp_path, "R")[0]:
         assert r["kpi_group"] == "channel", r["kpi_name"]
         assert r["source"] == "shareduse_detour_min"
+
+
+def test_run_with_gate_form_metadata_is_marked_post_fix(tmp_path):
+    """run_metadata.json carries `chi_gate_form` only since 1e0114f (2026-11-19), long after
+    the 2026-08-13 gate fix: its presence proves the detour file is post-fix."""
+    _write(tmp_path, "RUN", "seg1;3;5;120.0;delivered")
+    (tmp_path / "run_metadata.json").write_text('{"chi_gate_form": "marginal"}', encoding="utf-8")
+    long = _long(tmp_path, "RUN")
+    assert long["chi_detour_post_fix"]["value"] == 1
+
+
+def test_run_without_that_metadata_is_not_marked(tmp_path):
+    _write(tmp_path, "RUN", "seg1;3;5;120.0;delivered")
+    assert "chi_detour_post_fix" not in _long(tmp_path, "RUN")
+    (tmp_path / "run_metadata.json").write_text('{"scenario": "DRT_SHAREDUSE"}', encoding="utf-8")
+    assert "chi_detour_post_fix" not in _long(tmp_path, "RUN")
+
+
+def test_parcels_by_segment_maps_the_parcel_person_to_its_size(tmp_path):
+    _write(tmp_path, "RUN", "parcel_a;4;5;120.0;delivered", "parcel_b;12;9;300.0;delivered")
+    assert chi_detour.parcels_by_segment(tmp_path, "RUN") == {"parcel_a": 4, "parcel_b": 12}
+    assert chi_detour.parcels_by_segment(tmp_path, "OTHER") == {}

@@ -121,7 +121,14 @@ class JspritCacheKeyTest {
                     return key(f.baselineWithProfile(SETTINGS));
                 }),
                 new Case("modular background profile set", f -> key(f.modular()),
-                        f -> key(f.modular().withBackgroundProfile(f.p("jsprit_link_tt.csv"), SETTINGS))));
+                        f -> key(f.modular().withBackgroundProfile(f.p("jsprit_link_tt.csv"), SETTINGS))),
+                // tour folding (keys tourFoldCeilingS / tourFoldBudgetS): a hit that ignored it would hand a
+                // folded run the unfolded plan, or the reverse
+                new Case("tour folding on", f -> key(f.modular()), f -> key(f.modular().withTourFolding(14400, 3600))),
+                new Case("tour fold ceiling", f -> key(f.modular().withTourFolding(14400, 3600)),
+                        f -> key(f.modular().withTourFolding(12600, 3600))),
+                new Case("tour fold budget", f -> key(f.modular().withTourFolding(14400, 3600)),
+                        f -> key(f.modular().withTourFolding(14400, 7200))));
     }
 
     @ParameterizedTest(name = "{0}")

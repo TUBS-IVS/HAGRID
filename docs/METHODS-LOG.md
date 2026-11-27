@@ -6242,11 +6242,289 @@ schwach, der ÖV-Boden (v1-Anteil 0,5 %) nicht repräsentativ.
 nur die Schranken-Größen (§2.106) und die Spreetal-Leerstunden (§2.105); Wartezeit, Nachfrage,
 χ-Anstieg, Anfahrt-Plus in 1d und Morgenreserve sind konfundiert.
 
-### 2.111 Kurztests an L1r–L3r: Paket-Wiederholungsschleife und Zusage-Treue
+---
+
+### 2.108 1c: Aufzeichnung je angenommener Paket-Einfügung
+
+`trägt` (Definitionen, durch Tests belegt) · `vorläufig` (Befund Andocken: ein Mini-Lauf und der
+MATSim-Quelltext, Häufigkeit in echten Läufen ungemessen). Code 2026-11-26, Branch
+`dashboard-v2-fixes`: `AcceptedInsertionLog`, `RecordingRequestInsertionScheduler`,
+`ScheduleSnapshot`; verhaltensneutral (der Fahrplan wird nur gelesen; gemessen, siehe „Erster Lauf“).
+
+Datei `<prefix>.shareduse_accepted_insertions.csv`, letzte Iteration, eine Zeile je Segment, das
+der Dispatcher auf ein Fahrzeug nimmt. Geschrieben dort, wo die Einfügung in den Fahrplan kommt
+(`RequestInsertionScheduler`), nicht im Kostenrechner, der jeden Kandidaten sieht.
+
+| Spalte | Bedeutung | Quelle |
+|---|---|---|
+| `vehicle_extra_s` | Zeit, die die Einfügesuche dem Fahrzeug zurechnet, inkl. Lade- und Haustürzeit des Segments | `DetourTimeInfo.getTotalTimeLoss()` |
+| `vehicle_detour_s` | Wert, den das χ-Gate mit χ vergleicht (Fahrzeit, je `chiGateForm`) | `ChiGateInsertionCostCalculator.gateSeconds` |
+| `vehicle_busy_until_shift_s` | um wie viel später der letzte geplante Halt des Fahrzeugs endet | Fahrplan vor/nach der Einfügung |
+| `pax_aboard`, `pax_aboard_delay_s` | Fahrgäste im Fahrzeug, Summe ihrer Ankunftsverzögerungen | Beginn des Ausstiegshalts vor/nach |
+| `pax_scheduled`, `pax_scheduled_delay_s`, `pax_scheduled_wait_delay_s` | eingeplante, noch nicht abgeholte Fahrgäste: Ankunftsverzögerung, davon spätere Abholung | wie oben, zusätzlich Beginn des Einstiegshalts |
+| `segments_other`, `segments_other_delay_s` | Paket-Segmente, die schon im Fahrplan stehen | wie oben |
+| `stops_ahead` | Halte vor der Einfügung; 0 = Fahrzeug ohne Plan, niemand kann verzögert werden | Fahrplan vorher |
+
+- **„An Bord“** ist jede Anfrage mit einem Ausstieg voraus, deren Einstieg nicht in einem noch
+  nicht begonnenen Halt liegt, also auch ein Fahrgast, der am laufenden Halt gerade einsteigt.
+  Wer am laufenden Halt aussteigt, zählt nicht mehr.
+- **Verzögerung ist geplante Verzögerung** zum Zeitpunkt der Einfügung. Eine spätere Einfügung in
+  dasselbe Fahrzeug verschiebt dieselben Fahrgäste erneut und ist eine eigene Zeile. Die Summe ist
+  kein Vergleich mit einem Lauf ohne Pakete.
+- **Gegenprobe** (`AcceptedInsertionRecordingTest`): ein Fahrzeug, ein Fahrgast, ein Segment mit
+  3 Paketen auf dem Weg des Fahrgasts; derselbe Lauf ohne Segment. Aufgezeichnet 361 s, im Mobsim
+  kommt der Fahrgast 361 s später an (29.440 gegen 29.079 s).
+- **Befund Andocken:** Im selben Mini-Lauf schätzt die Suche 391 s, der Fahrplan wächst um 361 s.
+  Das Segment dockt an den geplanten Einstiegshalt des Fahrgasts an (90 s Ladezeit gegen 60 s
+  Halt). Die Suche verlängert den Halt ab Haltbeginn (`InsertionDetourTimeCalculator`), der
+  Scheduler ab dem Einfügezeitpunkt (`DefaultRequestInsertionScheduler`:
+  `updateEndTimeForPickup(…, now, …)`, drt 2025.0). Liegt der Halt weit genug in der Zukunft,
+  verlängert das Beladen ihn nicht: Der Halt dauert im Mobsim 60 s. Größe im echten Lauf:
+  Summe `vehicle_extra_s − vehicle_busy_until_shift_s` (Board-Kennzahl
+  `insertion_estimate_gap_s_sum`). Für `depotLoading=additive` nicht geprüft.
+
+**Erster Lauf (2026-11-26):** `v2_L2rec_1c_f140` (Sim, 250 It., Spec = L2r, Commit `a257d5d`,
+Code-Fingerprint `76bb61e2…`; Versuch 2, Versuch 1 nativer Absturz it.32). Aufzeichnung it.250:
+
+| Größe | Wert |
+|---|---|
+| Zeilen / Segmente / Pakete | 956 / 956 / 6.045 (= zugestellt), 07:30–11:50 Uhr |
+| Fahrzeugzeit (`vehicle_busy_until_shift_s`) | 298,5 h; je Segment Mittel 1.124 s, Median 1.102 s; je Paket 177,8 s |
+| Einfügungen auf ein Fahrzeug ohne Halt voraus | 315 (32,9 %), dort 142,0 h |
+| Einfügungen mit Fahrgast im Fahrplan / mit Verzögerung > 0 | 242 (25,3 %) / 85 (8,9 %) |
+| Fahrgast-Begegnungen an Bord / eingeplant | 400 / 65 |
+| Verzögerung an Bord / eingeplant (davon spätere Abholung) | 3,94 h / 4,54 h (0,38 h); zusammen 8,47 h, je Paket 5,05 s |
+| je verzögernder Einfügung (Summe über ihre Fahrgäste) | Median 258 s, P90 801 s, Max 1.388 s |
+| andere Segmente im Fahrplan | 600 Begegnungen, 20,1 h |
+| χ-Wert der angenommenen Einfügungen (`vehicle_detour_s`) | Median 413 s, P90 740 s, Max 897 s (χ = 900) |
+| Schätzung − Fahrplan (`insertion_estimate_gap_s_sum`) | −3.541 s; gleich (≤ 1 s) in 907 Zeilen (94,9 %) |
+
+- **Andocken im echten Lauf vernachlässigbar:** Die Suche schätzt in 7 von 956 Einfügungen mehr,
+  als der Fahrplan wächst, zusammen 907 s. Gilt für `depotLoading=additive`.
+- Umgekehrt wächst der Fahrplan in 42 Einfügungen stärker als geschätzt (−4.456 s, Median −87 s):
+  23 auf Fahrzeugen ohne Halt voraus (−3.309 s), 19 mit Halt voraus (−1.147 s). Wahrscheinliche
+  Ursache der ersten Gruppe (Review 2026-11-27, aus dem Code, nicht an den Zeilen geprüft): Für
+  ein Fahrzeug ohne Halt zählt die Aufzeichnung ab dem Einfügezeitpunkt, die Suche ab dem
+  Startpunkt des Fahrzeugs; fährt es gerade (Rebalancing), ist das das Ende des laufenden Links,
+  und die Differenz ist der Rest dieses Links. Für die 19 Zeilen mit Halt voraus gibt es keine
+  Erklärung.
+- Die Segmente werden per Modellsetzung 07:30–10:00 Uhr eingereicht; 65 % der Fahrzeugzeit fällt
+  auf Einfügungen zwischen 08 und 10 Uhr (192,7 von 298,5 h).
+- **Verhaltensneutral, gemessen:** 3-It.-Smoke mit den Klassen von `7ba728f` (Stand vor der
+  Aufzeichnung) vor dem Sim-JAR im Klassenpfad (`v2_Spre_1c_f140`) gegen `v2_Srec_1c_f140`
+  (`a257d5d`, sonst gleich): `drt_customer_stats`, `drt_vehicle_stats`, `scorestats`, `modestats`
+  und `shareduse_channel_stats_iterations` in allen vier Iterationen gleich.
+- L2rec ist trotzdem nicht „L2r plus Datei“: Die beiden Läufe unterscheiden sich ab it.1 (§2.111).
+- Board: Kachel „Fahrgast-Verzögerung je Paket“ in Sekunden (`a8c4100`).
+
+### 2.109 1d: Die Tourenzahl liegt an der harten Dauergrenze, nicht am Optimierer
+
+`vorläufig` (ein v1-Lauf, `DRT_MODULAR_13052025_d1d_f130_d30_th02`, Seed 1337, it.250; L3r hat
+dieselbe Grenze und laut §2.107 ebenfalls 54 Touren, seine Events liegen lokal nicht vor). Quelle:
+`modularTour`-Events über `kpi_modular_tours.csv` (Board, `modular_tours.py`); Prüfsummen gegen
+`modular_tour_stats.csv` exakt (54 Touren, 6.052 Pakete, 892 Stopps, 727,4 / 604,6 km; Summe der
+Tourdauern 178,31 h = `freight_vehicle_hours`).
+
+Grenze: `maxTourDurationSeconds` = 10.800 s (`run_metadata.json`; Default wäre 12.600 s), hart als
+`MaxRouteDurationConstraint` auf der jsprit-Plandauer (ohne Anfahrt und Kapsel-Tausche).
+
+| Depot | Touren | geplante Dauer Summe | kürzeste Tour | Untergrenze Touren bei 3,0 h | bei 3,5 h | bei 4,0 h |
+|---|---|---|---|---|---|---|
+| hoy_nord | 15 | 43,0 h | 1,97 h | 15 | 13 | 11 |
+| hoy_sued | 12 | 33,5 h | 2,21 h | 12 | 10 | 9 |
+| doergenhausen | 11 | 31,3 h | 2,56 h | 11 | 9 | 8 |
+| wittichenau | 8 | 20,9 h | 0,10 h | 7 | 6 | 6 |
+| lauta | 4 | 11,3 h | 2,59 h | 4 | 4 | 3 |
+| elsterheide | 2 | 5,7 h | 2,67 h | 2 | 2 | 2 |
+| spreetal | 2 | 3,7 h | 1,55 h | 2 | 2 | 1 |
+| Summe | 54 | 149,4 h | | 53 | 46 | 40 |
+
+Untergrenze = ⌈geplante Dauer / Grenze⌉ je Depot; sie unterstellt, dass sich die Arbeit beliebig
+teilen lässt und beim Zusammenlegen keine Fahrzeit entfällt oder dazukommt.
+
+- **jsprit liegt mit 54 Touren eine über der Untergrenze** (wittichenau, Tour `t5`: 1 Stopp,
+  3 Pakete, 23 min). Die kurzen Touren (spreetal 2,16 h + 1,55 h für 89 Pakete) erzwingt die
+  Grenze: zusammen 3,7 h geplant.
+- **Je Tour 0,54 h, die jsprit nicht sieht:** tatsächliche Dauer 178,3 h gegen 149,4 h geplant.
+  Das sind die Anfahrt zum Depot und zwei Kapsel-Tausche zu je 420 s; die Rückfahrt ist in der
+  Plandauer enthalten.
+- **Größenordnung des Hebels:** 8 Touren weniger (3,5 h) wären bis zu 4,3 h von 178,3 h (2,4 %),
+  14 Touren weniger (4,0 h) bis zu 7,5 h (4,2 %). Nicht gerechnet, nur aus der Untergrenze.
+- **Was dagegen steht, sieht jsprit nicht:** Die Tourdauer ist die Zeit, die das Fahrzeug dem
+  Fahrgastbetrieb fehlt; längere Touren passen schlechter in freie Fenster (Splice, Budget,
+  21 Uhr). Das zeigt erst ein Lauf.
+
+### 2.110 1d: Vier Tourdauer-Regeln geplant (harte Grenze 3,0 / 3,5 / 4,0 h, Falten)
+
+`vorläufig` (je Regel ein jsprit-Solve, Seed 1337, 100 Iterationen; Ausführung nur Iteration 1,
+kein Plateau). L3r-Spec (v2, Flotte 130), nur die Dauerregel variiert; lokal gerechnet
+(`C:\hjs`, JAR am Commit `56d3d69`). Auswertung der Pläne:
+`analysis/lausitz/tour-cap-probe/analyze_plans.py`; Ausführung: `modular_tour_stats.csv`.
+
+Falten (`-Dhagrid.jsprit.foldCeilingS=14400`, `TourFolding`): nach dem normalen Solve je Depot
+mit einem Fahrzeug weniger neu planen; 3,0 h bleibt Ziel, 4,0 h ist hart, jede Sekunde über dem
+Ziel kostet Fixkosten / 3.600 s. Übernommen wird nur, wenn alle Stopps bedient bleiben und die
+Kosten sinken. Das Budget von 3.600 s je eingesparter Tour ist eine Setzung, kein Messwert.
+
+| | hart 3,0 h | Falten | hart 3,5 h | hart 4,0 h |
+|---|---|---|---|---|
+| Touren | 54 | 51 | 48 | 42 |
+| geplante Dauer Summe | 150,7 h | 150,6 h | 149,0 h | 148,0 h |
+| längste Tour (Plan) | 3,00 h | 3,47 h | 3,50 h | 4,00 h |
+| Touren über 3,0 h | 0 | 17 | 37 | 36 |
+| Summe über 3,0 h | 0 | 1,6 h | 14,7 h | 27,8 h |
+| kürzeste Tour (Plan) | 1,48 h | 2,28 h | 0,10 h | 1,50 h |
+| km im Plan | 721,5 | 715,4 | 666,8 | 632,0 |
+| `freight_vehicle_hours` (it.1) | 166,9 | 165,8 | 163,5 | 160,5 |
+| gegen hart 3,0 h | | −0,7 % | −2,0 % | −3,8 % |
+| Leer- + Service-km (it.1) | 855,5 | 838,1 | 782,3 | 731,1 |
+| gegen hart 3,0 h | | −2,0 % | −8,6 % | −14,6 % |
+| Kapsel-Tausche | 108 | 102 | 96 | 84 |
+| verspätete Touren, unbediente Pakete | 0 | 0 | 0 | 0 |
+
+Touren je Depot (hart 3,0 / Falten / hart 3,5 / hart 4,0): hoy_nord 15 / 15 / 13 / 12,
+hoy_sued 12 / 11 / 11 / 10, doergenhausen 11 / 11 / 10 / 8, wittichenau 8 / 7 / 7 / 6,
+lauta 4 / 4 / 4 / 3, elsterheide 2 / 2 / 2 / 2, spreetal 2 / 1 / 1 / 1.
+
+- **Die geplante Arbeit ändert sich kaum** (150,7 → 148,0 h). Gespart wird der Aufwand je Tour
+  (zwei Tausche, Anfahrt) und Fahrstrecke zum und vom Depot.
+- **Eine höhere harte Grenze verlängert fast alle Touren** (37 von 48 über 3,0 h) und lässt
+  trotzdem Resttouren stehen: bei 3,5 h in wittichenau 1 Stopp / 3 Pakete / 6 min, in lauta
+  28 Pakete / 1,17 h. Falten nimmt nur die Resttouren weg (spreetal, wittichenau, hoy_sued) und
+  lässt vier Depots unverändert.
+- **Falten abgelehnt:** hoy_nord 15 → 14 (6.617 s über Ziel), doergenhausen 11 → 10 (5.245 s),
+  lauta 4 → 3 (8.230 s), elsterheide 2 → 1 (Stopps unbedient). Mit einem Budget von 2 h je Tour
+  würden hoy_nord und doergenhausen angenommen (49 Touren); nicht gerechnet.
+- **Aufwand je Tour: 0,30 h in Iteration 1, 0,54 h im v1-Plateau (§2.109).** 0,23 h sind die
+  zwei Tausche. Der Unterschied ist nicht aufgeklärt (anderer Modellstand, andere Iteration);
+  mit 0,54 h je Tour wären es −1,0 % / −2,7 % / −5,1 % statt −0,7 % / −2,0 % / −3,8 %.
+- **Nicht gemessen:** die Wirkung auf die Fahrgäste. Längere Touren entziehen ein Fahrzeug länger
+  am Stück; das zeigt erst ein Lauf bis zum Plateau.
+- jsprit-Zeit: 289 s (hart 3,0 h), 371 s (Falten).
+- **Entscheidung (User, 2026-11-26):** Falten gehört zur v2-Grundkonfiguration von 1d. Schlüssel
+  `tourFoldCeilingS` (harte Obergrenze eines gefalteten Plans, 0 = aus = Code-Default) und
+  `tourFoldBudgetS` (Default 3.600); `maxTourDuration` ist mit Falten das Ziel, nicht mehr die
+  Grenze. In `run_metadata.json`: `tour_fold_ceiling_s`, `tour_fold_budget_s`. 1d-Specs ab jetzt:
+  `maxTourDuration=10800,tourFoldCeilingS=14400`. L3r lief ohne Falten und bleibt mit
+  `tourFoldCeilingS=0` reproduzierbar. Die Tourlänge (Ziel 3,0 / 3,5 / 4,0 h) und der volle
+  1d-Lauf folgen nach Abschluss von v2 mit den Kalibrierungsläufen.
+- Die Probe lief über System-Properties (`-Dhagrid.jsprit.foldCeilingS`, Commit `56d3d69`); die
+  gibt es seit der Umstellung auf die Schlüssel nicht mehr.
+- **Nach dem Review (2026-11-27):** Falten, das verlangt ist, aber nicht laufen kann (mehr als ein
+  Fahrzeug je Carrier, Fahrzeugtyp ohne Fixkosten), bricht ab, statt den Plan still ungefaltet zu
+  lassen: Metadaten und Cache-Schlüssel würden sonst „gefaltet“ sagen. Ein gefalteter Plan wird
+  nur angenommen, wenn seine längste Tour die Obergrenze einhält (zusätzlich zu jsprits eigener
+  Schranke). Ein Depot, dessen normaler Plan schon Stopps offen lässt, wird nie gefaltet. Der
+  Weg der Schlüssel vom Lauf zur Tourenplanung hat jetzt einen Test
+  (`SimulationRunnerUtils.modularInputs`).
+
+### 2.111 Gleicher Seed, anderer Lauf seit `e208556` (frühes Lesen der Hintergrund-Tabelle)
+
+`trägt` (Ursache und Fix, durch Smokes belegt) · `vorläufig` (Mechanismus, Größe bei 250 It. aus
+einem Paar) · 2026-11-27. Anlass: `v2_L2rec_1c_f140` (§2.108) weicht bei gleicher Spec und gleichem
+Seed ab it.1 von L2r ab; `output_config.xml` beider Läufe ist bis auf den Tag gleich.
+
+**Ursache:** `HAGRIDSimulationConfig.backgroundTrafficContentProblems` (`e208556`, Abschlussprüfung
+C3, „fail early“) ruft bei der Eingabeprüfung `BackgroundTraffic.profileMaxLinkTimes`. Das ist
+dateiseitig ein reiner Lesezugriff, legt aber über `Id.createLinkId` alle Link-Ids der Tabelle
+an, bevor das Netz geladen ist. Vermuteter Mechanismus (nicht einzeln nachgewiesen): MATSim
+vergibt den Id-Index in Erzeugungsreihenfolge, `Id.hashCode()` ist dieser Index; damit ändern sich
+Iterationsreihenfolgen und Gleichstände. it.0 bleibt gleich, ab it.1 nicht mehr.
+
+**Beleg** (1c, 3 It., Spec des Smokes `v2_Srec_1c_f140`, Seed 1337, alle auf dem Sim; verglichen
+`drt_customer_stats`, `drt_vehicle_stats`, `scorestats`, `modestats`,
+`shareduse_channel_stats_iterations` je Iteration):
+
+| Paar | Unterschied im Code | Ergebnis |
+|---|---|---|
+| `S4` (`ecb54ae`) gegen `HS` (`0f2f61a`) | Hygiene-Welle | gleich |
+| L2r Versuch 1 gegen L2r; L2rec Versuch 1 gegen L2rec | keiner (selbes JAR) | gleich (62 bzw. 32 It.) |
+| `HS` gegen `Srec` (`a257d5d`) | `e208556`, `ccc6c17`, Kommentare, Aufzeichnung | verschieden ab it.1 |
+| `Spre` (Klassen `7ba728f`) gegen `Srec` | nur die Aufzeichnung | gleich |
+| `Spre2` (Klassen `7ba728f` ohne die eine Zeile `profileMaxLinkTimes(dir)`) gegen `HS` | `ccc6c17`, Kommentare, Pfadauflösung | gleich |
+| `Spre2` gegen `Srec` | die eine Zeile (+ Aufzeichnung) | verschieden ab it.1 |
+| `Sfix` (Branch-Stand mit Fix) gegen `HS` | alles seit `0f2f61a`, Prüfung ohne `Id`-Erzeugung | gleich |
+
+`Spre`/`Spre2`: Projektklassen als dünnes JAR vor dem Sim-JAR (`FE68E981…`) im Klassenpfad; die
+Abhängigkeiten im alten (`6BC02594…`, Stand `0f2f61a`) und neuen Sim-JAR sind CRC-gleich,
+nur `hagrid/`-Klassen unterscheiden sich.
+
+**Größe bei 250 It. (L2rec − L2r, ein Paar):**
+
+| Kennzahl | Basis | L2r | L2rec | Δ | z (Boden §2.107) |
+|---|---|---|---|---|---|
+| Fahrgast-DRT-Fahrten | Plateau | 4.821,7 | 4.962,0 | +140,3 (+2,9 %) | 1,5 |
+| DRT-Fz-km | Plateau | 34.397,0 | 35.015,7 | +618,7 (+1,8 %) | 1,4 |
+| Fahrgast-DRT-Fahrten | it.250 | 4.841 | 4.951 | +110 (+2,3 %) | – |
+| DRT-Fz-km | it.250 | 34.190,0 | 34.966,7 | +776,7 (+2,3 %) | – |
+| Wartezeit Mittel (Fahrgäste) | it.250 | 513,5 s | 515,8 s | +2,3 s | – |
+| Pakete zugestellt | it.250 | 6.045 | 6.045 | 0 | – |
+
+- Die Abweichung hat die Größe eines Seed-Wechsels (z 1,4–1,5 auf geborgtem Boden; √2 · sd5 aus
+  den z-Werten in §2.107 zurückgerechnet: 95,2 Fahrten, 432,9 km).
+- **Folge:** Läufe mit Hintergrundverkehr und Betriebsfenster ab `e208556` bis zum Fix (also
+  `master` `7ba728f`) sind mit L1r–L3r (JAR `78a6bcf4…`) nicht bei gleichem Seed vergleichbar;
+  Differenzen zwischen beiden Ständen nur gegen den Seed-Boden lesen. Baseline und 1d sind nicht
+  gemessen; die Zeile läuft dort ebenso.
+- Keiner der beiden Stände ist der richtige; es sind zwei gleich gültige Reihenfolgen.
+- **Behoben (User 2026-11-27: „Entschärfen“), Branch `dashboard-v2-fixes`:** Die Eingabeprüfung ruft
+  `BackgroundTraffic.checkProfileTables`; das liest beide Tabellen mit denselben Prüfungen als Text
+  und legt keine `Id` an. `profileMaxLinkTimes` (der Leser des Laufs) liefert dasselbe wie vorher.
+  Test `BackgroundTrafficTest.validationCreatesNoLinkIds` (`Id.getNumberOfIds(Link.class)` vor und
+  nach der Prüfung, mit Link-Namen, die sonst niemand anlegt; fünf Mutationsproben rot).
+- **Nachweis:** Smoke `v2_Sfix_1c_f140` (Klassen des Branch-Stands mit Fix, Aufzeichnung und
+  Falt-Schlüsseln) gleicht `HS` in allen fünf Statistikdateien über alle vier Iterationen und
+  schreibt die Aufzeichnungsdatei. Der Branch-Stand reproduziert damit den Stand von L1r–L3r;
+  für Baseline und 1d ist das nicht eigens gemessen (dieselbe Prüfung, derselbe Fix).
+- **Nachweis am ausgelieferten JAR (2026-11-27):** `master` `525aa68`, auf dem Sim gebaut (JAR
+  `AD737051…`, Code-Fingerprint `edbabb32…`): Smoke `v2_Smaster_1c_f140` gleicht `HS` ebenfalls in
+  allen fünf Statistikdateien über alle vier Iterationen.
+- **Betroffen bleiben** nur Läufe mit einem JAR zwischen `e208556` und dem Fix, mit
+  Hintergrundverkehr und Betriebsfenster: `v2_L2rec_1c_f140` (§2.108) und alles, was sonst von
+  `master` `7ba728f` gebaut lief.
+
+### 2.112 Board-Kennzahlen des Dashboard-Pakets: Definitionen
+
+`trägt` (Definitionen, durch Tests und Gegenproben belegt) · 2026-11-27. Alle aus der letzten
+Iteration (Events, `output_drt_legs`, `run_metadata.json`), ohne Seed-Boden (§2.103). Code: `analysis/lausitz/kpi`.
+
+| Kennzahl | Definition | Gegenprobe |
+|---|---|---|
+| `vehicle_km_<Klasse>` | km der DRT-Flotte nach Nutzung des Fahrzeugs beim Betreten des Links; Klassen exklusiv, die erste zutreffende gewinnt: `mixed` (Fahrgast und Paket an Bord), `passenger`, `parcel_only`, `freight_task` (1d-Frachtaufgabe), `empty_to_parcel`, `empty_to_passenger`, `rebalancing`, `homing`, `empty_other`. Rohe Event-km | Summe der Klassen = Event-km der Flotte |
+| `fleet_km_freight`, `fleet_km_freight_share` | Fracht-km = `parcel_only` + `freight_task` + `empty_to_parcel`, auf die DRT-km aus `drt_vehicle_stats` (it.250) skaliert, plus Van-km der Baseline; Anteil an DRT-km + Van-km. Das ist die Definition aus §2.100. Die Event-km liegen ~2 % unter `drt_vehicle_stats`, der Skalierungsfaktor steht in der Quelle der Zeile | v1 s1337: 5,1 / 5,7 / 2,6 % gegen §2.100 5,10 / 5,8 / 2,6 % |
+| `fleet_km_freight_share_incl_mixed` | wie oben, zusätzlich die `mixed`-km im Zähler | L2r: 11,2 % (§2.107) |
+| `vehicle_hours_use_<Klasse>` | Fahrzeugstunden auf denselben Klassen; der Rest ist `idle` (im Betriebsfenster) oder `off_duty` | Summe = Fahrzeuge × Horizont (v1 1c: 3.360 h = 140 × 24) |
+| `service_peak_vehicles` | Maximum über 5-min-Intervalle der mittleren Zahl Fahrzeuge im Fahrgastbetrieb; Kachel „Bedienspitze (Fahrgast)“ | – |
+| `fleet_in_use_peak_vehicles`, `_time_s` | wie oben, aber Fahrgast + Fracht + Rebalancing; ohne Heimfahrt, weil zum Betriebsende die ganze Flotte gleichzeitig heimfährt (L2r: 110,5 Fz um 23:00) | L2r: 133,5 Fz um 08:00 = §2.107 |
+| `parcel_depot_wait_*` | Wartezeit eines Paket-Segments am Depot, Einreichung bis Abholung (1c) | – |
+| `tour_duration_target_s`, `tour_fold_ceiling_s` | Tourregel des 1d-Plans aus `run_metadata.json` (§2.110); Kachel „Tourdauer im Plan“ | – |
+| `insertion_*` | Aufzeichnung je angenommener Paket-Einfügung (1c), §2.108 | dort |
+| `modular_tour_hours_gap_h` (meta) | nur wenn ungleich 0: Summe der Dauern der abgeschlossenen Touren (Events) minus `freight_vehicle_hours` (`modular_tour_stats.csv`). Beides zählt dieselben Touren; eine Lücke heißt, dass Events und Statistikdatei nicht zum selben Tag gehören. Sichtbarer Hinweis im Kapsel-Tausch-Tab | L3r, v1 `d1d_f130_d30_th02`: keine Zeile (169,803 / 178,309 h auf beiden Wegen) |
+
+- **Erster Schnitt des Fracht-Anteils war falsch:** nach den Stundenkategorien des Bedienprofils
+  gezählt ergab 1c 4,9 % statt 5,8 %, weil dort die Anfahrt zu einem Fahrgast mit Paket an Bord
+  als Fahrgastbetrieb zählt. Deshalb Klassen nach Belegung.
+- **Karte der Kapsel-Touren (1d):** Weg des Fahrzeugs von der Disposition bis zum Absetzen der
+  Kapsel, geschnitten an „Kapsel an Bord“ und „letzter Stopp bedient“ (Abschnitte wie in der
+  Tourtabelle); Stopps auf der Mitte ihres Links. Gegenprobe v1 `d1d_f130_d30_th02`: 54 Touren,
+  892 von 892 Stopps gezeichnet.
+- **Fracht-km auf kurzen Läufen (Review 2026-11-27):** Die Skalierung auf die DRT-km nimmt den
+  Wert der letzten Iteration: den Zwilling `drt_vehicle_km_final_iteration`, oder bei Läufen, die
+  das Plateaufenster nie erreichen (Smokes, 150 Iterationen), `drt_vehicle_km` selbst. Vorher
+  fielen solche Läufe still auf unskalierte Event-km zurück (~2 % niedriger).
+- **Laufübersicht (Review 2026-11-27):** Läufe, deren `kpis_long.csv` noch keine Basis-Spalten
+  hat, tragen die Marke „KPI alt“; gemischt mit aktuellen gibt es eine Warnung. Ein Lauf, der auf
+  der Basis „letzte Iteration“ keinen Wert hat, wird unter dem Diagramm genannt statt still zu fehlen.
+- **Neubau ändert keine alten Werte:** L2r mit dem Branch-Code auf dem Sim neu gebaut: 267 von 267
+  bisherigen Zeilen wertgleich, 32 neue, keine entfällt.
+- **Konfigurations-Abgleich:** Der Ort des Klons wird am repo-internen Verzeichnis
+  (`hagrid/simulation`, `parcel-demand-2-matsim-pipeline`) erkannt, nicht mehr nur am Namen
+  `HAGRID`; L2r gegen L2rec: 307 Parameterpfade, 0 Unterschiede.
+
+### 2.113 Kurztests an L1r–L3r: Paket-Wiederholungsschleife und Zusage-Treue
 
 `trägt` (letzte Iteration, ein Seed je Arm) · 2026-11-26 · ohne neuen Lauf, aus den Ausgaben von
-L1r/L2r/L3r (§2.107). Skript `analysis/lausitz/kurztests/kt_retry_promise.py`. Nummern 2.108–2.110
-sind auf dem Branch `dashboard-v2-fixes` vergeben.
+L1r/L2r/L3r (§2.107). Skript `analysis/lausitz/kurztests/kt_retry_promise.py`.
 
 - **Wiederholungsschleife 1c (L2r):** kein Laufzeithebel.
 
@@ -6275,7 +6553,7 @@ sind auf dem Branch `dashboard-v2-fixes` vergeben.
 
   Gilt für f120–f140; bei knappen Flotten neu zu messen.
 
-### 2.112 1c: Einreich-Reihenfolge der Paketsegmente (`parcelSubmitOrder`)
+### 2.114 1c: Einreich-Reihenfolge der Paketsegmente (`parcelSubmitOrder`)
 
 `trägt` (Richtung) · `vorläufig` (Größe: 12 kalte Iterationen, zwei Seeds) · 2026-11-27 · Schalter
 `parcelSubmitOrder=sweep` (Code-Default `random` = Stand vor dem Schlüssel), Commit `6b6f0d8`.
@@ -6287,7 +6565,8 @@ bleibt so reproduzierbar.
   über dasselbe Fenster verteilt. Die Randverteilung der Abgabezeiten bleibt, nur die Zuordnung
   ändert sich; Personen, Lasten und Zufallszüge bleiben gleich. Der Schlüssel wirkt im
   Vorbereitungsschritt: `sweep` steht im Eingaben-Fingerprint (`random` schreibt keinen neuen
-  Schlüssel, alte Fingerprints bleiben gültig) und in `run_metadata.json` (`parcel_submit_order`).
+  Schlüssel, alte Fingerprints bleiben gültig) und in `run_metadata.json` (`parcel_submit_order`), auf dem Board als Meta-Zeile
+  `parcel_submit_order_sweep` (1/0).
 - **Kurztest:** L2r-Spec, 12 kalte Iterationen, Sim-PC, hintereinander; Mittel der Iterationen 8–12,
   Fahrgäste und Pakete getrennt aus den Leg-Tabellen. Differenz zur Referenz desselben Seeds:
 
@@ -6312,11 +6591,12 @@ bleibt so reproduzierbar.
 - Auswertung `analysis/lausitz/kurztests/kt_order_eval.py`, Ausgabe und Schlangen-Log in
   `analysis/lausitz/kurztests/results/`.
 
-### 2.113 Laufzeit: Wegesuche der DRT-Einfügung ohne netzweites Rücksetzen
+### 2.115 Laufzeit: Wegesuche der DRT-Einfügung ohne netzweites Rücksetzen
 
 `trägt` · 2026-11-27 · Commit `d67efe1`, in jedem DRT-Arm aktiv, kein Schlüssel (ergebnisgleich).
 `-Dhagrid.drt.nativePathSearch=true` hält die native Suche für Vergleichsläufe;
-`run_metadata.json` `drt_path_search` = `sparse` / `native`.
+`run_metadata.json` `drt_path_search` = `sparse` / `native`, auf dem Board Meta-Zeile
+`drt_path_search_sparse` (1/0).
 
 - **Befund:** Ein `SpeedyGraph` ist über die globalen Id-Zähler dimensioniert, nicht über das Netz,
   aus dem er gebaut wird: 264.184 Knoten- und 474.453 Link-Plätze bei einem DRT-Netz von 1.315
@@ -6350,8 +6630,6 @@ bleibt so reproduzierbar.
 - **Reichweite:** 1c am Szenario gemessen; Baseline und 1d nur über die Tests (ihr erster Lauf mit
   neuem JAR zahlt den jsprit-Cache-Miss). Vergleich `analysis/lausitz/kurztests/kt_identity.py`,
   Ausgaben in `analysis/lausitz/kurztests/results/`.
-
----
 
 ## 3 · Zurückgezogene Befunde
 

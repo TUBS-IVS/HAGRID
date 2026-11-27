@@ -533,6 +533,17 @@ def test_simplify_latlon_m_rejects_metric_coordinates():
         geometry.simplify_latlon_m(pts)
 
 
+def test_lmd_stops_carry_their_carrier(tmp_path):
+    """The map's carrier filter skipped any object without a `carrier` field, and stops had
+    none: in "Stopps" mode the carrier select changed nothing (found 2026-11-25)."""
+    data = maps.build_map_data("does-not-matter", "MINI", fev=_mini_fev(tmp_path),
+                               carriers=_mini_carriers(), excluded=set(),
+                               link_geo=_mini_link_geo())
+    stops = data["lmd"]["stops"]
+    assert stops, "fixture must yield at least one stop"
+    assert all(s.get("carrier") == "dhl" for s in stops)
+
+
 # ------------------------------------------------- H2: fail fast on a missing column
 
 def test_legs_csv_without_vehicle_id_names_column_and_file(tmp_path):

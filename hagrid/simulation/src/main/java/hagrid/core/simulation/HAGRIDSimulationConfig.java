@@ -256,6 +256,15 @@ public class HAGRIDSimulationConfig {
      */
     private final boolean drtEnforceRideCap;
 
+    /**
+     * Keys {@code tourFoldCeilingS} / {@code tourFoldBudgetS} (user decision 2026-11-26), drt_modular only: with a
+     * ceiling above {@code maxTourDurationSeconds} that cap is a target, and a depot's tours are folded up to the
+     * ceiling when the other tours can take a tour's stops ({@code hagrid.lausitz.freight.TourFolding}); the budget
+     * is the excess over the target one saved tour is worth. Ceiling 0 (default) = the state before the keys.
+     */
+    private final int tourFoldCeilingSeconds;
+    private final int tourFoldBudgetSeconds;
+
     /** Run-time fact, not a key: see {@link #getDrtPathSearch()}. */
     private String drtPathSearch;
 
@@ -1191,7 +1200,7 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Adds the key {@code drtEnforceRideCap} (task DC); {@code parcelSubmitOrder=random}.
+     * Adds the key {@code drtEnforceRideCap} (task DC); no tour folding.
      *
      * @param drtEnforceRideCap {@code drtEnforceRideCap}: true = an insertion may not push a passenger already in
      *                          the schedule past that passenger's own maxRideDuration
@@ -1216,16 +1225,59 @@ public class HAGRIDSimulationConfig {
                           String chiGateForm, String depotLoading, String modularDispatch,
                           String backgroundTraffic, boolean drtOff, boolean fixFreezeLinks,
                           boolean rebalancingDepotZones, boolean drtEnforceRideCap) {
-        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled, zoneBasedCachingThresholdMeters,
-                uTurnPenaltyCost, tag, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold,
-                noParcels, seed, idleThreshold, maxTourDurationSeconds, openDepots, maxJobsPerDistrict,
-                maxConcurrentFreight, freightWindows, budgetMode, budgetSmoothing, budgetHeadroom,
-                budgetUrgencyLeadS, drtThreads, incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpenS, drtLastPickupS,
                 drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, backgroundTraffic, drtOff,
-                fixFreezeLinks, rebalancingDepotZones, drtEnforceRideCap,
-                hagrid.lausitz.shareduse.ParcelAgentGenerator.SubmitOrder.RANDOM.key());
+                fixFreezeLinks, rebalancingDepotZones, drtEnforceRideCap, 0, Modular.DEFAULT_TOUR_FOLD_BUDGET_S);
+    }
+
+    /**
+     * Adds the keys {@code tourFoldCeilingS} / {@code tourFoldBudgetS} (user decision 2026-11-26);
+     * {@code parcelSubmitOrder=random}.
+     *
+     * @param tourFoldCeilingSeconds {@code tourFoldCeilingS}: 0 (default) = the tour duration cap is hard, the
+     *                               state before the key; above {@code maxTourDurationSeconds} = that cap is a
+     *                               target and a depot's tours are folded up to this hard ceiling
+     *                               ({@code hagrid.lausitz.freight.TourFolding}; drt_modular only)
+     * @param tourFoldBudgetSeconds  {@code tourFoldBudgetS}: seconds over the target one saved tour is worth;
+     *                               read only when folding
+     */
+    public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
+                          boolean zoneBasedCachingEnabled, double zoneBasedCachingThresholdMeters,
+                          double uTurnPenaltyCost, String tag, StudyArea studyArea, int fleetSize,
+                          boolean drtWithFreight, boolean kpiDashboard, double chiThreshold,
+                          boolean noParcels, long seed, double idleThreshold, int maxTourDurationSeconds,
+                          List<String> openDepots, int maxJobsPerDistrict,
+                          int maxConcurrentFreight, List<Modular.DispatchWindow> freightWindows,
+                          Modular.BudgetMode budgetMode, int budgetSmoothing, double budgetHeadroom,
+                          double budgetUrgencyLeadS, int drtThreads, boolean incomeDependentMoney,
+                          boolean rideCongested, boolean accessEgressNative, boolean ptBus,
+                          String drtFare, double drtFareBSurchargeEur, double drtAscOffset,
+                          boolean parcelFareExempt, String paxStopTimes,
+                          double drtMaxDetourAlpha, double drtMaxAbsoluteDetourS, double drtMaxPickupDelayS,
+                          double drtRequestOpenS, double drtLastPickupS,
+                          String drtStops, double drtPaxMaxWalkM,
+                          String chiGateForm, String depotLoading, String modularDispatch,
+                          String backgroundTraffic, boolean drtOff, boolean fixFreezeLinks,
+                          boolean rebalancingDepotZones, boolean drtEnforceRideCap,
+                          int tourFoldCeilingSeconds, int tourFoldBudgetSeconds) {
+        this(concept, date, maxIterations, jspritIterations, zoneBasedCachingEnabled,
+                zoneBasedCachingThresholdMeters, uTurnPenaltyCost, tag, studyArea, fleetSize,
+                drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold,
+                maxTourDurationSeconds, openDepots, maxJobsPerDistrict, maxConcurrentFreight,
+                freightWindows, budgetMode, budgetSmoothing, budgetHeadroom, budgetUrgencyLeadS,
+                drtThreads, incomeDependentMoney, rideCongested, accessEgressNative, ptBus,
+                drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
+                drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpenS, drtLastPickupS,
+                drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, backgroundTraffic, drtOff,
+                fixFreezeLinks, rebalancingDepotZones, drtEnforceRideCap, tourFoldCeilingSeconds,
+                tourFoldBudgetSeconds, hagrid.lausitz.shareduse.ParcelAgentGenerator.SubmitOrder.RANDOM.key());
     }
 
     /**
@@ -1254,7 +1306,7 @@ public class HAGRIDSimulationConfig {
                           String chiGateForm, String depotLoading, String modularDispatch,
                           String backgroundTraffic, boolean drtOff, boolean fixFreezeLinks,
                           boolean rebalancingDepotZones, boolean drtEnforceRideCap,
-                          String parcelSubmitOrder) {
+                          int tourFoldCeilingSeconds, int tourFoldBudgetSeconds, String parcelSubmitOrder) {
         hagrid.lausitz.shareduse.ParcelAgentGenerator.SubmitOrder submitOrder =
                 hagrid.lausitz.shareduse.ParcelAgentGenerator.SubmitOrder.fromKey(parcelSubmitOrder);
         if (submitOrder != hagrid.lausitz.shareduse.ParcelAgentGenerator.SubmitOrder.RANDOM) {
@@ -1268,6 +1320,27 @@ public class HAGRIDSimulationConfig {
             }
         }
         this.parcelSubmitOrder = submitOrder.key();
+        if (tourFoldCeilingSeconds < 0) {
+            throw new IllegalArgumentException("tourFoldCeilingS must be >= 0: " + tourFoldCeilingSeconds);
+        }
+        if (tourFoldCeilingSeconds > 0) {
+            // The parser rejects these elsewhere; this guards a programmatic config.
+            boolean modular = HagridConfig.Scenario.tryParse(concept)
+                    .map(s -> s == HagridConfig.Scenario.DRT_MODULAR).orElse(false);
+            if (!modular) {
+                throw new IllegalArgumentException("tourFoldCeilingS=" + tourFoldCeilingSeconds + " acts on the"
+                        + " jsprit tour plan of drt_modular only, not on concept '" + concept + "'");
+            }
+            if (tourFoldCeilingSeconds <= maxTourDurationSeconds) {
+                throw new IllegalArgumentException("tourFoldCeilingS=" + tourFoldCeilingSeconds + " must be above"
+                        + " maxTourDuration=" + maxTourDurationSeconds + ", the target of the folded tours");
+            }
+            if (tourFoldBudgetSeconds <= 0) {
+                throw new IllegalArgumentException("tourFoldBudgetS must be positive: " + tourFoldBudgetSeconds);
+            }
+        }
+        this.tourFoldCeilingSeconds = tourFoldCeilingSeconds;
+        this.tourFoldBudgetSeconds = tourFoldBudgetSeconds;
         if (drtEnforceRideCap) {
             // The parser rejects the key elsewhere; this guards a programmatic config.
             boolean drt = HagridConfig.Scenario.tryParse(concept).map(HagridConfig.Scenario::isDrt).orElse(false);
@@ -1780,6 +1853,16 @@ public class HAGRIDSimulationConfig {
      */
     public boolean isDrtEnforceRideCap() {
         return drtEnforceRideCap;
+    }
+
+    /** Key {@code tourFoldCeilingS}: hard cap of a folded tour plan in seconds; 0 (default) = no folding. */
+    public int getTourFoldCeilingSeconds() {
+        return tourFoldCeilingSeconds;
+    }
+
+    /** Key {@code tourFoldBudgetS}: seconds over the target one saved tour is worth; read only when folding. */
+    public int getTourFoldBudgetSeconds() {
+        return tourFoldBudgetSeconds;
     }
 
     /** Key {@code parcelSubmitOrder}: {@code random} (default) or {@code sweep} (canonical spelling). */
@@ -2379,7 +2462,7 @@ public class HAGRIDSimulationConfig {
      * Final review C3 (fail early): the checks the run would otherwise make only after the offline jsprit routing
      * (up to an hour on a cache miss) - the manifest contract ({@code BackgroundTraffic.checkOutput}, which
      * {@code DrtScenarioBuilder} repeats at scenario build) and, with the service window on, the two travel-time
-     * tables the B6 bounds read ({@code BackgroundTraffic.profileMaxLinkTimes}). Pure reads: a valid output passes
+     * tables the B6 bounds read ({@code BackgroundTraffic.checkProfileTables}). Pure reads: a valid output passes
      * unchanged, an invalid one fails with the same message, only earlier. Without the window the daily-max table
      * is never read by the run, so it is not parsed here either.
      *
@@ -2390,7 +2473,9 @@ public class HAGRIDSimulationConfig {
         try {
             hagrid.lausitz.simulation.BackgroundTraffic.checkOutput(dir);
             if (isServiceWindowOn()) {
-                hagrid.lausitz.simulation.BackgroundTraffic.profileMaxLinkTimes(dir);
+                // not profileMaxLinkTimes: that creates the tables' link ids before the network is loaded,
+                // which changes the run from iteration 1 on at the same seed (METHODS-LOG 2.111)
+                hagrid.lausitz.simulation.BackgroundTraffic.checkProfileTables(dir);
             }
             return List.of();
         } catch (RuntimeException e) {

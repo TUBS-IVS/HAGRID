@@ -74,14 +74,27 @@ def _tip_src(desc, kpis, name):
 
 # ---------------------------------------------------------------------------
 # 1d MODULAR contamination banner (Task 4, review I1/I8/I4 -- METHODS-LOG
-# 2.14 points 3-4). Same `warnbanner` CSS class/pattern as the Konvergenz-
-# group banner below (:~700), reused rather than re-invented: on a run
+# 2.14 points 3-4). Same note mark (render.note, a small "(i)" with tooltip since
+# 2026-11-25) as the Konvergenz group below, reused rather than re-invented: on a run
 # without either meta marker row (baseline/Shared-Use/LMD/no-events builds
 # that predate Task 3) both helpers return "" and every affected tile/chart
 # renders byte-identical to before.
 # ---------------------------------------------------------------------------
-_MODULAR_BADGE_HTML = ('<div class="warnbanner">enthaelt Frachtanteil, '
-                        's. METHODS-LOG 2.14</div>')
+_MODULAR_BADGE_HTML = render.note("enthaelt Frachtanteil, s. METHODS-LOG 2.14")
+
+
+def _noted_tile(tile_html, note_html):
+    """The tile with its note mark beside the label ("" -> unchanged)."""
+    if not note_html:
+        return tile_html
+    return tile_html.replace('</div><div class="s">', note_html + '</div><div class="s">', 1)
+
+
+def _noted_panel(panel_html, note_html):
+    """The chart panel with its note mark inside the <h3> ("" -> unchanged)."""
+    if not note_html:
+        return panel_html
+    return panel_html.replace("</h3>", note_html + "</h3>", 1)
 
 #: Exactly the tiles review found publishing 1d MODULAR freight-contaminated
 #: values with no marker: extract_drt.MODULAR_UNCORRECTABLE's drt_vehicle_km
@@ -100,7 +113,7 @@ _MODULAR_BADGE_KPIS = frozenset((
 
 
 def _contamination_badge(kpis, kpi_name):
-    """The warnbanner badge for one tile's KPI, or "" when either the tile's
+    """The contamination badge for one tile's KPI, or "" when either the tile's
     KPI is not one of the affected `_MODULAR_BADGE_KPIS` (a coding mistake at
     the call site should never leak a badge onto an unrelated tile) or the
     `meta/modular_contaminated_kpis` marker row (Task 3, extract_drt) is
@@ -202,12 +215,28 @@ def _tiles(data):
     if v is not None:
         at = _kpi(kpis, "service_peak_time_s")
         sub = (_fmt_clock(at) + " Uhr") if at is not None else ""
-        t.append(_ctile("service_peak_vehicles", _fmt_de(v, 1) + " Fzg", "Bedienspitze", sub,
+        t.append(_ctile("service_peak_vehicles", _fmt_de(v, 1) + " Fzg", "Bedienspitze (Fahrgast)",
+                        sub,
                         tip="Maximum ueber 5-min-Intervalle der mittleren Zahl Fahrzeuge "
                             "mit Fahrgast an Bord oder auf Anfahrt zu einem Fahrgast "
                             "(ohne Rebalancing, ohne Heimfahrt, ohne reinen Paket"
                             "betrieb). Aus Tasks und Fahrgast-IDs der Event-"
                             "Rekonstruktion; Untertitel = Intervallbeginn."))
+
+    # 6c. the fleet's own peak: with freight on the fleet (1c, 1d) it is not the passenger peak
+    v = _kpi(kpis, "fleet_in_use_peak_vehicles")
+    if v is not None:
+        at = _kpi(kpis, "fleet_in_use_peak_time_s")
+        fleet = _kpi(kpis, "drt_vehicles")
+        subs = [_fmt_clock(at) + " Uhr"] if at is not None else []
+        if fleet is not None:
+            subs.append("von " + _fmt_de(fleet))
+        t.append(_ctile("fleet_in_use_peak_vehicles", _fmt_de(v, 1) + " Fzg",
+                        "Fahrzeuge im Einsatz (Spitze)", " \u00b7 ".join(subs),
+                        tip="Maximum ueber 5-min-Intervalle der mittleren Zahl Fahrzeuge im "
+                            "Einsatz: Fahrgastbetrieb, Fracht und Rebalancing (ohne Heimfahrt "
+                            "zum Betriebsende, ohne Leerlauf). Mit Fracht auf der Flotte "
+                            "liegt diese Spitze nicht bei der Bedienspitze der Fahrgaeste."))
 
     # 7. Fahrzeug-km [sub: drt_empty_ratio Leeranteil] -- B6b review I2: incl. the homing
     # residual when the run has it (v2), MATSim's drt_vehicle_km with "nicht verfügbar" on v1.
@@ -231,8 +260,8 @@ def _tiles(data):
             tip = ("Fahrzeugkm aus MATSim drt_vehicle_stats (totalDistance, autoritativ). "
                    "Heimfahrt-Restweg bei Simulationsende: nicht verfügbar (v1-Lauf ohne "
                    "drt_homing_residual.csv).")
-        t.append(_ctile(vkm_name, _fmt_de(v, 1) + " km", label, " · ".join(subs), tip=tip)
-                 + _contamination_badge(kpis, "drt_vehicle_km"))
+        t.append(_noted_tile(_ctile(vkm_name, _fmt_de(v, 1) + " km", label, " · ".join(subs), tip=tip),
+                             _contamination_badge(kpis, "drt_vehicle_km")))
 
     # 8. Personen-km
     v = _kpi(kpis, "drt_passenger_km")
@@ -247,10 +276,10 @@ def _tiles(data):
     if v is not None:
         pax_v = _kpi(kpis, "service_ratio_active_pax")
         sub = ("pax-bereinigt: " + _fmt_pct(pax_v)) if pax_v is not None else ""
-        t.append(_ctile("service_ratio_active", _fmt_pct(v), "Service-Zeit (aktiv)", sub,
+        t.append(_noted_tile(_ctile("service_ratio_active", _fmt_pct(v), "Service-Zeit (aktiv)", sub,
                         tip="Zeit mit >=1 Fahrgast an Bord / aktive Dienstzeit (erste "
-                            "Abfahrt bis letzte Aufgabe je Fzg), aus Event-Rekonstruktion.")
-                 + _contamination_badge(kpis, "service_ratio_active"))
+                            "Abfahrt bis letzte Aufgabe je Fzg), aus Event-Rekonstruktion."),
+                             _contamination_badge(kpis, "service_ratio_active")))
 
     # 10. Service-Zeit (Schicht) -- events only
     v = _kpi(kpis, "service_ratio_shift")
@@ -262,34 +291,34 @@ def _tiles(data):
     # 11. Auslastung (Fahrten) (T1) -- not correctable (MODULAR_UNCORRECTABLE)
     v = _kpi(kpis, "fleet_utilisation_by_trips")
     if v is not None:
-        t.append(_ctile("fleet_utilisation_by_trips", _fmt_pct(v), "Auslastung (Fahrten)",
+        t.append(_noted_tile(_ctile("fleet_utilisation_by_trips", _fmt_pct(v), "Auslastung (Fahrten)",
                         tip="Mittel von (Passagiere/Kapazitaet) ueber alle Konstant-"
                             "Besetzungs-Segmente, je Segment gleich gewichtet, aus "
-                            "Event-Rekonstruktion.")
-                 + _contamination_badge(kpis, "fleet_utilisation_by_trips"))
+                            "Event-Rekonstruktion."),
+                             _contamination_badge(kpis, "fleet_utilisation_by_trips")))
 
     # 12. Auslastung (Zeit) -- events only [sub: fleet_utilisation_by_time_pax]
     v = _kpi(kpis, "fleet_utilisation_by_time")
     if v is not None:
         pax_v = _kpi(kpis, "fleet_utilisation_by_time_pax")
         sub = ("pax-bereinigt: " + _fmt_pct(pax_v)) if pax_v is not None else ""
-        t.append(_ctile("fleet_utilisation_by_time", _fmt_pct(v), "Auslastung (Zeit)", sub,
+        t.append(_noted_tile(_ctile("fleet_utilisation_by_time", _fmt_pct(v), "Auslastung (Zeit)", sub,
                         tip="Zeitgewichtetes Mittel der Besetzung ueber Segmente "
-                            "konstanter Belegung, aus Event-Rekonstruktion.")
-                 + _contamination_badge(kpis, "fleet_utilisation_by_time"))
+                            "konstanter Belegung, aus Event-Rekonstruktion."),
+                             _contamination_badge(kpis, "fleet_utilisation_by_time")))
 
     # 13. Ø Pax an Bord -- events only [sub: mean_pax_aboard_pax]
     v = _kpi(kpis, "mean_pax_aboard")
     if v is not None:
         pax_v = _kpi(kpis, "mean_pax_aboard_pax")
         sub = ("pax-bereinigt: " + _fmt_de(pax_v, 2)) if pax_v is not None else ""
-        t.append(_ctile("mean_pax_aboard", _fmt_de(v, 2), "Ø Pax an Bord (Fzg-Sicht)", sub,
+        t.append(_noted_tile(_ctile("mean_pax_aboard", _fmt_de(v, 2), "Ø Pax an Bord (Fzg-Sicht)", sub,
                         tip="FAHRZEUG-Sicht: zeitgewichtetes Mittel der Fahrgaeste an Bord "
                             "ueber die aktive Tourzeit INKL. Leerfahrten (Belegung 0) -- "
                             "daher systematisch niedrig. Nicht mit dem Sharing-Faktor "
                             "(Fahrgast-Sicht, nur besetzte Zeit) verwechseln. Aus "
-                            "Event-Rekonstruktion.")
-                 + _contamination_badge(kpis, "mean_pax_aboard"))
+                            "Event-Rekonstruktion."),
+                             _contamination_badge(kpis, "mean_pax_aboard")))
 
     # 14. Umwegfaktor
     v = _kpi(kpis, "detour_factor")
@@ -319,11 +348,11 @@ def _tiles(data):
     if v is not None:
         pax_v = _kpi(kpis, "drt_tour_hours_total_pax")
         sub = ("pax-bereinigt: " + _fmt_de(pax_v, 1) + " h") if pax_v is not None else ""
-        t.append(_ctile("drt_tour_hours_total", _fmt_de(v, 1) + " h", "Tourdauer gesamt", sub,
+        t.append(_noted_tile(_ctile("drt_tour_hours_total", _fmt_de(v, 1) + " h", "Tourdauer gesamt", sub,
                         tip="Summe der aktiven Tourzeit ueber die Flotte (erste Abfahrt "
                             "bis letzte Aufgabe je Fzg; naechtliches Depot-Parken "
-                            "ausgeklammert), aus Event-Rekonstruktion.")
-                 + _contamination_badge(kpis, "drt_tour_hours_total"))
+                            "ausgeklammert), aus Event-Rekonstruktion."),
+                             _contamination_badge(kpis, "drt_tour_hours_total")))
 
     # 17. Fahrzeit gesamt (T1) -- events only
     v = _kpi(kpis, "drt_drive_hours_total")
@@ -372,7 +401,14 @@ def _tiles(data):
             sub = _fmt_pct(share) + " Personalanteil"
         else:
             sub = ""
-        t.append(_ctile("cost_total", _fmt_de(v) + " EUR", "Direkte Betriebskosten", sub,
+        label = "Direkte Betriebskosten"
+        # Two-fleet run: cost_total is DRT + vans, cost_per_ride is the DRT cost alone over
+        # the rides (economics.py). Name both, or one tile shows two different sums.
+        cost_drt, cost_lmd = _kpi(kpis, "cost_drt_total"), _kpi(kpis, "cost_lmd_total")
+        if cost_drt is not None and cost_lmd:
+            label += " (DRT + Vans)"
+            sub = "DRT " + _fmt_de(cost_drt) + " EUR" + ((" · " + sub) if sub else "")
+        t.append(_ctile("cost_total", _fmt_de(v) + " EUR", label, sub,
                         tip=_COST_TIP_UNIFIED))
     else:
         v = _kpi(kpis, "drt_cost_bottom_up_placeholder")
@@ -722,7 +758,7 @@ def _render_group(title_h2, charts, toggle=None, badge_titles=None):
     Konvergenz banner works. None/empty (the default) -> no change, so every
     existing call site stays byte-identical."""
     badge_titles = badge_titles or frozenset()
-    panels = [_panel(t, cid, h) + (_MODULAR_BADGE_HTML if t in badge_titles else "")
+    panels = [_noted_panel(_panel(t, cid, h), _MODULAR_BADGE_HTML if t in badge_titles else "")
               for t, cid, _cfg, h in charts]
     js = [chart_js(cid, cfg) for _, cid, cfg, _h in charts]
     if toggle is not None:
@@ -870,15 +906,15 @@ def build_tab(data, uid, compact=False, map_block=None):
             # unfiltered (there is no per-iteration parcel identity to filter on,
             # see pax_only's KNOWN-GAP note), so on a Shared-Use run these series
             # include parcel-agents and their LEVELS contradict the pax-only tiles
-            # above. The banner sits between the <h2> and the charts so the group
-            # cannot be screenshot without it. Baseline runs carry no
-            # CONTAMINATION_KPI row -> no banner, page unchanged.
+            # above. The note mark sits between the <h2> and the charts; its text is a
+            # tooltip (user 2026-11-25), so a screenshot shows the mark, not the text.
+            # Baseline runs carry no CONTAMINATION_KPI row -> no mark, page unchanged.
             if _kpi(kpis, pax_only.CONTAMINATION_KPI) is not None:
-                banner = ('<div class="warnbanner">&#9888; Iterationsreihen enthalten '
-                          'Paket-Agenten (drt_customer_stats, nicht pax-bereinigt) '
-                          '&mdash; Niveaus sind mit den pax-bereinigten Kacheln oben '
-                          'nicht vergleichbar.</div>')
-                h = h.replace("</h2>", "</h2>" + banner, 1)
+                banner = render.note('Iterationsreihen enthalten '
+                                     'Paket-Agenten (drt_customer_stats, nicht pax-bereinigt) '
+                                     '&mdash; Niveaus sind mit den pax-bereinigten Kacheln oben '
+                                     'nicht vergleichbar.')
+                h = h.replace("</h2>", banner + "</h2>", 1)
             groups_html.append(h)
             groups_js.append(j)
 

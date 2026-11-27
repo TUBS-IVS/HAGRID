@@ -643,3 +643,34 @@ def test_drt_borne_is_absent_when_nothing_says_what_the_fleet_carried(tmp_path):
     assert "parcels_drt_borne" not in k
     assert "drt_borne_share" not in k
     assert k["parcel_counts_incomplete"]["kpi_group"] == "meta"
+
+
+# Waiting time of parcel segments at the depot (2026-11-25) --------------------------------------
+
+def test_depot_wait_rows_summarise_the_wait_of_the_parcel_legs():
+    import pandas as pd
+    legs = pd.DataFrame({"personId": ["parcel_a", "parcel_b", "parcel_c", "parcel_d"],
+                         "waitTime": [600.0, 1200.0, 1800.0, 7200.0]})
+    k = _rows_by_name(es.depot_wait_rows(legs))
+    assert k["parcel_depot_wait_median_s"]["value"] == pytest.approx(1500.0)
+    assert k["parcel_depot_wait_mean_s"]["value"] == pytest.approx(2700.0)
+    assert k["parcel_depot_wait_p90_s"]["value"] == pytest.approx(5580.0)
+    assert k["parcel_depot_wait_over_60min_share"]["value"] == pytest.approx(0.25)
+    assert k["parcel_depot_wait_median_s"]["kpi_group"] == "freight"
+    assert es.depot_wait_rows(legs.iloc[0:0]) == []
+
+
+def test_extract_reports_the_depot_wait_of_parcels_not_of_passengers(tmp_path):
+    """v1 d1c_f140_c900 s1337 (2026-11-25): submitted 07:30-10:00, loaded until 18:00 --
+    median 19 min, 9 % over four hours. The board showed that only inside "Zeit bis
+    Zustellung"."""
+    _seed_stats(tmp_path, "WAIT")
+    (tmp_path / "WAIT.output_drt_legs_drt.csv").write_text(
+        "submissionTime;departureTime;personId;requestId;vehicleId;waitTime;fareForLeg\n"
+        "25000;25200;p1;drt_1;drt_veh_1;300;0.0\n"
+        "30000;30100;parcel_dhl_1_B2C;drt_4;drt_veh_2;9000;0.0\n"
+        "30000;30200;parcel_dhl_2_B2C;drt_5;drt_veh_2;1000;0.0\n",
+        encoding="utf-8")
+    k = _rows_by_name(es.extract(tmp_path, "WAIT"))
+    assert k["parcel_depot_wait_median_s"]["value"] == pytest.approx(5000.0)
+    assert k["parcel_depot_wait_over_60min_share"]["value"] == pytest.approx(0.5)

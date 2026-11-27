@@ -329,11 +329,56 @@ public final class LausitzFreightPreprocessor {
                                                String serviceAreaShp, int maxTourDurationSeconds,
                                                List<String> openDepots, int maxJobsPerDistrict, Path cacheDir,
                                                String backgroundTraffic, FreezeLinks.Rule freezeRule) {
-        JspritPlanCache cache = JspritPlanCache.fromSystem(cacheDir);
-        LmdPreprocessInputs in = LmdPreprocessInputs.modular(demandShp, depotCsv, networkFile, vanTypesFile,
+        return runModular(demandShp, depotCsv, networkFile, vanTypesFile, carriersOut, jspritIterations,
+                serviceAreaShp, maxTourDurationSeconds, openDepots, maxJobsPerDistrict, cacheDir, backgroundTraffic,
+                freezeRule, 0, 0);
+    }
+
+    /**
+     * Same as {@link #runModular(String, String, String, String, String, int, String, int, List, int, Path, String, FreezeLinks.Rule)}
+     * with tour folding (runner keys {@code tourFoldCeilingS} / {@code tourFoldBudgetS}, {@link TourFolding}):
+     * {@code maxTourDurationSeconds} becomes the target, {@code tourFoldCeilingSeconds} the hard cap of a folded
+     * plan and {@code tourFoldBudgetSeconds} the excess one saved tour is worth. A ceiling of 0 = no folding.
+     */
+    public static JspritCacheResult runModular(String demandShp, String depotCsv, String networkFile,
+                                               String vanTypesFile, String carriersOut, int jspritIterations,
+                                               String serviceAreaShp, int maxTourDurationSeconds,
+                                               List<String> openDepots, int maxJobsPerDistrict, Path cacheDir,
+                                               String backgroundTraffic, FreezeLinks.Rule freezeRule,
+                                               int tourFoldCeilingSeconds, int tourFoldBudgetSeconds) {
+        return runModular(modularInputs(demandShp, depotCsv, networkFile, vanTypesFile, jspritIterations,
+                serviceAreaShp, maxTourDurationSeconds, openDepots, maxJobsPerDistrict, backgroundTraffic,
+                freezeRule, tourFoldCeilingSeconds, tourFoldBudgetSeconds), freezeRule, carriersOut, cacheDir);
+    }
+
+    /**
+     * Everything the planning of the 1d capsule tours depends on, as one value: what
+     * {@link #runModular(LmdPreprocessInputs, FreezeLinks.Rule, String, Path)} plans from and what the jsprit
+     * cache keys on. Own method so that the path from the run configuration to these inputs can be tested
+     * without planning anything (review 2026-11-27, I1).
+     */
+    public static LmdPreprocessInputs modularInputs(String demandShp, String depotCsv, String networkFile,
+                                                    String vanTypesFile, int jspritIterations,
+                                                    String serviceAreaShp, int maxTourDurationSeconds,
+                                                    List<String> openDepots, int maxJobsPerDistrict,
+                                                    String backgroundTraffic, FreezeLinks.Rule freezeRule,
+                                                    int tourFoldCeilingSeconds, int tourFoldBudgetSeconds) {
+        return LmdPreprocessInputs.modular(demandShp, depotCsv, networkFile, vanTypesFile,
                 jspritIterations, serviceAreaShp, maxTourDurationSeconds, openDepots, maxJobsPerDistrict)
                 .withBackgroundProfile(CongestedStaticTravelTime.profile(backgroundTraffic, serviceAreaShp))
-                .withNetworkPatch(freezeRule == null ? null : freezeRule.key());
+                .withNetworkPatch(freezeRule == null ? null : freezeRule.key())
+                .withTourFolding(tourFoldCeilingSeconds, tourFoldBudgetSeconds);
+    }
+
+    /**
+     * Plans the capsule tours of {@code in} (or replays them from the jsprit cache) and writes them to
+     * {@code carriersOut}. {@code freezeRule} must be the rule {@code in} was built with
+     * ({@link #modularInputs}); it patches the routing network.
+     */
+    public static JspritCacheResult runModular(LmdPreprocessInputs in, FreezeLinks.Rule freezeRule,
+                                               String carriersOut, Path cacheDir) {
+        JspritPlanCache cache = JspritPlanCache.fromSystem(cacheDir);
+        TourFolding folding = TourFolding.of(in);   // refuses a ceiling at or below the target, before any work
         JspritCacheKey keyBeforeReading = cache.keyBeforeReading(in);   // before step 1, see run()
 
         // 1. network — same car sub-network derivation as run() (see carNetwork()).
@@ -380,7 +425,7 @@ public final class LausitzFreightPreprocessor {
                     },
                     target -> {
                         routeWithDurationCap(carriers, network, capsuleTypes, in.jspritIterations(),
-                                in.maxTourDurationSeconds(), null, jspritTravelTime(in, network));
+                                in.maxTourDurationSeconds(), null, jspritTravelTime(in, network), folding);
                         writeRouted(carriers, target, "modular carriers");
                     });
         } catch (IOException e) {
@@ -542,6 +587,20 @@ public final class LausitzFreightPreprocessor {
                                      int jspritIterations, int maxRouteDurationSeconds,
                                      java.util.function.Function<Carrier, Random> tourRetimeRng,
                                      TravelTime travelTime) {
+        routeWithDurationCap(carriers, network, vehicleTypes, jspritIterations, maxRouteDurationSeconds,
+                tourRetimeRng, travelTime, null);
+    }
+
+    /**
+     * Same as {@link #routeWithDurationCap(Carriers, Network, CarrierVehicleTypes, int, int, java.util.function.Function, TravelTime)}
+     * with tour folding: {@code null} keeps the cap hard (nothing below differs from before), a
+     * {@link TourFolding} takes the cap as a target and gives up tours up to its ceiling (1d, runner key
+     * {@code tourFoldCeilingS}).
+     */
+    static void routeWithDurationCap(Carriers carriers, Network network, CarrierVehicleTypes vehicleTypes,
+                                     int jspritIterations, int maxRouteDurationSeconds,
+                                     java.util.function.Function<Carrier, Random> tourRetimeRng,
+                                     TravelTime travelTime, TourFolding folding) {
         NetworkBasedTransportCosts.Builder costsBuilder = NetworkBasedTransportCosts.Builder
                 .newInstance(network, vehicleTypes.getVehicleTypes().values())
                 .setTimeSliceWidth(1800);
@@ -557,8 +616,20 @@ public final class LausitzFreightPreprocessor {
             VehicleRoutingAlgorithm algorithm = HAGRIDRouterUtils.configureAlgorithm(
                     vrp, serviceCount, iters, null, 0.0, maxRouteDurationSeconds);
             VehicleRoutingProblemSolution solution = Solutions.bestOf(algorithm.searchSolutions());
+            if (folding != null) {
+                solution = folding.fold(carrier, network, netBasedCosts, iters, solution);
+            }
             recordUnassignedJobs(carrier, solution);
             CarrierPlan plan = MatsimJspritFactory.createPlan(solution);
+            if (folding != null) {
+                // a folded plan drives copies of the carrier's vehicle; the plan file is only
+                // readable if the carrier owns them
+                for (org.matsim.freight.carriers.ScheduledTour tour : plan.getScheduledTours()) {
+                    if (!carrier.getCarrierCapabilities().getCarrierVehicles().containsKey(tour.getVehicle().getId())) {
+                        org.matsim.freight.carriers.CarriersUtils.addCarrierVehicle(carrier, tour.getVehicle());
+                    }
+                }
+            }
             NetworkRouter.routePlan(plan, netBasedCosts);
             if (tourRetimeRng != null) {
                 LmdTourRetimer.retime(carrier, plan, tourRetimeRng.apply(carrier), maxRouteDurationSeconds);

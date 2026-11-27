@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.HexFormat;
 import java.util.Map;
 
@@ -189,6 +190,19 @@ public final class BackgroundTraffic {
     }
 
     /**
+     * The checks of {@link #profileMaxLinkTimes} on both tables, without creating a MATSim {@link Id}: for
+     * callers that run before the network is loaded (input validation). {@code Id.createLinkId} there would
+     * hand the table's links the first id indices; MATSim's id index order then differs from that of a run
+     * without the check, and the run with it from iteration 1 on at the same seed (METHODS-LOG 2.111).
+     *
+     * @throws IllegalStateException as {@link #profileMaxLinkTimes}
+     */
+    public static void checkProfileTables(Path dir) {
+        readRows(dir.resolve(DAILY_MAX_FILE), DAILY_MAX_HEADER, 1);
+        readRows(dir.resolve(JSPRIT_TT_FILE), JSPRIT_TT_HEADER, 1);
+    }
+
+    /**
      * Task C5: {@value #JSPRIT_TT_FILE} as {@code link -> mean_tt_s} (the static jsprit travel time), with the
      * checks of {@link #profileMaxLinkTimes}.
      */
@@ -209,6 +223,17 @@ public final class BackgroundTraffic {
     /** {@code link -> column} of a C2 table, after its {@code # BG_VERSION} line and header. */
     private static Map<Id<Link>, Double> readTable(Path file, String header, int column) {
         Map<Id<Link>, Double> out = new HashMap<>();
+        // ids in file order, as when the rows were turned into ids while reading
+        readRows(file, header, column).forEach((link, value) -> out.put(Id.createLinkId(link), value));
+        return out;
+    }
+
+    /**
+     * {@code link id text -> column} of a C2 table in file order, with all checks of the table, and without
+     * creating a MATSim id (see {@link #checkProfileTables}).
+     */
+    private static Map<String, Double> readRows(Path file, String header, int column) {
+        Map<String, Double> out = new LinkedHashMap<>();
         try (BufferedReader r = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             String version = null;
             boolean headerSeen = false;
@@ -248,7 +273,7 @@ public final class BackgroundTraffic {
                     throw new IllegalStateException(file + ":" + lineNo + ": value " + tt + " in column " + column
                             + " is not finite and >= 0");
                 }
-                if (out.put(Id.createLinkId(f[0]), tt) != null) {
+                if (out.put(f[0], tt) != null) {
                     throw new IllegalStateException(file + ":" + lineNo + ": link " + f[0] + " listed twice");
                 }
             }

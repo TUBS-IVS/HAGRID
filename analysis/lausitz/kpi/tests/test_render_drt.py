@@ -317,3 +317,26 @@ def test_feeder_tile_with_nan_share_shows_no_nan():
     assert "Bahnwege mit DRT-Zubringer" in html
     assert "nan" not in html.lower().replace("financ", "")
     assert render._fmt_pct(float("nan")) == "–"
+
+
+def _krows(pairs):
+    return [{"kpi_group": "economic", "kpi_name": n, "value": v, "unit": "", "source": ""}
+            for n, v in pairs]
+
+
+def test_cost_tile_of_a_two_fleet_run_names_both_fleets():
+    """L1 (2026-11-23) showed 81.288 EUR (DRT + vans) over "17,59 EUR/Fahrt", which is the DRT
+    cost alone divided by the rides. One tile, two different sums, no hint."""
+    html = "".join(render_drt._tiles(_data(_krows([
+        ("cost_total", 81287.8), ("cost_drt_total", 72347.5), ("cost_lmd_total", 8940.28),
+        ("cost_per_ride", 17.586)]))))
+    assert "Direkte Betriebskosten (DRT + Vans)" in html
+    assert "DRT 72.348 EUR" in html
+    assert "17,59 EUR/Fahrt" in html
+
+
+def test_cost_tile_of_an_integrated_run_is_unchanged():
+    html = "".join(render_drt._tiles(_data(_krows([
+        ("cost_total", 87496.9), ("cost_labour_share", 0.884)]))))
+    assert '<div class="l">Direkte Betriebskosten</div>' in html
+    assert "88,4 % Personalanteil" in html

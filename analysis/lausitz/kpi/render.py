@@ -8,6 +8,7 @@ sequential blue; ink/grid tokens), light + dark via prefers-color-scheme."""
 import html
 import importlib
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -74,13 +75,28 @@ h1 { font-size: 20px; } h2 { font-size: 15px; color: var(--ink2); margin: 28px 0
 .grid2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); gap:14px; }
 .panel { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:14px; }
 .panel h3 { margin:0 0 8px; font-size:13px; color:var(--ink2); font-weight:600; }
+details.fold > summary { cursor:pointer; margin:28px 0 10px; color:var(--ink2); }
+details.fold > summary h2 { display:inline; margin:0; }
+details.fold > summary .s { font-size:11px; color:var(--muted); margin-left:8px; }
 table.kpis { border-collapse:collapse; width:100%; font-size:12.5px; }
 table.kpis td, table.kpis th { padding:4px 8px; border-bottom:1px solid var(--grid);
   text-align:left; font-variant-numeric: tabular-nums; }
 table.kpis th { color:var(--muted); font-weight:600; }
+table.kpis tr.sum td { font-weight:600; }
 .tablewrap { overflow-x:auto; }
-.warnbanner { background:rgba(237,161,0,0.14); border:1px solid #eda100;
-  border-radius:8px; padding:8px 12px; font-size:12.5px; margin:0 0 10px; }
+.note { position:relative; display:inline-flex; align-items:center; gap:5px; margin-left:8px;
+  vertical-align:middle; cursor:help; font-weight:400; }
+.notei { display:inline-flex; align-items:center; justify-content:center; width:16px;
+  height:16px; border-radius:50%; background:rgba(237,161,0,0.18); border:1px solid #eda100;
+  color:#b97a00; font-size:11px; font-weight:700; }
+.notel { font-size:11.5px; color:var(--ink2); }
+.note:hover::after, .note:focus::after { content:attr(data-tip); position:absolute; left:0;
+  top:calc(100% + 6px); z-index:1000; width:max-content; max-width:min(520px,80vw);
+  background:var(--surface); color:var(--ink); border:1px solid #eda100; border-radius:8px;
+  padding:8px 10px; font-size:12px; font-weight:400; line-height:1.4; white-space:normal;
+  text-align:left; box-shadow:0 4px 14px rgba(0,0,0,0.18); }
+.note.note-left:hover::after, .note.note-left:focus::after { left:auto; right:0; }
+.runnotes { margin:0 0 10px; } .runnotes .note { margin:0 14px 0 0; }
 """
 
 TAB_CSS = """
@@ -100,6 +116,14 @@ function showTab(i) {
   document.querySelectorAll('.tabbar button').forEach((b, j) => b.classList.toggle('on', i === j));
   window.dispatchEvent(new Event('resize'));
 }
+// A note mark (render.note) close to the right edge opens its tooltip to the left.
+['mouseover', 'focusin'].forEach(function(ev){
+  document.addEventListener(ev, function(e){
+    var n = e.target && e.target.closest ? e.target.closest('.note') : null;
+    if (!n) return;
+    n.classList.toggle('note-left', n.getBoundingClientRect().left > window.innerWidth - 560);
+  });
+});
 """
 
 HEADLINE_KPIS = [
@@ -169,6 +193,14 @@ _VEHICLES_COLUMNS = ["run_id", "role", "vehicle_id", "provider", "vehicle_type",
                       "load_factor", "excluded", "occupied_h", "active_h", "shift_h",
                       "ratio_active"]
 #: service_peak.COLUMNS (spec 4.9 Bedienspitze); written by build_kpis.
+_TOURS_COLUMNS = ["run_id", "tour", "district", "vehicle", "dispatched_s", "capsule_on_s",
+                  "last_stop_s", "completed_s", "stops", "parcels_planned", "parcels_served",
+                  "deadhead_km", "service_km", "planned_duration_s", "routed_duration_s"]
+_INSERTIONS_COLUMNS = ["run_id", "time_s", "segment", "vehicle", "parcels", "stops_ahead",
+                       "vehicle_extra_s", "vehicle_detour_s", "vehicle_busy_until_shift_s",
+                       "pax_aboard", "pax_aboard_delay_s", "pax_scheduled",
+                       "pax_scheduled_delay_s", "pax_scheduled_wait_delay_s", "segments_other",
+                       "segments_other_delay_s"]
 _SERVICE_PROFILE_COLUMNS = ["slot_start_s", "slot_end_s", "passenger", "freight",
                             "rebalancing", "homing", "idle", "off_duty", "mixed_diag"]
 
@@ -189,6 +221,11 @@ class RunData:
     #: build a RunData by hand (tests, the comparison view) need not pass it.
     service_profile: pd.DataFrame = field(
         default_factory=lambda: pd.DataFrame(columns=_SERVICE_PROFILE_COLUMNS))
+    #: 1d only: one row per dispatched capsule tour (kpi_modular_tours.csv, modular_tours).
+    tours: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=_TOURS_COLUMNS))
+    #: 1c only: one row per accepted parcel insertion (kpi_insertions.csv, accepted_insertions).
+    insertions: pd.DataFrame = field(
+        default_factory=lambda: pd.DataFrame(columns=_INSERTIONS_COLUMNS))
 
 
 def load_run_data(analysis_dir):
@@ -206,6 +243,8 @@ def load_run_data(analysis_dir):
         vehicles=_read_csv_or_empty(analysis_dir / "kpi_vehicles.csv", _VEHICLES_COLUMNS),
         service_profile=_read_csv_or_empty(
             analysis_dir / "service_profile_5min.csv", _SERVICE_PROFILE_COLUMNS),
+        tours=_read_csv_or_empty(analysis_dir / "kpi_modular_tours.csv", _TOURS_COLUMNS),
+        insertions=_read_csv_or_empty(analysis_dir / "kpi_insertions.csv", _INSERTIONS_COLUMNS),
     )
 
 
@@ -355,11 +394,13 @@ def _run_banner(kpis):
         return ""
     parts = []
     if (kpis["kpi_name"] == "model_v1").any():
-        parts.append('<div class="warnbanner">v1-Modell: Lauf vor dem Lausitz-v2-Update. '
-                     'Zahlen nicht ungekennzeichnet neben v2-L&auml;ufe stellen.</div>')
+        parts.append('<p class="runnotes">' + note(
+            "v1-Modell: Lauf vor dem Lausitz-v2-Update. Zahlen nicht ungekennzeichnet neben "
+            "v2-L&auml;ufe stellen.", label="v1-Modell") + "</p>")
     if is_drt_off(kpis):
-        parts.append('<div class="warnbanner">Kontrolllauf ohne DRT (drtOff): keine DRT-Flotte, '
-                     'DRT-Kennzahlen n/a (nicht 0).</div>')
+        parts.append('<p class="runnotes">' + note(
+            "Kontrolllauf ohne DRT (drtOff): keine DRT-Flotte, DRT-Kennzahlen n/a (nicht 0).",
+            label="Kontrolllauf ohne DRT") + "</p>")
     bg = kpis[kpis["kpi_name"] == "background_traffic"]
     if len(bg):
         on = float(bg.iloc[0]["value"]) == 1.0
@@ -449,6 +490,30 @@ def _donut(cid, title, labels, values, color_marker, height=200, center_label=No
     return (title, cid, cfg, height)
 
 
+_TAG = re.compile(r"<[^>]+>")
+
+
+def note(text_html, label=""):
+    """A note as a small yellow (i) mark; the full text is its tooltip (user 2026-11-25: the
+    yellow banner boxes were too dominant). `label`: a few visible words beside the mark,
+    for notes that must not be missed (v1 model, control run, a balance that does not add
+    up). The tooltip is plain text: tags are dropped and entities resolved. Hover or
+    keyboard focus shows it (CSS `.note::after`)."""
+    tip = html.escape(html.unescape(_TAG.sub("", text_html)), quote=True)
+    lab = ('<span class="notel">' + label + "</span>") if label else ""
+    return ('<span class="note" tabindex="0" data-tip="' + tip + '">'
+            '<span class="notei">i</span>' + lab + "</span>")
+
+
+def _fold(title, inner_html, count=""):
+    """A section folded away by default (user 2026-11-25: "Hinweise" and "Alle KPIs" on
+    every dashboard). The <h2> sits inside the <summary>, so the heading stays on the page
+    and is the click target; `count` says how much is behind it."""
+    hint = (' <span class="s">' + count + "</span>") if count else ""
+    return ('<details class="fold"><summary><h2>' + title + "</h2>" + hint + "</summary>"
+            + inner_html + "</details>")
+
+
 def _meta_notes(kpis):
     """Provenance rows (kpi_group == "meta", e.g. parcel_contaminated_kpis,
     run_meta_degraded, fleet_file_missing) as a small "Hinweise" block -- they
@@ -471,8 +536,9 @@ def _meta_notes(kpis):
         items.append("<li><b>" + html.escape(str(r["kpi_name"])) + "</b>: "
                      + html.escape(str(r["value"])) + " " + html.escape(str(r["unit"]))
                      + " &mdash; " + html.escape(str(r["source"])) + "</li>")
-    return ('<h2>Hinweise</h2><div class="panel">'
-            '<ul style="margin:0;padding-left:18px">' + "".join(items) + "</ul></div>")
+    return _fold("Hinweise", '<div class="panel"><ul style="margin:0;padding-left:18px">'
+                 + "".join(items) + "</ul></div>",
+                 str(len(items)) + (" Hinweis" if len(items) == 1 else " Hinweise"))
 
 
 #: READING order of the KPI table. This literal fixes only the order of the groups
@@ -520,10 +586,12 @@ def render_kpi_table(kpis):
                              + "</td><td>" + str(r["value"]) + "</td><td>"
                              + str(r["unit"]) + "</td>" + cov_cell + "<td>" + source + "</td></tr>")
     return (_meta_notes(kpis)
-            + '<h2>Alle KPIs</h2><div class="panel tablewrap"><table class="kpis">'
-            '<tr><th>Gruppe</th><th>KPI</th><th>Wert</th><th>Einheit</th>'
-            + ("<th>Abdeckung</th>" if has_cov else "") + '<th>Quelle</th></tr>'
-            + "".join(rows_html) + "</table></div>")
+            + _fold("Alle KPIs",
+                    '<div class="panel tablewrap"><table class="kpis">'
+                    '<tr><th>Gruppe</th><th>KPI</th><th>Wert</th><th>Einheit</th>'
+                    + ("<th>Abdeckung</th>" if has_cov else "") + '<th>Quelle</th></tr>'
+                    + "".join(rows_html) + "</table></div>",
+                    str(len(rows_html)) + " Kennzahlen"))
 
 
 JS_RESOLVE = """
@@ -690,7 +758,7 @@ _MECHANISM_TABS = {
 }
 
 
-def _second_tab(data, uid, compact=False, map_block=None):
+def _second_tab(data, uid, compact=False, map_block=None, modular_block=None):
     """The tab beside DRT, as (label, html, js): the LMD tab for arms with
     their own van fleet, a mechanism tab for the integrated scenarios.
 
@@ -701,15 +769,30 @@ def _second_tab(data, uid, compact=False, map_block=None):
     `map_block` is the LMD map (van tours, stops, link heat) and goes to the
     LMD tab only. The integrated arms have no van fleet, so their map data is
     empty: handed to a mechanism tab it drew a blank map under provider /
-    carrier / vehicle selectors with nothing to select."""
+    carrier / vehicle selectors with nothing to select.
+
+    `modular_block` is the map of the capsule tours (render_maps, 1d only) and goes to the
+    Kapsel-Tausch tab only."""
     label, module = _MECHANISM_TABS.get(_scenario_of(data.kpis), ("LMD", "render_lmd"))
     renderer = importlib.import_module(module)
-    h, j = renderer.build_tab(data, uid, compact=compact,
-                              map_block=map_block if module == "render_lmd" else None)
+    block = {"render_lmd": map_block, "render_modular": modular_block}.get(module)
+    h, j = renderer.build_tab(data, uid, compact=compact, map_block=block)
     return label, h, j
 
 
-def render_run_page(data, title, maps=None):
+def overview_link(href):
+    """One muted line that leads from a run board to the run overview (build_overview.py),
+    where runs are compared. "" without `href`."""
+    if not href:
+        return ""
+    tip = ("Öffnet die Laufübersicht (kpi_overview.html im Ausgabeordner) mit diesem "
+           "Lauf vorausgewählt. Die Seite wird von Hand mit build_overview.py erzeugt; "
+           "solange sie fehlt oder älter ist als dieser Lauf, führt der Link ins Leere.")
+    return ('<p class="cov"><a href="' + html.escape(href, quote=True) + '" title="' + tip
+            + '">Mit anderen Läufen vergleichen</a></p>')
+
+
+def render_run_page(data, title, maps=None, overview_href=None):
     """Full run dashboard: DRT tab + a second tab (LMD or, for the integrated
     scenarios, a mechanism tab -- see _second_tab) + KPI table.
 
@@ -736,9 +819,10 @@ def render_run_page(data, title, maps=None):
         tab_defs.append(("DRT", html, js))
 
     if has_freight_tab:
-        tab_defs.append(_second_tab(data, "rl", map_block=maps.get("lmd")))
+        tab_defs.append(_second_tab(data, "rl", map_block=maps.get("lmd"),
+                                    modular_block=maps.get("modular")))
 
-    banner = _run_banner(kpis)
+    banner = overview_link(overview_href) + _run_banner(kpis)
     if not tab_defs:
         body = banner + render_kpi_table(kpis)
         body_js = TAB_JS + VLINE_JS + DONUT_JS + TOGGLE_JS + DRILL_JS
@@ -802,10 +886,11 @@ def _config_block(checks):
                          + " Parametern.</p>")
             continue
         n = len(real)
-        parts.append('<p class="warnbanner">' + pair + ": " + str(n) + " substanzielle "
+        parts.append("<p>" + pair + ": " + str(n) + " substanzielle "
                      + ("Abweichung" if n == 1 else "Abweichungen") + " von " + str(res["compared"])
-                     + " Parametern. Der Vergleich trägt nur, wenn genau diese der "
-                     "untersuchte Unterschied sind (METHODS-LOG §3.14).</p>")
+                     + " Parametern." + note("Der Vergleich trägt nur, wenn genau diese der "
+                                             "untersuchte Unterschied sind (METHODS-LOG §3.14).")
+                     + "</p>")
         rows = "".join(
             "<tr><td>" + html.escape(k) + "</td><td>" + html.escape(_one(a)) + "</td><td>"
             + html.escape(_one(b)) + "</td></tr>" for k, a, b in real)
@@ -956,8 +1041,10 @@ def render_comparison_page(runs, title, config_checks=None):
             name_cell += " &mdash; " + CHANNEL_CONFIG_NOTE
         body_rows.append("<tr><td>" + grp + "</td><td>" + name_cell + "</td><td>"
                          + str(unit) + "</td>" + cells + "</tr>")
-    table = ('<h2>Alle KPIs im Vergleich</h2><div class="panel tablewrap">'
-             '<table class="kpis">' + header + "".join(body_rows) + "</table></div>")
+    table = _fold("Alle KPIs im Vergleich",
+                  '<div class="panel tablewrap"><table class="kpis">' + header
+                  + "".join(body_rows) + "</table></div>",
+                  str(len(body_rows)) + " Kennzahlen")
 
     # Task 4 (review I4): the marker payload belongs on the page that produces
     # the cross-scenario figures -- below the union table, not buried in a

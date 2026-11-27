@@ -92,7 +92,10 @@ COVERAGE = {
     "ride_over_cap_over_300s_share_realized": _F, "ride_over_cap_max_excess_s_realized": _F,
     # --- service_peak (events) ----------------------------------------------------------
     "service_peak_vehicles": _F, "service_peak_time_s": _F,
+    "fleet_in_use_peak_vehicles": _F, "fleet_in_use_peak_time_s": _F,
     "vehicle_hours_overtime": _F, "vehicle_hours_mixed_diag": _F,
+    "fleet_km_freight": _F,
+    "fleet_km_freight_share": _F, "fleet_km_freight_share_incl_mixed": _F,
     # --- revenue (personMoney events) ---------------------------------------------------
     "fare_revenue_drt_fare_a": _F, "fare_revenue_drt_surcharge_b": _F,
     "fare_revenue_drt_or_intermodal_native": _F, "fare_revenue_pt_and_feeder": _F,
@@ -124,6 +127,15 @@ COVERAGE = {
     "budget_active": _F, "budget_blocked_dispatches": _F, "budget_overrides_expiry": _F,
     "budget_urgency_admits": _F,
     "chain_ratio_samples": _F, "chain_ratio_p90": _F, "chain_ratio_max": _F,
+    # --- accepted_insertions (shareduse_accepted_insertions.csv, final iteration) --------
+    "insertions_accepted": _F, "insertions_idle_vehicle_share": _F,
+    "insertion_vehicle_busy_s_sum": _F, "insertion_vehicle_busy_s_per_parcel": _F,
+    "insertion_pax_delay_s_sum": _F, "insertion_pax_delay_s_per_parcel": _F,
+    "insertion_pax_affected": _F, "insertion_estimate_gap_s_sum": _F,
+    # --- modular_tours (modularTour events of the last iteration) ----------------------
+    "tour_duration_mean_h": _F, "tour_duration_max_h": _F, "tour_approach_h_mean": _F,
+    "tour_delivery_h_mean": _F, "tour_return_h_mean": _F, "parcels_per_tour_mean": _F,
+    "stops_served": _F, "tour_first_dispatch_s": _F, "tour_last_completion_s": _F,
     # --- extract_shareduse (shareduse_channel_stats.csv = final-iteration snapshot; legs
     #     CSV of the last iteration; preprocessing provenance) ---------------------------
     "segments_injected": _F, "segments_submitted": _F, "segments_never_submitted": _F,
@@ -168,6 +180,8 @@ COVERAGE = {
     "parcel_contaminated_kpis": _F,
     "drt_off_control": _F, "background_traffic": _F, "model_v1": _F, "retimer_repairs_unavailable": _F,
     "fix_freeze_links": _F, "rebalancing_depot_zones": _F, "drt_enforce_ride_cap": _F,
+    "tour_duration_target_s": _F, "tour_fold_ceiling_s": _F,
+    "modular_tour_hours_gap_h": _F,
     "window_rejection_split_unavailable": _F, "pax_walk_fallback_trips_unavailable": _F,
     # describes the plateau window itself (requested vs used) -> plateau, with that window
     "plateau_window": _P,
@@ -182,6 +196,8 @@ PREFIX_COVERAGE = (
     ("peak_concurrent_swaps_", _F),
     ("chi_detour_", _F),             # shareduse_detour_min.csv, final iteration only
     ("vehicle_hours_", _F),          # service_peak categories (events)
+    ("vehicle_km_", _F),             # service_peak.km_by_use (events x link length)
+    ("parcel_depot_wait_", _F),      # output_drt_legs parcel legs, final iteration
     ("cost_total_diesel_", _F), ("cost_total_premium_", _F),
 )
 

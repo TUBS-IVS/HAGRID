@@ -171,6 +171,10 @@ public final class RunMetadataWriter {
         // twice. Written for every scenario (harmless defaults elsewhere), same as chi_threshold.
         m.put("idle_threshold", cfg.getIdleThreshold());
         m.put("max_tour_duration_s", cfg.getMaxTourDurationSeconds());
+        // Tour folding (keys tourFoldCeilingS / tourFoldBudgetS): 0 = the cap above is hard; otherwise the cap
+        // above is the target and this the hard ceiling. The budget is read only when folding, so null without.
+        m.put("tour_fold_ceiling_s", cfg.getTourFoldCeilingSeconds());
+        m.put("tour_fold_budget_s", cfg.getTourFoldCeilingSeconds() > 0 ? cfg.getTourFoldBudgetSeconds() : null);
         m.put("max_concurrent_freight", cfg.getMaxConcurrentFreight());
         // "always_open" rather than "" for an empty window list, mirroring open_depots' "all":
         // an empty string reads as "the writer had nothing", a named default reads as the

@@ -81,7 +81,8 @@ def _served_quantities(rows, run_dir, meta):
 #: fresh headline KPIs (review 2026-10-02 #6).
 CONDITIONAL_OUTPUTS = ("kpis_provider.csv", "kpi_vehicles.csv",
                        "kpi_emissions_vehicles.csv", "map_data.json",
-                       service_peak.PROFILE_FILE)
+                       service_peak.PROFILE_FILE, "kpi_modular_tours.csv",
+                       "kpi_insertions.csv")
 
 
 #: drt_service_time's sim-end sources that come from the run itself; the others are fallbacks.
@@ -132,6 +133,27 @@ _SWITCH_KEYS = (
 )
 
 
+def fleet_km_totals(rows):
+    """(van km, DRT fleet km of the final iteration) from the KPI rows built so far, None each
+    when the run has none -- the two totals service_peak.km_rows needs for the freight share.
+
+    The DRT km must be the final iteration, like the event km they scale: the twin
+    `drt_vehicle_km_final_iteration` on a run with a plateau window, `drt_vehicle_km` itself
+    on a run that never reached the window (a smoke, a 150-iteration run), where that row IS
+    the final iteration. A plateau mean without a twin (an old CSV) is not taken."""
+    by_name = {r["kpi_name"]: r for r in rows}
+    vans = by_name.get("freight_vehicle_km")
+    twin = by_name.get("drt_vehicle_km_final_iteration")
+    plain = by_name.get("drt_vehicle_km")
+    if twin is not None:
+        drt = twin["value"]
+    elif plain is not None and plain.get(coverage.COVERAGE_KEY) == coverage.FINAL_ITERATION:
+        drt = plain["value"]
+    else:
+        drt = None
+    return (None if vans is None else vans["value"]), drt
+
+
 def _run_provenance_rows(meta):
     """Meta rows from run_metadata.json that label the whole run (C10a):
 
@@ -166,6 +188,19 @@ def _run_provenance_rows(meta):
                 "meta", key, 1 if on else 0, "flag",
                 what + (" ON" if on else " OFF") + " (run_metadata " + key + "="
                 + ("true" if on else "false") + ")"))
+    # 1d: the duration rule the capsule tours were planned under. With folding
+    # (tourFoldCeilingS > 0) max_tour_duration_s is the target and the ceiling the hard limit.
+    if getattr(meta, "scenario", None) == "DRT_MODULAR" and raw.get("max_tour_duration_s") is not None:
+        out.append(common_row(
+            "meta", "tour_duration_target_s", raw["max_tour_duration_s"], "s",
+            "planned duration of a capsule tour (jsprit): the hard limit, or the target when "
+            "tours are folded (run_metadata max_tour_duration_s)"))
+        if raw.get("tour_fold_ceiling_s") is not None:
+            out.append(common_row(
+                "meta", "tour_fold_ceiling_s", raw["tour_fold_ceiling_s"], "s",
+                "tour folding (tourFoldCeilingS): hard limit of a folded plan, 0 = folding off; "
+                "budget per saved tour " + str(raw.get("tour_fold_budget_s")) + " s "
+                "(run_metadata tour_fold_ceiling_s, tour_fold_budget_s)"))
     if is_v1_model(meta):
         out.append(common_row(
             "meta", "model_v1", 1, "flag",
@@ -282,6 +317,16 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
     for predicate, extract_fn in EXTRACTORS:
         if predicate(run_dir, meta):
             rows += extract_fn(run_dir, meta.prefix, streams=parcel_streams)
+    # 1d: the tours of the last iteration, one by one (modular_tours). The totals above
+    # come from modular_tour_stats.csv; these need the drt event stream.
+    capsule_tours = []
+    if drt_cache is not None and extract_modular.has_modular_stats(run_dir, meta):
+        import modular_tours
+        capsule_tours = modular_tours.read_tours(drt_cache)
+        rows += modular_tours.kpi_rows(capsule_tours)
+        day_hours = next((r["value"] for r in rows if r["kpi_name"] == "freight_vehicle_hours"),
+                         None)
+        rows += modular_tours.identity_rows(capsule_tours, day_hours)
     # Bedienspitze (spec 4.9, Task A16): 5-min service profile from the task
     # sequence + passenger ids. Needs the reconstruction; a DRT run without its
     # drt stream gets a meta row instead of a peak of 0. A freight-only run's
@@ -290,6 +335,7 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
         sp_df, sp_tot = service_peak.profile_and_totals(recon, drt_cache)
         service_peak.write_profile(sp_df, out)
         rows += service_peak.kpi_rows(sp_df, sp_tot)
+        rows += service_peak.hours_rows(service_peak.hours_by_use(recon, drt_cache))
     elif is_drt:
         rows.append(common_row(
             "meta", "service_peak_missing", 1, "flag",
@@ -356,6 +402,17 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
         occ_km_shares = {lv: dist_by_occ[lv] / tot for lv in dist_by_occ} if tot else {}
     elif drt_cache is not None:
         print("[build] network file absent -> drt_tour_distance/occ_km skipped")  # ASCII
+
+    # Vehicle-km by use class (service_peak.km_by_use) and the freight
+    # share of the fleet km (METHODS-LOG 2.100). Needs the task reconstruction and the
+    # link lengths. Only the Baseline has a separate van fleet (freight_vehicle_km); in
+    # 1c/1d the freight km are a class of the DRT fleet's own km.
+    if (recon is not None and recon["per_veh"] and veh_path_ts is not None
+            and link_geo is not None):
+        lmd_km, drt_total_km = fleet_km_totals(rows)
+        rows += service_peak.km_rows(
+            service_peak.km_by_use(recon, drt_cache, veh_path_ts, link_geo),
+            lmd_km=lmd_km, drt_total_km=drt_total_km)
 
     # Emissions (EMEP/EEA Tier-3, group "environment") -- pure post-processing,
     # both powertrain arms. Reuses recon + the detailed veh_path from above;
@@ -428,6 +485,15 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
         print("[build] chi detour skipped: " + note)  # ASCII only
         rows.append(common_row("meta", "chi_detour_skipped", 1, "flag", note))
 
+    # 1c: what each accepted parcel insertion cost vehicle and passengers (accepted_insertions).
+    # No file on runs from before the record and on every other arm; a file with a missing
+    # column aborts (parse_checks), it is not an absent source.
+    import accepted_insertions
+    insertions = accepted_insertions.read(run_dir, meta.prefix)
+    if insertions is not None and len(insertions):
+        rows += accepted_insertions.kpi_rows(insertions)
+        accepted_insertions.write(insertions, meta, out / accepted_insertions.OUT_FILE)
+
     # meta gates the cost model (Lausitz -> unified, Hannover -> legacy
     # placeholder); pf carries the LMD vehicle-type mix the van capital needs.
     rows += economics.extract(rows, fleet_size=meta.fleet_size, meta=meta, pf=pf)
@@ -438,8 +504,18 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
         extract_emissions.write_detail(emis_detail, meta,
                                        out / "kpi_emissions_vehicles.csv")
     ts = timeseries.extract(run_dir, meta.prefix, freight_cache=frt_cache)
+    if drt_cache is not None:
+        # 1c: parcel drop-offs per hour; no parcel persons -> no rows
+        try:
+            sizes = chi_detour.parcels_by_segment(run_dir, meta.prefix)
+        except Exception:  # noqa: BLE001 - corrupt file, already flagged chi_detour_skipped
+            sizes = {}
+        ts += timeseries.parcel_deliveries(drt_cache, sizes)
     if fev is not None and pf is not None:
         ts += freight_events.hourly_series(fev, pf.carriers, pf.excluded)
+    if capsule_tours:
+        ts += modular_tours.hourly_series(capsule_tours)
+        modular_tours.write(capsule_tours, meta, out / modular_tours.FILE)
     timeseries.write(ts, meta, out / "kpi_timeseries.csv")
 
     print("KPI CSVs written to " + str(out) + " (" + str(len(rows)) + " KPIs, "
@@ -491,13 +567,18 @@ def build(run_dir, no_events=False, fleet_file=None, out_dir=None,
                                  link_geo=link_geo, fev=fev,
                                  carriers=pf.carriers if pf is not None else None,
                                  excluded=pf.excluded if pf is not None else None,
-                                 veh_path_ts=veh_path_ts, freight_wins=freight_wins)
+                                 veh_path_ts=veh_path_ts, freight_wins=freight_wins,
+                                 capsule_tours=capsule_tours)
         maps.write(md, out / "map_data.json")
         blocks = render_maps.build_blocks(md, uid="m0")
 
     import render
+    from urllib.parse import quote
     data = render.load_run_data(out)
-    html = render.render_run_page(data, title=meta.run_id, maps=blocks)
+    # the run overview (build_overview.py) lies two levels above a board in <run>/analysis
+    overview = ("../../kpi_overview.html#sel=" + quote(run_dir.name)
+                if out.resolve() == (run_dir / "analysis").resolve() else None)
+    html = render.render_run_page(data, title=meta.run_id, maps=blocks, overview_href=overview)
     (out / "kpi_dashboard.html").write_text(html, encoding="utf-8")
     print("dashboard: " + str(out / "kpi_dashboard.html"))
     return out

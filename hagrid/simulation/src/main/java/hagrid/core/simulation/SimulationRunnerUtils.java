@@ -183,7 +183,8 @@ public final class SimulationRunnerUtils {
             "parcelFareExempt", "paxStopTimes", "drtMaxDetourAlpha", "drtMaxAbsoluteDetourS",
             "drtMaxPickupDelayS", "drtRequestOpen", "drtLastPickup", "drtStops", "drtPaxMaxWalkM",
             "chiGateForm", "depotLoading", "modularDispatch", "backgroundTraffic", "drtOff",
-            "fixFreezeLinks", "rebalancingDepotZones", "drtEnforceRideCap", "parcelSubmitOrder");
+            "fixFreezeLinks", "rebalancingDepotZones", "drtEnforceRideCap", "tourFoldCeilingS",
+            "tourFoldBudgetS", "parcelSubmitOrder");
 
     /**
      * Keys that act on the DRT fleet, its optimiser or its fares only. With {@code drtOff=true} there is no
@@ -508,6 +509,12 @@ public final class SimulationRunnerUtils {
                 Double.toString(hagrid.lausitz.modular.Modular.DEFAULT_IDLE_THRESHOLD)), "idleThreshold");
         int maxTourDuration = positiveInt(map.getOrDefault("maxTourDuration",
                 Integer.toString(hagrid.lausitz.modular.Modular.DEFAULT_MAX_TOUR_DURATION_S)), "maxTourDuration");
+        // Tour folding (user decision 2026-11-26, METHODS-LOG 2.110): with a ceiling, maxTourDuration is the
+        // target and a depot's tours are folded up to the ceiling. Default 0 = the state before the keys;
+        // drt_modular only (checked below).
+        int tourFoldCeilingS = nonNegInt(map.getOrDefault("tourFoldCeilingS", "0"), "tourFoldCeilingS");
+        int tourFoldBudgetS = positiveInt(map.getOrDefault("tourFoldBudgetS",
+                Integer.toString(hagrid.lausitz.modular.Modular.DEFAULT_TOUR_FOLD_BUDGET_S)), "tourFoldBudgetS");
         // District-based depot assignment for the INTEGRATED arms (spec 2026-08-17). Ignored by
         // the Baseline, which keeps one depot per provider. Same parse pattern as chiThreshold.
         String openDepotsRaw = map.getOrDefault("openDepots", "all").trim();
@@ -600,6 +607,23 @@ public final class SimulationRunnerUtils {
             throw new IllegalArgumentException("modularDispatch=" + map.get("modularDispatch")
                     + " has no effect on concept '" + concept + "': it acts on the 1d freight dispatcher"
                     + " of drt_modular only. Remove the key.");
+        }
+        // Tour folding acts on the jsprit plan of the 1d capsule tours only (same rule); the ceiling has to
+        // leave room above the target, and a budget without a ceiling would be recorded without effect.
+        if (!isModular && tourFoldCeilingS > 0) {
+            throw new IllegalArgumentException("tourFoldCeilingS=" + map.get("tourFoldCeilingS")
+                    + " has no effect on concept '" + concept + "': it acts on the jsprit tour plan"
+                    + " of drt_modular only. Remove the key.");
+        }
+        if (tourFoldCeilingS > 0 && tourFoldCeilingS <= maxTourDuration) {
+            throw new IllegalArgumentException("tourFoldCeilingS=" + tourFoldCeilingS + " must be above"
+                    + " maxTourDuration=" + maxTourDuration + ": maxTourDuration is the target of the folded"
+                    + " tours, tourFoldCeilingS their hard cap.");
+        }
+        if (tourFoldCeilingS == 0 && map.containsKey("tourFoldBudgetS")) {
+            throw new IllegalArgumentException("tourFoldBudgetS=" + map.get("tourFoldBudgetS")
+                    + " has no effect without tourFoldCeilingS > 0. Remove the key"
+                    + (isModular ? " or set tourFoldCeilingS." : "."));
         }
 
         // Lausitz-bound concepts (all DRT scenarios + LMD_BASELINE) require LAUSITZ_HOYERSWERDA.
@@ -722,7 +746,7 @@ public final class SimulationRunnerUtils {
             }
         }
 
-        log().info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={} backgroundTraffic={} drtOff={} fixFreezeLinks={} rebalancingDepotZones={} drtEnforceRideCap={} parcelSubmitOrder={}",
+        log().info("Scenario: concept={} date={} tag={} maxIter={} jspritIter={} zoneCaching={} zoneThreshold={}m uTurnPenalty={} studyArea={} fleetSize={} freight={} kpiDashboard={} chiThreshold={} noParcels={} seed={} idleThreshold={} maxTourDuration={} openDepots={} maxJobsPerDistrict={} maxConcurrentFreight={} freightWindows={} budgetMode={} budgetSmoothing={} budgetHeadroom={} budgetUrgencyLeadS={} overwrite={} drtThreads={} incomeDependentMoney={} rideCongested={} accessEgressNative={} ptBus={} drtFare={} drtFareBSurchargeEur={} drtAscOffset={} parcelFareExempt={} paxStopTimes={} drtMaxDetourAlpha={} drtMaxAbsoluteDetourS={} drtMaxPickupDelayS={} drtRequestOpen={} drtLastPickup={} drtStops={} drtPaxMaxWalkM={} chiGateForm={} depotLoading={} modularDispatch={} backgroundTraffic={} drtOff={} fixFreezeLinks={} rebalancingDepotZones={} drtEnforceRideCap={} tourFoldCeilingS={} tourFoldBudgetS={} parcelSubmitOrder={}",
                 concept, date, tag.isEmpty() ? "(none)" : tag, maxIter, jspritIter, zoneCaching, zoneThreshold, uTurnPenaltyCost, studyArea, fleetSize, drtWithFreight, kpiDashboard, chiThreshold, noParcels, seed, idleThreshold, maxTourDuration, openDepots.isEmpty() ? "all" : openDepots, maxJobsPerDistrict,
                 maxConcurrentFreight == 0 ? "unlimited" : maxConcurrentFreight,
                 freightWindows.isEmpty() ? "always-open" : freightWindows,
@@ -732,7 +756,8 @@ public final class SimulationRunnerUtils {
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
                 drtStops, Double.isNaN(drtPaxMaxWalkM) ? "(unset)" : drtPaxMaxWalkM, chiGateForm, depotLoading,
                 modularDispatch, backgroundTraffic.isEmpty() ? "(off)" : backgroundTraffic, drtOff, fixFreezeLinks,
-                rebalancingDepotZones, drtEnforceRideCap, parcelSubmitOrder);
+                rebalancingDepotZones, drtEnforceRideCap, tourFoldCeilingS == 0 ? "(off)" : tourFoldCeilingS,
+                tourFoldCeilingS == 0 ? "(off)" : tourFoldBudgetS, parcelSubmitOrder);
 
         HAGRIDSimulationConfig cfg = new HAGRIDSimulationConfig(concept, date, maxIter, jspritIter,
                 zoneCaching, zoneThreshold, uTurnPenaltyCost, tag, studyArea, fleetSize,
@@ -744,7 +769,8 @@ public final class SimulationRunnerUtils {
                 drtFare, drtFareBSurchargeEur, drtAscOffset, parcelFareExempt, paxStopTimes,
                 drtMaxDetourAlpha, drtMaxAbsoluteDetourS, drtMaxPickupDelayS, drtRequestOpen, drtLastPickup,
                 drtStops, drtPaxMaxWalkM, chiGateForm, depotLoading, modularDispatch, backgroundTraffic, drtOff,
-                fixFreezeLinks, rebalancingDepotZones, drtEnforceRideCap, parcelSubmitOrder);
+                fixFreezeLinks, rebalancingDepotZones, drtEnforceRideCap, tourFoldCeilingS, tourFoldBudgetS,
+                parcelSubmitOrder);
         cfg.setOverwriteCompletedRun(overwrite);
         return cfg;
     }
@@ -853,6 +879,23 @@ public final class SimulationRunnerUtils {
     /**
      * Runs a single HAGRID MATSim simulation.
      */
+    /**
+     * The jsprit inputs of the 1d capsule tours exactly as the run takes them from {@code cfg}: tour
+     * duration target, tour folding, open depots, district size, background traffic and freeze rule. The
+     * one place where the run configuration is handed to the tour planning, and package-visible so a test
+     * can read what arrives there (review 2026-11-27, I1: a slip here would plan unfolded tours while
+     * {@code run_metadata.json} says they were folded).
+     */
+    static hagrid.lausitz.freight.LmdPreprocessInputs modularInputs(
+            HAGRIDSimulationConfig cfg, hagrid.lausitz.simulation.FreezeLinks.Rule freezeRule) {
+        return hagrid.lausitz.freight.LausitzFreightPreprocessor.modularInputs(
+                cfg.getLmdDemandShapefile(), cfg.getLmdDepotCsv(), cfg.getLausitzNetworkRaw(),
+                cfg.getLmdVehicleTypes(), cfg.getJspritIterations(), cfg.getDrtServiceAreaShapefile(),
+                cfg.getMaxTourDurationSeconds(), cfg.getOpenDepots(), cfg.getMaxJobsPerDistrict(),
+                cfg.getBackgroundTraffic(), freezeRule, cfg.getTourFoldCeilingSeconds(),
+                cfg.getTourFoldBudgetSeconds());
+    }
+
     public static void runSimulation(HAGRIDSimulationConfig cfg) throws Exception {
         // Fail fast on an output path native SQLite cannot write (METHODS-LOG 2.51), before any work.
         OutputPathGuard.enforce(cfg);
@@ -894,14 +937,13 @@ public final class SimulationRunnerUtils {
                 // jsprit YES (capsule type + tour cap), CarrierModule NO (design §3.4). Always
                 // runs regardless of the freight flag — 1d needs the LMD trio unconditionally.
                 jspritCache = hagrid.lausitz.freight.LausitzFreightPreprocessor.runModular(
-                        cfg.getLmdDemandShapefile(), cfg.getLmdDepotCsv(), cfg.getLausitzNetworkRaw(),
-                        cfg.getLmdVehicleTypes(), cfg.getLmdCarriersRouted(), cfg.getJspritIterations(),
-                        cfg.getDrtServiceAreaShapefile(), cfg.getMaxTourDurationSeconds(),
-                        cfg.getOpenDepots(), cfg.getMaxJobsPerDistrict(), cfg.getJspritCacheDir(),
-                        cfg.getBackgroundTraffic(), freezeRule);
-                log().info("DRT_MODULAR: jsprit tours routed (cap {}s, openDepots={}, "
+                        modularInputs(cfg, freezeRule), freezeRule, cfg.getLmdCarriersRouted(),
+                        cfg.getJspritCacheDir());
+                log().info("DRT_MODULAR: jsprit tours routed (cap {}s, tour folding {}, openDepots={}, "
                         + "maxJobsPerDistrict={}); freight flag ignored - the DRT fleet executes "
                         + "them (no CarrierModule).", cfg.getMaxTourDurationSeconds(),
+                        cfg.getTourFoldCeilingSeconds() == 0 ? "off" : "up to " + cfg.getTourFoldCeilingSeconds()
+                                + "s, " + cfg.getTourFoldBudgetSeconds() + "s per saved tour",
                         cfg.getOpenDepots().isEmpty() ? "all" : cfg.getOpenDepots(),
                         cfg.getMaxJobsPerDistrict());
             } else if (sharedUse && cfg.isDrtWithFreight()) {
@@ -1443,7 +1485,13 @@ public final class SimulationRunnerUtils {
             drt_modular (1d) only:
               idleThreshold        idle share of the fleet above which freight may be dispatched,
                                    0.0..1.0 (default 0.5; 1.0 = never dispatch)
-              maxTourDuration      jsprit tour-duration cap in seconds (default 12600)
+              maxTourDuration      jsprit tour-duration cap in seconds (default 12600); with
+                                   tourFoldCeilingS the target instead of the cap
+              tourFoldCeilingS     tour folding: hard cap in seconds of a depot's tours when one tour
+                                   is given up and the others take its stops; has to be above
+                                   maxTourDuration (default 0 = no folding, the cap is hard)
+              tourFoldBudgetS      seconds over maxTourDuration that one saved tour is worth
+                                   (default 3600; only with tourFoldCeilingS)
               maxJobsPerDistrict   job ceiling per delivery district before it is split
                                    (default 300)
               maxConcurrentFreight cap on vehicles committed to freight (default 0 = unlimited)
