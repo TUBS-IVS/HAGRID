@@ -13,14 +13,20 @@ import json
 import sys
 
 
-def flatten(obj, prefix=""):
+def flatten(obj, prefix=()):
+    """Tuple paths internally, so a literal key "a.b" and the nesting a -> b never collide;
+    the dotted form is for display and --allow only."""
     out = {}
     if isinstance(obj, dict) and obj:
         for k, v in obj.items():
-            out.update(flatten(v, prefix + "." + k if prefix else k))
+            out.update(flatten(v, prefix + (k,)))
     else:
         out[prefix] = obj
     return out
+
+
+def _canon(v):
+    return json.dumps(v, sort_keys=True)   # 1, 1.0 and true stay distinct
 
 
 def main(argv=None) -> int:
@@ -34,10 +40,11 @@ def main(argv=None) -> int:
     with open(args.b, encoding="utf-8") as f:
         fb = flatten(json.load(f))
     bad = 0
-    for k in sorted(set(fa) | set(fb)):
-        if k not in fa or k not in fb:
+    for t in sorted(set(fa) | set(fb)):
+        k = ".".join(t)
+        if t not in fa or t not in fb:
             v = "MISSING"
-        elif fa[k] == fb[k]:
+        elif _canon(fa[t]) == _canon(fb[t]):
             v = "EQUAL"
         elif k in args.allow:
             v = "ALLOWED"

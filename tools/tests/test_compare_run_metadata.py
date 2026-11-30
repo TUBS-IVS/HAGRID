@@ -44,3 +44,19 @@ def test_nested_key_path(tmp_path, capsys):
     b["jspritCache"]["hit"] = False
     rc, out = _run(tmp_path, capsys, a, b, "jspritCache.key")
     assert rc == 1 and "DIFF     jspritCache.hit" in out
+
+
+def test_bool_vs_int_differs(tmp_path, capsys):
+    rc, out = _run(tmp_path, capsys, {"n": 1}, {"n": True})
+    assert rc == 1 and "DIFF     n" in out
+    rc, out = _run(tmp_path, capsys, {"n": 1}, {"n": 1.0})
+    assert rc == 1 and "DIFF     n" in out
+    rc, out = _run(tmp_path, capsys, {"z": 0}, {"z": False})
+    assert rc == 1 and "DIFF     z" in out
+
+
+def test_literal_dot_key_vs_nested_differs(tmp_path, capsys):
+    rc, out = _run(tmp_path, capsys, {"a.b": 3}, {"a": {"b": 3}})
+    assert rc == 1
+    rc, out = _run(tmp_path, capsys, {"a.b": 1, "a": {"b": 2}}, {"a.b": 1, "a": {"b": 3}})
+    assert rc == 1 and "DIFF" in out
