@@ -47,6 +47,7 @@ def make_run(d: Path, rid: str, arm="modular", plan_score="10.0", t2="2.0", drt=
         files["shareduse_channel_stats.csv"] = "metric;value\nchi_blocked_segments;3\nsegments_submitted;10\n"
         files["shareduse_channel_stats_iterations.csv"] = ITERS
         files["shareduse_detour_min.csv"] = "segment;parcels\ns1;2\n"
+        files["shareduse_accepted_insertions.csv"] = "time_s;segment\n1.0;s1\n"
     else:
         files["modular_tour_stats.csv"] = modular
     for n, text in files.items():
@@ -228,3 +229,56 @@ def test_run_id_is_masked_only_at_token_boundaries(tmp_path, capsys):
     rc = cro.main(["--arm", "modular", "--a", str(a), "--run-a", "ra", "--b", str(b), "--run-b", "rb"])
     assert rc == 1 and "DIFF     modestats.csv" in capsys.readouterr().out
     assert cro.main(["--arm", "modular", "--a", str(a), "--run-a", "ra", "--b", str(a), "--run-b", "ra"]) == 0
+
+
+FREIGHT = ["output_events.xml.gz", "modestats.csv", "output_plans.xml.gz", "output_trips.csv.gz",
+           "output_legs.csv.gz", "output_carriers.xml.gz"]
+
+
+def _freight_run(d, rid, skip=()):
+    d.mkdir(parents=True, exist_ok=True)
+    for n in FREIGHT:
+        if n in skip:
+            continue
+        text = _events(rid) if n == "output_events.xml.gz" else "x;y\n1;2\n"
+        _write(d / ("%s.%s" % (rid, n)), text)
+    return d
+
+
+def _cmp(a, b, *extra, arm=None):
+    argv = ["--a", str(a), "--run-a", "RUNA", "--b", str(b), "--run-b", "RUNB", *extra]
+    return cro.main((["--arm", arm] if arm else []) + argv)
+
+
+def test_freight_arm_requires_carriers_not_drt_stats(tmp_path, capsys):
+    a, b = _freight_run(tmp_path / "a", "RUNA"), _freight_run(tmp_path / "b", "RUNB")
+    assert _cmp(a, b, arm="freight") == 0
+    capsys.readouterr()
+    b2 = _freight_run(tmp_path / "b2", "RUNB", skip=("output_carriers.xml.gz",))
+    assert _cmp(a, b2, arm="freight") == 1
+    assert "MISSING" in capsys.readouterr().out
+
+
+def test_shareduse_insertions_unaggregated_column_differs(tmp_path, capsys):
+    ins = ("time_s;segment;vehicle;parcels;segments_other_delay_s\n"
+           "1.0;s1;v1;2;5.0\n2.0;s2;v1;1;7.0\n")
+    a = make_run(tmp_path / "a", "RUNA", "shareduse")
+    b = make_run(tmp_path / "b", "RUNB", "shareduse")
+    _write(a / "RUNA.shareduse_accepted_insertions.csv", ins)
+    _write(b / "RUNB.shareduse_accepted_insertions.csv", ins)
+    assert _cmp(a, b, arm="shareduse") == 0
+    capsys.readouterr()
+    _write(b / "RUNB.shareduse_accepted_insertions.csv", ins.replace(";7.0", ";7.5"))
+    assert _cmp(a, b, arm="shareduse") == 1
+    assert "DIFF     shareduse_accepted_insertions.csv" in capsys.readouterr().out
+
+
+def test_same_file_set_one_sided_file(tmp_path, capsys):
+    a, b = _freight_run(tmp_path / "a", "RUNA"), _freight_run(tmp_path / "b", "RUNB")
+    (a / "sub").mkdir()
+    assert _cmp(a, b, "--same-file-set", arm="freight") == 0
+    capsys.readouterr()
+    (b / "RUNB.extra.csv").write_text("x\n")
+    assert _cmp(a, b, "--same-file-set", arm="freight") == 1
+    assert "MISSING" in capsys.readouterr().out
+    assert _cmp(a, b, "--same-file-set", "--allow-file", "extra.csv", arm="freight") == 0

@@ -3,7 +3,7 @@
 Usage:
   python tools/compare_run_outputs.py --a DIR_A --run-a RUNID_A --b DIR_B --run-b RUNID_B
          [--routed-a FILE --routed-b FILE] [--modular]
-         [--arm {baseline,shareduse,modular}] [--allow-field FILE:KEY]... [--allow-file NAME]...
+         [--arm {baseline,shareduse,modular,freight}] [--same-file-set] [--allow-field FILE:KEY]... [--allow-file NAME]...
          [--allow-missing NAME]...
 
 Criterion (decided 2026-10-02 after the first gate run, spec section 9.3):
@@ -31,6 +31,13 @@ it is the side that should have it. Per arm:
 - shareduse: + shareduse_channel_stats.csv, shareduse_channel_stats_iterations.csv,
   shareduse_detour_min.csv (no carrier file).
 - modular: + modular_tour_stats.csv.
+- freight: events, modestats, output_plans, output_trips, output_legs, output_carriers (no DRT
+  statistics files: LMD and Hannover runs never write them).
+- shareduse additionally lists shareduse_accepted_insertions.csv (run-id prefixed like the other
+  CSVs, no run-id column; compared whole, kpis_long.csv only aggregates single columns of it).
+- --same-file-set: the sets of top-level FILE names (run id stripped, subdirectories ignored) of
+  both directories must be equal, except names in --allow-file; a file on one side only is
+  MISSING (exit 1).
 - run_metadata.json (no run-id prefix) is optional: compared when present in either run, and
   normally exempted with `--allow-file run_metadata.json`.
 
@@ -67,8 +74,11 @@ V2_COMMON = COMMON + ["output_plans.xml.gz", "output_trips.csv.gz", "output_legs
 ARMS = {
     "baseline": V2_COMMON + BASELINE_ONLY,
     "shareduse": V2_COMMON + ["shareduse_channel_stats.csv", "shareduse_channel_stats_iterations.csv",
-                              "shareduse_detour_min.csv"],
+                              "shareduse_detour_min.csv", "shareduse_accepted_insertions.csv"],
     "modular": V2_COMMON + MODULAR_ONLY,
+    # LMD / Hannover freight runs write no DRT statistics files
+    "freight": [EVENTS, "modestats.csv", "output_plans.xml.gz", "output_trips.csv.gz",
+                "output_legs.csv.gz", "output_carriers.xml.gz"],
 }
 OPTIONAL = ["run_metadata.json"]   # never run-id prefixed
 RUN = b"<RUN>"
@@ -172,6 +182,12 @@ def verdict(name: str, a: Path, run_a: str, b: Path, run_b: str, pats=(), allowe
     return "EQUAL" if da == db else "DIFF"
 
 
+def _file_set(d: Path, run_id: str) -> set:
+    """Top-level file names with the run-id prefix stripped (subdirectories ignored)."""
+    pre = run_id + "."
+    return {f.name[len(pre):] if f.name.startswith(pre) else f.name for f in d.iterdir() if f.is_file()}
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--a", required=True)
@@ -184,6 +200,7 @@ def main(argv=None) -> int:
     p.add_argument("--arm", choices=sorted(ARMS))
     p.add_argument("--allow-field", action="append", default=[], metavar="FILE:KEY")
     p.add_argument("--allow-file", action="append", default=[], metavar="NAME")
+    p.add_argument("--same-file-set", action="store_true")
     p.add_argument("--allow-missing", action="append", default=[], metavar="NAME")
     args = p.parse_args(argv)
 
@@ -232,6 +249,11 @@ def main(argv=None) -> int:
         for k in keys:
             if (f, k) not in used:
                 print(f"unused allow-field: {f}:{k}")
+    if args.same_file_set:
+        sa, sb = _file_set(Path(args.a), args.run_a), _file_set(Path(args.b), args.run_b)
+        for n in sorted((sa ^ sb) - set(args.allow_file)):
+            print(f"{'MISSING':8s} {n} (only in {'A' if n in sa else 'B'})")
+            bad += 1
     print("ALL EQUAL" if bad == 0 else f"{bad} file(s) not equal")
     return 0 if bad == 0 else 1
 
