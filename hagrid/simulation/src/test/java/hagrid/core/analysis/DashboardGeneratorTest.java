@@ -1,9 +1,9 @@
-package hagrid.hannover.analysis;
+package hagrid.core.analysis;
 
-import hagrid.hannover.analysis.CarrierXmlParser.ParsedCarrier;
-import hagrid.hannover.analysis.DashboardGenerator.StemKm;
-import hagrid.hannover.analysis.FreightEventHandler.LinkVisit;
-import hagrid.hannover.analysis.FreightEventHandler.ServiceEvent;
+import hagrid.core.analysis.CarrierXmlParser.ParsedCarrier;
+import hagrid.core.analysis.DashboardGenerator.StemKm;
+import hagrid.core.analysis.FreightEventHandler.LinkVisit;
+import hagrid.core.analysis.FreightEventHandler.ServiceEvent;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.matsim.api.core.v01.Coord;

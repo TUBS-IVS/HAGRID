@@ -1,9 +1,9 @@
-package hagrid.hannover.analysis;
+package hagrid.core.analysis;
 
-import hagrid.hannover.analysis.CarrierXmlParser.ParsedCarrier;
-import hagrid.hannover.analysis.CarrierXmlParser.ParsedService;
-import hagrid.hannover.analysis.CarrierXmlParser.ParsedTour;
-import hagrid.hannover.analysis.CarrierXmlParser.TourAct;
+import hagrid.core.analysis.CarrierXmlParser.ParsedCarrier;
+import hagrid.core.analysis.CarrierXmlParser.ParsedService;
+import hagrid.core.analysis.CarrierXmlParser.ParsedTour;
+import hagrid.core.analysis.CarrierXmlParser.TourAct;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

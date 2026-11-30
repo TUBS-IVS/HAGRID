@@ -1,4 +1,4 @@
-package hagrid.hannover.analysis;
+package hagrid.core.analysis;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

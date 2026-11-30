@@ -112,4 +112,13 @@ class ArchitectureRulesTest {
                     .isTrue();
         }
     }
+
+    @Test
+    @DisplayName("the legacy dashboard is shared code and lives in core")
+    void legacyDashboardLivesInCore() {
+        for (String name : List.of("CarrierXmlParser.java", "DashboardGenerator.java", "FreightEventHandler.java")) {
+            assertThat(MAIN.resolve("core/analysis/" + name)).isRegularFile();
+            assertThat(MAIN.resolve("hannover/analysis/" + name)).doesNotExist();
+        }
+    }
 }

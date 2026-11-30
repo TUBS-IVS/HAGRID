@@ -1,10 +1,10 @@
 package hagrid.hannover;
 
 import hagrid.core.HagridPaths;
-import hagrid.hannover.analysis.CarrierXmlParser;
-import hagrid.hannover.analysis.CarrierXmlParser.ParsedCarrier;
-import hagrid.hannover.analysis.DashboardGenerator;
-import hagrid.hannover.analysis.FreightEventHandler;
+import hagrid.core.analysis.CarrierXmlParser;
+import hagrid.core.analysis.CarrierXmlParser.ParsedCarrier;
+import hagrid.core.analysis.DashboardGenerator;
+import hagrid.core.analysis.FreightEventHandler;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.matsim.api.core.v01.network.Network;

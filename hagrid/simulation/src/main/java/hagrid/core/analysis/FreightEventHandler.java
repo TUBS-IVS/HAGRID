@@ -1,4 +1,4 @@
-package hagrid.hannover.analysis;
+package hagrid.core.analysis;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
