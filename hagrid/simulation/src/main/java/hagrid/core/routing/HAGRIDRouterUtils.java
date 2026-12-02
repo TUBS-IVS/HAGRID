@@ -49,9 +49,9 @@ public class HAGRIDRouterUtils {
     private static final Logger LOGGER = LogManager.getLogger(HAGRIDRouterUtils.class);
     /**
      * Hard cap on jsprit route duration (7h driver shift), enforced via
-     * {@code MaxRouteDurationConstraint} for BOTH the Hannover legacy path and the Lausitz LMD path.
-     * Also referenced by {@code LmdCarrierBuilder} to derive per-wave vehicle operating windows
-     * (Hannover parity) — do not change casually: it alters legacy Hannover routing results.
+     * {@code MaxRouteDurationConstraint} in {@link #configureAlgorithm} (Hannover Step A; the in-loop
+     * {@code CarrierVehicleReRouter} keeps its own 7h constant) — do not change casually: it alters
+     * legacy Hannover routing results.
      */
     public static final int MAXROUTEDURATION = 25200;
 
@@ -74,50 +74,8 @@ public class HAGRIDRouterUtils {
     public static final String JSPRIT_SEED_PROPERTY = "hagrid.jsprit.seed";
 
     /**
-     * Diagnostic switch that restricts offline routing to a SINGLE carrier, e.g.
-     * {@code -Dhagrid.jsprit.onlyCarrier=largest}. Accepts either an exact carrier id or the literal
-     * {@code largest} (most services; ties broken by id, so the pick is deterministic).
-     *
-     * <p>Why this exists: a jsprit seed- or iteration-probe wants the carrier that dominates the
-     * runtime, not the whole set. On Lausitz the largest of the 7 carriers is ~35 % of the jsprit
-     * phase (824 of 2.975 jobs, METHODS-LOG §2.2), so probing it alone costs roughly a third of a
-     * full arm. This is sound because carriers are routed independently — each builds its own
-     * algorithm with its own RNG, and the shared {@code NetworkBasedTransportCosts} is a
-     * deterministic memoisation — so the single-carrier solution equals the one that carrier would
-     * get inside a full run (pinned by {@code LausitzCarrierSelectionTest}).
-     *
-     * <p><b>The resulting carrier file is deliberately INCOMPLETE</b> and must never feed a scenario
-     * comparison. Left unset (the production default) every carrier is routed; a value that matches
-     * no carrier fails loudly rather than routing nothing, because an empty carrier file would read
-     * as a finished run.
-     */
-    public static final String JSPRIT_ONLY_CARRIER_PROPERTY = "hagrid.jsprit.onlyCarrier";
-
-    /** The literal accepted by {@link #JSPRIT_ONLY_CARRIER_PROPERTY} to pick the biggest carrier. */
-    public static final String ONLY_CARRIER_LARGEST = "largest";
-
-    /**
-     * Configures the routing algorithm (no U-turn penalty).
-     *
-     * @param vrp          The vehicle routing problem.
-     * @param serviceCount The number of services.
-     * @return The configured vehicle routing algorithm.
-     */
-    public static VehicleRoutingAlgorithm configureAlgorithm(VehicleRoutingProblem vrp, int serviceCount) {
-        return configureAlgorithm(vrp, serviceCount, 1, null, 0.0);
-    }
-
-    /**
-     * Configures the routing algorithm with custom iteration count (no U-turn penalty).
-     */
-    public static VehicleRoutingAlgorithm configureAlgorithm(VehicleRoutingProblem vrp, int serviceCount, int jspritIterations) {
-        return configureAlgorithm(vrp, serviceCount, jspritIterations, null, 0.0);
-    }
-
-    /**
      * Configures the routing algorithm with custom iteration count and optional U-turn penalty.
-     * Delegates to the 6-arg overload with {@link #MAXROUTEDURATION} (Hannover parity —
-     * byte-identical to before the cap became a parameter).
+     * The route-duration cap is {@link #MAXROUTEDURATION}.
      *
      * @param vrp                  The vehicle routing problem.
      * @param serviceCount         The number of services.
@@ -129,44 +87,6 @@ public class HAGRIDRouterUtils {
     public static VehicleRoutingAlgorithm configureAlgorithm(VehicleRoutingProblem vrp, int serviceCount,
                                                               int jspritIterations, Network network,
                                                               double uTurnPenaltyCost) {
-        return configureAlgorithm(vrp, serviceCount, jspritIterations, network, uTurnPenaltyCost,
-                MAXROUTEDURATION);
-    }
-
-    /**
-     * Configures the routing algorithm with an explicit route-duration cap, overriding
-     * {@link #MAXROUTEDURATION}. Introduced for the 1d capsule-swap path of the Lausitz study (now in
-     * its own repository), whose tours had to fit the shorter 12600s (3.5h) round-trip budget instead
-     * of the 25200s (7h) driver-shift cap used by Hannover.
-     *
-     * @param vrp                     The vehicle routing problem.
-     * @param serviceCount            The number of services.
-     * @param jspritIterations        Number of JSprit iterations (1=quick, 20-50=production)
-     * @param network                 MATSim network for U-turn detection (null to disable)
-     * @param uTurnPenaltyCost        Soft score penalty per U-turn (0 to disable)
-     * @param maxRouteDurationSeconds Hard cap on jsprit route duration (seconds)
-     * @return The configured vehicle routing algorithm.
-     */
-    public static VehicleRoutingAlgorithm configureAlgorithm(VehicleRoutingProblem vrp, int serviceCount,
-                                                              int jspritIterations, Network network,
-                                                              double uTurnPenaltyCost,
-                                                              int maxRouteDurationSeconds) {
-        return configureAlgorithm(vrp, serviceCount, jspritIterations, network, uTurnPenaltyCost,
-                maxRouteDurationSeconds, null);
-    }
-
-    /**
-     * Same as the 6-arg overload plus an optional SOFT target on the route duration below the hard
-     * cap ({@link SoftTourDuration}; the 1d tour folding, runner key {@code tourFoldCeilingS}). {@code null}
-     * installs nothing: the algorithm is the 6-arg one, objective and constraints untouched.
-     *
-     * @param softTourDuration the price of route seconds beyond a target, or null
-     */
-    public static VehicleRoutingAlgorithm configureAlgorithm(VehicleRoutingProblem vrp, int serviceCount,
-                                                              int jspritIterations, Network network,
-                                                              double uTurnPenaltyCost,
-                                                              int maxRouteDurationSeconds,
-                                                              SoftTourDuration softTourDuration) {
         StateManager stateManager = new StateManager(vrp);
         ConstraintManager constraintManager = new ConstraintManager(vrp, stateManager);
 
@@ -178,13 +98,13 @@ public class HAGRIDRouterUtils {
         stateManager.addStateUpdater(new UpdateEndLocationIfRouteIsOpen());
         stateManager.addStateUpdater(new OpenRouteStateVerifier());
         stateManager.addStateUpdater(new UpdateDepartureTimeAndPracticalTimeWindows(stateManager,
-                vrp.getTransportCosts(), maxRouteDurationSeconds));
+                vrp.getTransportCosts(), MAXROUTEDURATION));
 
         constraintManager.addConstraint(
-                new MaxRouteDurationConstraint(maxRouteDurationSeconds, stateManager, vrp.getTransportCosts()),
+                new MaxRouteDurationConstraint(MAXROUTEDURATION, stateManager, vrp.getTransportCosts()),
                 Priority.CRITICAL);
         constraintManager.addConstraint(
-                new TimeWindowConstraintWithDriverTime(stateManager, vrp.getTransportCosts(), maxRouteDurationSeconds),
+                new TimeWindowConstraintWithDriverTime(stateManager, vrp.getTransportCosts(), MAXROUTEDURATION),
                 Priority.CRITICAL);
 
         constraintManager.addConstraint(new VehicleDependentTimeWindowConstraints(stateManager,
@@ -197,10 +117,6 @@ public class HAGRIDRouterUtils {
         // TODO 
         // constraintManager.addSkillsConstraint();
         constraintManager.addConstraint(new SwitchNotFeasible(stateManager));
-
-        if (softTourDuration != null) {
-            constraintManager.addConstraint(softTourDuration.insertionConstraint(vrp.getTransportCosts()));
-        }
 
         // Soft U-turn penalty: discourages reverse-link maneuvers in route solutions
         if (network != null && uTurnPenaltyCost > 0.0) {
@@ -255,17 +171,6 @@ public class HAGRIDRouterUtils {
                 // jsprit's default is false as well; kept explicit because regretFast() is the
                 // next candidate knob (see BACKLOG "jsprit-Upgrade 1.8 -> 2.x", spike question i).
                 .setProperty(Jsprit.Parameter.FAST_REGRET, "false");
-
-        if (softTourDuration != null) {
-            // The default objective cannot be extended from outside; SoftTourDuration restates it
-            // and adds the excess cost. An unassigned job costs more than any fleet could.
-            double maxFixed = 0.0;
-            for (com.graphhopper.jsprit.core.problem.vehicle.Vehicle v : vrp.getVehicles()) {
-                maxFixed = Math.max(maxFixed, v.getType().getVehicleCostParams().fix);
-            }
-            builder.setObjectiveFunction(softTourDuration.objective(vrp,
-                    Math.max(1000.0, 10.0 * maxFixed * Math.max(1, vrp.getVehicles().size()))));
-        }
 
         // Must be set on the builder, not via RandomNumberGeneration.setSeed(): Jsprit.Builder
         // takes its RNG from RandomNumberGeneration.newInstance(), which always uses the fixed
@@ -457,10 +362,10 @@ public class HAGRIDRouterUtils {
     /**
      * Persists the jobs the best jsprit solution could NOT insert as carrier attributes, so they
      * surface as a dashboard KPI instead of silently disappearing from the tours while
-     * {@code numberOfParcels} still counts them as attempted demand. Shared by BOTH the Hannover
-     * legacy {@code Router} and the Lausitz {@code LausitzFreightPreprocessor}.
+     * {@code numberOfParcels} still counts them as attempted demand. Called by the Hannover legacy
+     * {@code Router}.
      * <p>
-     * Both routing paths use an INFINITE fleet, so an unassigned stop is never "out of vehicles":
+     * The routing uses an INFINITE fleet, so an unassigned stop is never "out of vehicles":
      * it is a stop whose demand exceeds every (identical) van's capacity — e.g. a merged MIXED stop
      * of 179 parcels against a capacity-30 van — or that is infeasible under the 7h route-duration
      * cap / vehicle end window. Adding vehicles cannot help; the job is structurally infeasible.

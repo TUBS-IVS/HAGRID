@@ -312,15 +312,6 @@ public class HAGRIDSimulationConfig {
     }
 
     /**
-     * Returns the directory with carrier files for this run.
-     *
-     * @return run specific carrier directory
-     */
-    public Path getRunCarrierDir() {
-        return paths.carrierDir();
-    }
-
-    /**
      * Returns the path to the delivery carriers XML.
      *
      * @return delivery carriers file path
