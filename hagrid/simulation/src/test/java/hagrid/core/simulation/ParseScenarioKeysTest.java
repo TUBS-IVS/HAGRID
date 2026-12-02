@@ -18,43 +18,40 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ParseScenarioKeysTest {
 
     private static final String SPEC =
-            "concept=drt_modular,date=2025-05-13,tag=keystest,fleetSize=130";
+            "concept=basecase,date=2025-05-13,tag=keystest,seed=1337";
 
     @Test
     @DisplayName("a misspelt key aborts instead of running the default")
     void unknownKeyIsRejected() {
-        assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario(SPEC + ",budgetMdoe=selfref"))
+        assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario(SPEC + ",jspritIetr=100"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("budgetMdoe")
-                .hasMessageContaining("budgetMode");   // the allowed keys are listed
+                .hasMessageContaining("jspritIetr")
+                .hasMessageContaining("jspritIter");   // the allowed keys are listed
     }
 
     @Test
     @DisplayName("a key in the wrong case names the right spelling")
     void wrongCaseNamesTheKnownKey() {
-        assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario(SPEC + ",IdleThreshold=0.15"))
+        assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario(SPEC + ",ZoneCaching=true"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("did you mean 'idleThreshold'");
+                .hasMessageContaining("did you mean 'zoneCaching'");
     }
 
     @Test
     @DisplayName("a key set twice aborts instead of keeping the last value")
     void duplicateKeyIsRejected() {
-        assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario(SPEC + ",fleetSize=120"))
+        assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario(SPEC + ",seed=1338"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("fleetSize")
-                .hasMessageContaining("130")
-                .hasMessageContaining("120");
+                .hasMessageContaining("seed")
+                .hasMessageContaining("1337")
+                .hasMessageContaining("1338");
     }
 
     @Test
-    @DisplayName("writeDashboard is read elsewhere but is a known key; multi-value keys still continue")
-    void writeDashboardAndMultiValueKeysStillParse() {
-        String spec = SPEC + ",writeDashboard=true,openDepots=hoy_sued,lauta,"
-                + "freightWindows=07:00-13:00,16:45-18:30";
+    @DisplayName("writeDashboard is read elsewhere but is a known key")
+    void writeDashboardIsAKnownKey() {
+        String spec = SPEC + ",writeDashboard=true";
         assertThatCode(() -> SimulationRunnerUtils.parseScenario(spec)).doesNotThrowAnyException();
-        assertThat(SimulationRunnerUtils.parseScenario(spec).getOpenDepots())
-                .containsExactly("hoy_sued", "lauta");
         assertThat(SimulationRunnerUtils.extractDashboardFlags(new String[]{spec})).containsExactly(true);
     }
 
@@ -68,28 +65,6 @@ class ParseScenarioKeysTest {
                     .as("key '%s' is accepted by parseScenario but missing from printUsage", key)
                     .containsPattern("(?m)^\\s+" + java.util.regex.Pattern.quote(key) + "\\s");
         }
-        assertThat(usage).contains("PrepareLausitzDrtInputs");
-    }
-
-    @Test
-    @DisplayName("a Lausitz concept without maxIter is parsed with the default 150, and that is warned")
-    void lausitzWithoutMaxIterWarns() {
-        try (hagrid.core.util.LogCapture log = hagrid.core.util.LogCapture.of(SimulationRunnerUtils.class)) {
-            HAGRIDSimulationConfig cfg = SimulationRunnerUtils.parseScenario(SPEC);
-            assertThat(cfg.getMaxIterations()).as("the default itself is unchanged").isEqualTo(150);
-            assertThat(log.warnings()).filteredOn(m -> m.contains("maxIter")).singleElement()
-                    .satisfies(m -> assertThat(m).contains("drt_modular").contains("150").contains("250"));
-        }
-    }
-
-    @Test
-    @DisplayName("no maxIter warning when maxIter is set, nor for a non-Lausitz concept")
-    void maxIterWarningIsSpecific() {
-        try (hagrid.core.util.LogCapture log = hagrid.core.util.LogCapture.of(SimulationRunnerUtils.class)) {
-            SimulationRunnerUtils.parseScenario(SPEC + ",maxIter=250");
-            SimulationRunnerUtils.parseScenario(SPEC + ",maxIter=150");
-            SimulationRunnerUtils.parseScenario("concept=basecase,date=2025-05-13");
-            assertThat(log.warnings()).noneMatch(m -> m.contains("maxIter"));
-        }
+        assertThat(usage).contains(SimulationRunnerUtils.LAUSITZ_REPO_URL);
     }
 }

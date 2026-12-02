@@ -116,8 +116,8 @@ public class HAGRIDRouterUtils {
 
     /**
      * Configures the routing algorithm with custom iteration count and optional U-turn penalty.
-     * Delegates to the 6-arg overload with {@link #MAXROUTEDURATION} (Hannover + Lausitz LMD_BASELINE
-     * parity — byte-identical to before the cap became a parameter).
+     * Delegates to the 6-arg overload with {@link #MAXROUTEDURATION} (Hannover parity —
+     * byte-identical to before the cap became a parameter).
      *
      * @param vrp                  The vehicle routing problem.
      * @param serviceCount         The number of services.
@@ -135,9 +135,9 @@ public class HAGRIDRouterUtils {
 
     /**
      * Configures the routing algorithm with an explicit route-duration cap, overriding
-     * {@link #MAXROUTEDURATION}. Introduced for the 1d DRT_MODULAR path, whose capsule-swap tours
-     * must fit the shorter 12600s (3.5h) round-trip budget instead of the 25200s (7h) driver-shift
-     * cap used by Hannover and the Lausitz LMD_BASELINE.
+     * {@link #MAXROUTEDURATION}. Introduced for the 1d capsule-swap path of the Lausitz study (now in
+     * its own repository), whose tours had to fit the shorter 12600s (3.5h) round-trip budget instead
+     * of the 25200s (7h) driver-shift cap used by Hannover.
      *
      * @param vrp                     The vehicle routing problem.
      * @param serviceCount            The number of services.

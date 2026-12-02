@@ -23,8 +23,8 @@ public final class FinishedRunDetector {
     /** Marker file placed by {@code tools/mark_legacy_runs.py} into old runs without metadata. */
     public static final String LEGACY_MARKER = "LEGACY_FINISHED.marker";
 
-    /** Same name as {@code RunMetadataWriter.FILE_NAME}; literal because core must not depend on lausitz. */
-    private static final String METADATA_FILE = "run_metadata.json";
+    /** The file {@link RunMetadataWriter} writes at the end of a completed run. */
+    private static final String METADATA_FILE = RunMetadataWriter.FILE_NAME;
 
     private FinishedRunDetector() {}
 

@@ -541,54 +541,6 @@ class HagridConfigTest {
     }
 
     // =========================================================================
-    // DRT SCENARIOS
-    // =========================================================================
-
-    @Nested
-    @DisplayName("DRT scenarios")
-    class DrtScenarios {
-
-        @Test
-        @DisplayName("isDrt() true only for DRT_* values")
-        void isDrtFlag() {
-            assertThat(HagridConfig.Scenario.DRT_BASELINE.isDrt()).isTrue();
-            assertThat(HagridConfig.Scenario.DRT_SHAREDUSE.isDrt()).isTrue();
-            assertThat(HagridConfig.Scenario.DRT_MODULAR.isDrt()).isTrue();
-            assertThat(HagridConfig.Scenario.BASECASE.isDrt()).isFalse();
-            assertThat(HagridConfig.Scenario.UCC.isDrt()).isFalse();
-        }
-
-        @Test
-        @DisplayName("DRT scenario + HANNOVER is rejected")
-        void drtRequiresLausitz() {
-            HagridConfig cfg = new HagridConfig();
-            cfg.setScenario(HagridConfig.Scenario.DRT_BASELINE);
-            assertThatThrownBy(() -> cfg.setStudyArea(StudyArea.HANNOVER))
-                    .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("DRT")
-                    .hasMessageContaining("LAUSITZ_HOYERSWERDA");
-        }
-
-        @Test
-        @DisplayName("DRT scenario + LAUSITZ_HOYERSWERDA is accepted")
-        void drtWithLausitzOk() {
-            HagridConfig cfg = new HagridConfig();
-            cfg.setScenario(HagridConfig.Scenario.DRT_BASELINE);
-            assertThatCode(() -> cfg.setStudyArea(StudyArea.LAUSITZ_HOYERSWERDA))
-                    .doesNotThrowAnyException();
-            assertThat(cfg.getStudyArea()).isEqualTo(StudyArea.LAUSITZ_HOYERSWERDA);
-        }
-
-        @Test
-        @DisplayName("non-DRT scenario keeps HANNOVER default behaviour")
-        void nonDrtUnchanged() {
-            HagridConfig cfg = new HagridConfig();
-            assertThatCode(() -> cfg.setStudyArea(StudyArea.HANNOVER)).doesNotThrowAnyException();
-            assertThat(cfg.getStudyArea()).isEqualTo(StudyArea.HANNOVER);
-        }
-    }
-
-    // =========================================================================
     // STUDY AREA SETTINGS
     // =========================================================================
 
@@ -603,17 +555,18 @@ class HagridConfigTest {
         }
 
         @Test
-        @DisplayName("setStudyArea updates the value")
-        void setStudyAreaEnum() {
-            config.setStudyArea(StudyArea.LAUSITZ_HOYERSWERDA);
-            assertThat(config.getStudyArea()).isEqualTo(StudyArea.LAUSITZ_HOYERSWERDA);
+        @DisplayName("setStudyArea(HANNOVER) is accepted")
+        void nonDrtUnchanged() {
+            HagridConfig cfg = new HagridConfig();
+            assertThatCode(() -> cfg.setStudyArea(StudyArea.HANNOVER)).doesNotThrowAnyException();
+            assertThat(cfg.getStudyArea()).isEqualTo(StudyArea.HANNOVER);
         }
 
         @Test
         @DisplayName("setStudyAreaAsString is case-insensitive")
         void setStudyAreaString() {
-            config.setStudyAreaAsString("lausitz_hoyerswerda");
-            assertThat(config.getStudyArea()).isEqualTo(StudyArea.LAUSITZ_HOYERSWERDA);
+            config.setStudyAreaAsString("hannover");
+            assertThat(config.getStudyArea()).isEqualTo(StudyArea.HANNOVER);
         }
 
         @Test
@@ -624,31 +577,11 @@ class HagridConfigTest {
             String expectedRunId = config.getRunId(); // "BASECASE_13052025"
 
             // Rebuilding HagridPaths via setStudyArea must re-apply the run id
-            config.setStudyArea(StudyArea.LAUSITZ_HOYERSWERDA);
+            config.setStudyArea(StudyArea.HANNOVER);
 
             // Output paths that depend on runId must still contain the run id
             assertThat(config.getDeliveryCarrierOutputFile()).contains(expectedRunId);
             assertThat(config.getCarrierOutputDirectory()).contains(expectedRunId);
-        }
-
-        @Test
-        @DisplayName("freight-demand path is scoped to study area regardless of call order (date then area)")
-        void freightDemandScopedToStudyAreaDateThenArea() {
-            config.setSimulationDate(LocalDate.of(2025, 5, 13));
-            config.setStudyArea(StudyArea.LAUSITZ_HOYERSWERDA);
-
-            String demandPath = config.paths().getFreightDemand();
-            assertThat(demandPath).containsIgnoringCase("lausitz");
-        }
-
-        @Test
-        @DisplayName("freight-demand path is scoped to study area regardless of call order (area then date)")
-        void freightDemandScopedToStudyAreaAreaThenDate() {
-            config.setStudyArea(StudyArea.LAUSITZ_HOYERSWERDA);
-            config.setSimulationDate(LocalDate.of(2025, 5, 13));
-
-            String demandPath = config.paths().getFreightDemand();
-            assertThat(demandPath).containsIgnoringCase("lausitz");
         }
 
         @Test

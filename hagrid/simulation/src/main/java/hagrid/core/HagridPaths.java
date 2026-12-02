@@ -21,7 +21,7 @@ import java.nio.file.Paths;
  * ├── input/                               All pipeline inputs
  * │   ├── README.md                        Tracked root marker (see detectPipelineRoot)
  * │   ├── common/emissions/                Shared EMEP/EEA emission factors
- * │   └── &lt;hannover|lausitz&gt;/               Per-study-area inputs (StudyArea.folder())
+ * │   └── hannover/                        Per-study-area inputs (StudyArea.folder())
  * │       ├── demand/{runId}/              Demand shapefiles per scenario+date
  * │       ├── geodata/                     Region shapefiles
  * │       ├── hubs/                        Hub/depot data (KEP-hubs, shipping points)
@@ -52,8 +52,8 @@ import java.nio.file.Paths;
  *
  * <p>This class holds the study-neutral part: root detection, the bases above, the run folder
  * and its subfolders, plus the input/carrier file names the core {@code HagridConfig} derives.
- * Study-specific file names live in {@code hagrid.hannover.HannoverPaths} and
- * {@code hagrid.lausitz.LausitzPaths}, which resolve on top of an instance of this class.</p>
+ * Study-specific file names live in {@code hagrid.hannover.HannoverPaths}, which resolves on top
+ * of an instance of this class.</p>
  *
  * @author HAGRID Team
  */
@@ -281,7 +281,7 @@ public class HagridPaths {
 
     /**
      * Run-ID prefix for unique filenames, e.g. "BASECASE_13052025_". Used by the study-specific
-     * path classes ({@code HannoverPaths}, {@code LausitzPaths}) to name run-scoped files.
+     * path class ({@code HannoverPaths}) to name run-scoped files.
      *
      * @throws IllegalStateException before {@link #initializeRun(String)}
      */

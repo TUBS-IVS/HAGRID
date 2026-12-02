@@ -17,13 +17,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * Die Architekturregel des Repos in zehn Zeilen (Spec 2026-09-17-repo-restructure-design.md §4.1):
  * <ol>
- *   <li>{@code hagrid.hannover} und {@code hagrid.lausitz} referenzieren einander nie.</li>
- *   <li>Aus {@code hagrid.core} zeigen nur die Schaltzentralen-Klassen in die Studienpakete.</li>
+ *   <li>Nichts referenziert die Lausitz-Studie; sie lebt in TUBS-IVS/LUPIN.</li>
+ *   <li>Aus {@code hagrid.core} zeigen nur die Schaltzentralen-Klassen in das Studienpaket.</li>
  * </ol>
  * Gescannt wird der gesamte Quelltext ohne Kommentare, nicht nur {@code import}-Zeilen,
  * damit voll qualifizierte Referenzen (wie früher in {@code HagridPaths}) mitzählen.
  */
-@DisplayName("Architecture rules: core / hannover / lausitz")
+@DisplayName("Architecture rules: core / hannover")
 class ArchitectureRulesTest {
 
     private static final Path MAIN = Path.of("src", "main", "java", "hagrid");
@@ -31,16 +31,13 @@ class ArchitectureRulesTest {
     // two classes in different packages may share a name, and a name-keyed allowlist
     // would wave both of them through.
     private static final Set<String> CORE_SWITCHBOARD = Set.of(
-            "core/simulation/HAGRIDScenarioBuilder.java",
-            "core/simulation/HAGRIDSimulationConfig.java",
-            "core/simulation/SimulationRunnerUtils.java");
+            "core/simulation/HAGRIDSimulationConfig.java");
     // Heuristic, not a parser: string literals are not understood, so a "//" inside a
     // non-URL string would still be stripped as a comment. Acceptable here because this
     // scan is a guard — Step 4 additionally runs git grep over resources.
     private static final Pattern COMMENTS = Pattern.compile("(?<!:)//.*?$|/\\*.*?\\*/", Pattern.MULTILINE | Pattern.DOTALL);
     private static final Map<String, Pattern> STUDY_TOKENS = Map.of(
-            "hannover", Pattern.compile("hagrid\\.hannover\\."),
-            "lausitz", Pattern.compile("hagrid\\.lausitz\\."));
+            "hannover", Pattern.compile("hagrid\\.hannover\\."));
 
     private static Stream<Path> mainSources() throws IOException {
         try (Stream<Path> s = Files.walk(MAIN)) {
@@ -62,20 +59,19 @@ class ArchitectureRulesTest {
     }
 
     @Test
-    @DisplayName("every main source lives under core, hannover or lausitz")
-    void onlyThreeRoots() throws IOException {
-        List<Path> strays = mainSources().filter(p -> !Set.of("core", "hannover", "lausitz").contains(rootOf(p))).toList();
+    @DisplayName("every main source lives under core or hannover")
+    void onlyTwoRoots() throws IOException {
+        List<Path> strays = mainSources().filter(p -> !Set.of("core", "hannover").contains(rootOf(p))).toList();
         assertThat(strays).isEmpty();
     }
 
     @Test
-    @DisplayName("hannover and lausitz never reference each other")
-    void studiesAreIndependent() throws IOException {
+    @DisplayName("nothing references the Lausitz study, which lives in TUBS-IVS/LUPIN")
+    void noLausitzReference() throws IOException {
+        Pattern lausitz = Pattern.compile("hagrid\\.lausitz\\.");
         List<String> violations = mainSources()
-                .filter(p -> Set.of("hannover", "lausitz").contains(rootOf(p)))
                 .filter(p -> {
-                    String other = rootOf(p).equals("hannover") ? "lausitz" : "hannover";
-                    try { return STUDY_TOKENS.get(other).matcher(codeWithoutComments(p)).find(); }
+                    try { return lausitz.matcher(codeWithoutComments(p)).find(); }
                     catch (IOException e) { throw new RuntimeException(e); }
                 })
                 .map(Path::toString).toList();

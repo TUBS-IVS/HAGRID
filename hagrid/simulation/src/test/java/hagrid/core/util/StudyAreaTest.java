@@ -15,15 +15,8 @@ class StudyAreaTest {
     }
 
     @Test
-    @DisplayName("LAUSITZ_HOYERSWERDA maps to the 'lausitz' input subfolder")
-    void lausitzFolder() {
-        assertThat(StudyArea.LAUSITZ_HOYERSWERDA.folder()).isEqualTo("lausitz");
-    }
-
-    @Test
     @DisplayName("valueOf is case-sensitive enum lookup")
     void valueOfRoundTrips() {
         assertThat(StudyArea.valueOf("HANNOVER")).isSameAs(StudyArea.HANNOVER);
-        assertThat(StudyArea.valueOf("LAUSITZ_HOYERSWERDA")).isSameAs(StudyArea.LAUSITZ_HOYERSWERDA);
     }
 }

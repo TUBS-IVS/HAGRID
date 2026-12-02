@@ -35,14 +35,6 @@
   </properties>
 
   <repositories>
-    <!-- Project-local repo: matsim-lausitz jar (JitPack can't build it — no jitpack.yml upstream,
-         defaults to JDK 8; jar built from clean upstream tag v2.0.2). Fresh clones need no manual
-         mvn install. The .mvn/ marker dir anchors maven.multiModuleProjectDirectory to the repo root. -->
-    <repository>
-      <id>hagrid-local-libs</id>
-      <url>file:///${maven.multiModuleProjectDirectory}/external/libs</url>
-      <snapshots><enabled>false</enabled></snapshots>
-    </repository>
     <repository>
       <id>matsim</id>
       <url>https://repo.matsim.org/repository/matsim</url>
@@ -53,19 +45,6 @@
       <url>https://repo.osgeo.org/repository/release/</url>
       <snapshots><enabled>false</enabled></snapshots>
       <releases><enabled>true</enabled></releases>
-    </repository>
-    <!-- Required to resolve matsim-lausitz transitive deps (osm-network-reader, pt-extensions, gtfs2matsim) -->
-    <repository>
-      <id>topobyte</id>
-      <url>https://mvn.topobyte.de</url>
-    </repository>
-    <repository>
-      <id>slimjars</id>
-      <url>https://mvn.slimjars.com</url>
-    </repository>
-    <repository>
-      <id>jitpack.io</id>
-      <url>https://jitpack.io</url>
     </repository>
   </repositories>
 

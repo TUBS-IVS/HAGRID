@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class RunOutputCollisionTest {
 
     private static final String SPEC =
-            "concept=drt_modular,date=2025-05-13,tag=collisiontest,fleetSize=130";
+            "concept=basecase,date=2025-05-13,tag=collisiontest";
 
     @Test
     @DisplayName("same output directory twice in one launch → abort before any run starts")
@@ -29,7 +29,7 @@ class RunOutputCollisionTest {
         assertThatThrownBy(() -> SimulationRunnerUtils.validateAll(cfgs))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("same output directory")
-                .hasMessageContaining("DRT_MODULAR_13052025_collisiontest");
+                .hasMessageContaining("BASECASE_13052025_collisiontest");
     }
 
     @Test

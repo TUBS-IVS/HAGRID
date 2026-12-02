@@ -63,17 +63,16 @@ public class HagridConfig {
     /**
      * The simulation concepts. Naming convention (code-hygiene wave 2026-11-25):
      * <ul>
-     *   <li>The constant names are the start-string vocabulary ({@code concept=drt_modular}). On the
-     *       Lausitz path the run-id prefix ({@code LMD_BASELINE_13052025_TAG}), the {@code scenario}
-     *       field of {@code run_metadata.json} and the fingerprint {@code concept} are built from the
-     *       upper-cased start string, not from {@link Enum#name()}; only the Hannover run id uses
-     *       {@code scenario.name()}. The two coincide for every valid start string. The names are
-     *       frozen because renaming one would invalidate start strings (and, on Hannover, run
-     *       folders).</li>
+     *   <li>The constant names are the start-string vocabulary ({@code concept=white_label}). The
+     *       {@code scenario} field of {@code run_metadata.json} is built from the upper-cased start
+     *       string, the Hannover run id from {@code scenario.name()}; the two coincide for every valid
+     *       start string. The names are frozen because renaming one would invalidate start strings
+     *       and run folders.</li>
      *   <li>A concept string becomes a constant only via {@link #parse} / {@link #tryParse}
      *       (case-insensitive), never via an inline {@code valueOf(concept.toUpperCase())}.</li>
-     *   <li>A group of concepts is asked for with an {@code is<Group>()} predicate
-     *       ({@link #isDrt()}, {@link #isLausitz()}); a single concept is compared with {@code ==}.</li>
+     *   <li>A single concept is compared with {@code ==}.</li>
+     *   <li>The concepts of the Lausitz study moved with it to its own repository
+     *       ({@code SimulationRunnerUtils.LAUSITZ_REPO_URL}); the runner refuses them by name.</li>
      * </ul>
      */
     public enum Scenario {
@@ -84,24 +83,7 @@ public class HagridConfig {
         BATCHMODERATE,
         BATCHMEDIUM,
         BATCHHIGH,
-        BATCHFULL,
-        DRT_BASELINE,    // multi-LSP freight + native DRT (two independent fleets)
-        DRT_SHAREDUSE,   // cargo hitching, 2D split capacity (Phase 1c)
-        DRT_MODULAR,     // capsule swap (Phase 1d)
-        LMD_BASELINE;    // dedicated conventional multi-LSP last-mile delivery, Lausitz (freight, non-DRT)
-
-        /** True for the integrated passenger+freight DRT scenarios (require StudyArea.LAUSITZ_HOYERSWERDA). */
-        public boolean isDrt() {
-            return this == DRT_BASELINE || this == DRT_SHAREDUSE || this == DRT_MODULAR;
-        }
-
-        /**
-         * True for every Lausitz concept (all DRT scenarios + the dedicated LMD baseline); these
-         * require StudyArea.LAUSITZ_HOYERSWERDA.
-         */
-        public boolean isLausitz() {
-            return isDrt() || this == LMD_BASELINE;
-        }
+        BATCHFULL;
 
         /**
          * Parses a start-string concept, case-insensitively ({@code valueOf(concept.toUpperCase())}).
@@ -892,10 +874,6 @@ public class HagridConfig {
      * the existing run id is re-applied to the new path resolver so that output-path getters
      * keep returning valid, run-scoped paths. */
     public void setStudyArea(StudyArea studyArea) {
-        if (scenario != null && scenario.isDrt() && studyArea != StudyArea.LAUSITZ_HOYERSWERDA) {
-            throw new IllegalArgumentException(
-                    "DRT scenario " + scenario + " requires StudyArea.LAUSITZ_HOYERSWERDA, got " + studyArea);
-        }
         this.studyArea = studyArea;
         this.hagridPaths = new HagridPaths(studyArea);
         if (this.runId != null) {

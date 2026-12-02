@@ -2,7 +2,6 @@ package hagrid.core;
 
 import hagrid.core.util.StudyArea;
 import hagrid.hannover.HannoverPaths;
-import hagrid.lausitz.LausitzPaths;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -256,34 +255,6 @@ class HagridPathsTest {
     }
 
     // =========================================================================
-    // LAUSITZ DRT PATHS
-    // =========================================================================
-
-    @Nested
-    @DisplayName("Lausitz DRT paths")
-    class LausitzDrtPaths {
-
-        @Test
-        @DisplayName("input getters resolve under the lausitz input folder")
-        void inputsScopedToLausitz(@TempDir Path tempDir) {
-            HagridPaths p = new HagridPaths(tempDir, StudyArea.LAUSITZ_HOYERSWERDA);
-            assertThat(new LausitzPaths(p).drtServiceAreaShapefile()).contains("lausitz").endsWith("drt-service-area.shp");
-            assertThat(new LausitzPaths(p).lausitzNetworkRaw()).contains("lausitz").endsWith("lausitz-network.xml.gz");
-            assertThat(new LausitzPaths(p).passengerPlansRaw()).contains("lausitz").endsWith("lausitz-100pct.plans.xml.gz");
-        }
-
-        @Test
-        @DisplayName("run-scoped DRT outputs embed the runId")
-        void outputsCarryRunId(@TempDir Path tempDir) {
-            HagridPaths p = new HagridPaths(tempDir, StudyArea.LAUSITZ_HOYERSWERDA);
-            p.initializeRun("DRT_BASELINE_13052025");
-            assertThat(new LausitzPaths(p).drtNetworkClipped()).contains("DRT_BASELINE_13052025").endsWith("_drt_network.xml.gz");
-            assertThat(new LausitzPaths(p).passengerPlansClipped()).contains("DRT_BASELINE_13052025").endsWith("_drt_population.xml.gz");
-            assertThat(new LausitzPaths(p).drtFleetFile()).contains("DRT_BASELINE_13052025").endsWith("_drt_fleet.xml.gz");
-        }
-    }
-
-    // =========================================================================
     // STUDY-AREA SCOPING
     // =========================================================================
 
@@ -307,19 +278,9 @@ class HagridPathsTest {
         }
 
         @Test
-        @DisplayName("LAUSITZ_HOYERSWERDA input base is scoped under input/lausitz")
-        void lausitzScoped(@TempDir Path tempDir) {
-            HagridPaths p = new HagridPaths(tempDir, StudyArea.LAUSITZ_HOYERSWERDA);
-            assertThat(p.getStudyArea()).isEqualTo(StudyArea.LAUSITZ_HOYERSWERDA);
-            assertThat(p.inputBase()).isEqualTo(tempDir.resolve("input").resolve("lausitz"));
-            // network input file is scoped too
-            assertThat(p.networkFile()).contains("lausitz");
-        }
-
-        @Test
         @DisplayName("output bases are NOT study-area-scoped (RUN_ID disambiguates outputs)")
         void outputsNotScoped(@TempDir Path tempDir) {
-            HagridPaths p = new HagridPaths(tempDir, StudyArea.LAUSITZ_HOYERSWERDA);
+            HagridPaths p = new HagridPaths(tempDir, StudyArea.HANNOVER);
             assertThat(p.matsimOutputBase()).isEqualTo(tempDir.resolve("hagrid-matsim-output"));
         }
     }
@@ -438,7 +399,7 @@ class HagridPathsTest {
         }
 
         @Test
-        @DisplayName("the constructor reads the property; hagrid-output and the jsprit cache stay under the pipeline root")
+        @DisplayName("the constructor reads the property; hagrid-output stays under the pipeline root")
         void overrideMovesOnlyMatsimOutput(@TempDir Path tempDir) {
             Path short_ = tempDir.resolve("short-root").toAbsolutePath();
             String old = System.getProperty(HagridPaths.OUTPUT_ROOT_PROPERTY);
@@ -450,7 +411,6 @@ class HagridPathsTest {
                 assertThat(p.matsimRunDir(3, 7).startsWith(short_)).isTrue();
                 assertThat(p.sharedDir().startsWith(tempDir.resolve("hagrid-output"))).isTrue();
                 assertThat(p.runDir().startsWith(tempDir.resolve("hagrid-output"))).isTrue();
-                assertThat(new LausitzPaths(p).jspritCacheDir().startsWith(tempDir.resolve("hagrid-output"))).isTrue();
             } finally {
                 if (old == null) System.clearProperty(HagridPaths.OUTPUT_ROOT_PROPERTY);
                 else System.setProperty(HagridPaths.OUTPUT_ROOT_PROPERTY, old);

@@ -2,7 +2,6 @@ package hagrid.core;
 
 import hagrid.core.util.StudyArea;
 import hagrid.hannover.HannoverPaths;
-import hagrid.lausitz.LausitzPaths;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -17,12 +16,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
 /**
- * Pins the resolved path of every public path accessor, for both study areas, as literal
+ * Pins the resolved path of every public path accessor, for every study area, as literal
  * strings (separators normalised to '/'). Written against the undivided {@code HagridPaths}
- * before the split into core root detection + {@code HannoverPaths} + {@code LausitzPaths}
+ * before the split into core root detection + {@code HannoverPaths} + the Lausitz path class
  * (code-hygiene wave, handover point 4); the expected values must never change with it. After
- * the split only the receiver of each accessor changed ({@code p} core, {@code h} Hannover,
- * {@code l} Lausitz), never an expected literal.
+ * the split only the receiver of each accessor changed ({@code p} core, {@code h} Hannover),
+ * never an expected literal. The Lausitz accessors left with the Lausitz study.
  */
 @DisplayName("Path pinning: every accessor resolves to the same path before and after the split")
 class PathPinningTest {
@@ -36,7 +35,6 @@ class PathPinningTest {
 
     private static Map<String, Supplier<Object>> accessors(HagridPaths p) {
         HannoverPaths h = new HannoverPaths(p);
-        LausitzPaths l = new LausitzPaths(p);
         Map<String, Supplier<Object>> m = new LinkedHashMap<>();
         // core: inputs
         m.put("inputBase", p::inputBase);
@@ -90,27 +88,6 @@ class PathPinningTest {
         m.put("clusteringDir", h::clusteringDir);
         m.put("scenarioSummary", h::scenarioSummary);
         m.put("carrierRoutingCsv", h::carrierRoutingCsv);
-        // Lausitz-specific
-        m.put("jspritCacheDir", l::jspritCacheDir);
-        m.put("lmdCarriersRouted", l::lmdCarriersRouted);
-        m.put("drtServiceAreaShapefile", l::drtServiceAreaShapefile);
-        m.put("lausitzNetworkRaw", l::lausitzNetworkRaw);
-        m.put("passengerPlansRaw", l::passengerPlansRaw);
-        m.put("lausitzBaseConfig", l::lausitzBaseConfig);
-        m.put("lausitzTransitScheduleRaw", l::lausitzTransitScheduleRaw);
-        m.put("lausitzTransitVehiclesRaw", l::lausitzTransitVehiclesRaw);
-        m.put("lausitzVehicleTypes", l::lausitzVehicleTypes);
-        m.put("lmdDepotCsv", l::lmdDepotCsv);
-        m.put("lmdDemandShapefile", l::lmdDemandShapefile);
-        m.put("lmdVehicleTypes", l::lmdVehicleTypes);
-        m.put("drtNetworkClipped", l::drtNetworkClipped);
-        m.put("passengerPlansClipped", l::passengerPlansClipped);
-        m.put("drtFleetFile", l::drtFleetFile);
-        m.put("drtInputsFingerprint", l::drtInputsFingerprint);
-        m.put("drtStopsFile", l::drtStopsFile);
-        m.put("drtStopCoverageReport", l::drtStopCoverageReport);
-        m.put("railScheduleFiltered", l::railScheduleFiltered);
-        m.put("railTransitVehiclesFiltered", l::railTransitVehiclesFiltered);
         return m;
     }
 
@@ -169,26 +146,6 @@ class PathPinningTest {
         m.put("clusteringDir", run + "demand/clustering");
         m.put("scenarioSummary", run + "summary/" + pre + "scenario_summary.txt");
         m.put("carrierRoutingCsv", run + "summary/" + pre + "carrier_routing_detail.csv");
-        m.put("jspritCacheDir", out + "shared/jsprit-cache");
-        m.put("lmdCarriersRouted", run + "carriers/" + pre + "lmd_carriers_routed.xml");
-        m.put("drtServiceAreaShapefile", in + "drt/drt-service-area.shp");
-        m.put("lausitzNetworkRaw", in + "network/lausitz-network.xml.gz");
-        m.put("passengerPlansRaw", in + "population/lausitz-100pct.plans.xml.gz");
-        m.put("lausitzBaseConfig", in + "config/lausitz-v2024.2-100pct.config.xml");
-        m.put("lausitzTransitScheduleRaw", in + "transit/lausitz-transitSchedule.xml.gz");
-        m.put("lausitzTransitVehiclesRaw", in + "transit/lausitz-transitVehicles.xml.gz");
-        m.put("lausitzVehicleTypes", in + "vehicles/lausitz-vehicle-types.xml");
-        m.put("lmdDepotCsv", in + "hubs/lmd-depots.csv");
-        m.put("lmdDemandShapefile", in + "demand/hagrid_parcel_demand_2025-05-13_(Tuesday).shp");
-        m.put("lmdVehicleTypes", in + "vehicles/lmd-vehicle-types.xml");
-        m.put("drtNetworkClipped", run + pre + "drt_network.xml.gz");
-        m.put("passengerPlansClipped", run + pre + "drt_population.xml.gz");
-        m.put("drtFleetFile", run + pre + "drt_fleet.xml.gz");
-        m.put("drtInputsFingerprint", run + pre + "drt_inputs.properties");
-        m.put("drtStopsFile", run + pre + "drt-stops.xml");
-        m.put("drtStopCoverageReport", run + pre + "drt_stop_coverage.csv");
-        m.put("railScheduleFiltered", run + pre + "rail-transitSchedule.xml.gz");
-        m.put("railTransitVehiclesFiltered", run + pre + "rail-transitVehicles.xml.gz");
         return m;
     }
 
@@ -211,7 +168,7 @@ class PathPinningTest {
     void matsimOutputBaseIsPinned() {
         assumeThat(System.getProperty(HagridPaths.OUTPUT_ROOT_PROPERTY)).isNull();
         assumeThat(System.getenv(HagridPaths.OUTPUT_ROOT_ENV)).isNull();
-        HagridPaths p = new HagridPaths(ROOT, StudyArea.LAUSITZ_HOYERSWERDA);
+        HagridPaths p = new HagridPaths(ROOT, StudyArea.HANNOVER);
         assertThat(p.matsimOutputBase())
                 .isEqualTo(Path.of("").toAbsolutePath().resolve("pinroot").resolve("hagrid-matsim-output").normalize());
     }

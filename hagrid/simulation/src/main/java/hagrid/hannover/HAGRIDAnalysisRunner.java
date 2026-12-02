@@ -84,7 +84,7 @@ public class HAGRIDAnalysisRunner {
         } catch (DateTimeParseException ex) {
             throw new IllegalArgumentException("Invalid date (use yyyy-MM-dd): " + dateStr, ex);
         }
-        // maxIter may be 0 (valid for the LMD_BASELINE routing-only run); jsprit must be >= 1.
+        // maxIter may be 0 (routing-only run folders of the former Lausitz LMD baseline); jsprit must be >= 1.
         int maxIter = intOrDefault(map, "maxIter", DEFAULT_MAX_ITER, 0);
         int jspritIter = intOrDefault(map, "jspritIter", DEFAULT_JSPRIT_ITER, 1);
         String tag = map.getOrDefault("tag", "").trim();
