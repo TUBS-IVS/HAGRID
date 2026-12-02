@@ -5,7 +5,7 @@ die Unterordner sind git-ignoriert und werden lokal befüllt (getrackt sind nur 
 
 | Ordner | Studie | Herkunft |
 |---|---|---|
-| `common/emissions/` | Hannover | EMEP/EEA-Faktoren, siehe `SOURCES.md` dort |
+| `common/emissions/` | derzeit ungenutzt (frueher KPI-Emissionen der Lausitz-Studie) | EMEP/EEA-Faktoren, siehe `SOURCES.md` dort |
 | `hannover/{config,demand,geodata,hubs,network,vehicles}/` | Hannover | Paketnachfrage 2025-05-13, Region-Hannover-Shapes, KEP-Hubs, MATSim-Netz; den Aufbau beschreibt die Ordnerliste in dieser Tabelle |
 
 Migration von einem Checkout vor dem 2026-09-17: `tools/migrate-input-layout.ps1`

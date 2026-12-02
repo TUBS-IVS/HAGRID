@@ -346,8 +346,8 @@
             </execution>
           </executions>
           <configuration>
-            <!-- Defer to the -Dexec.mainClass CLI property (run_analysis.bat /
-                 run_drt_baseline.bat pass it). A hard-coded value here would win
+            <!-- Defer to the -Dexec.mainClass CLI property (e.g. run_analysis.bat /
+                 run_*.bat scripts pass it). A hard-coded value here would win
                  over the CLI override; the previous literal (hagrid.App) was a
                  stale, non-existent class that broke every exec:java invocation. -->
             <mainClass>${exec.mainClass}</mainClass>

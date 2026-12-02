@@ -152,7 +152,7 @@ class SimulationRunnerUtilsLoggingTest {
     // --------------------------------------------------------------- concept typo
 
     @Test
-    @DisplayName("an unknown concept is warned about instead of silently counting as non-Lausitz")
+    @DisplayName("an unknown concept is warned about instead of silently being accepted")
     void unknownConceptWarns() {
         try (LogCapture log = LogCapture.of(SimulationRunnerUtils.class)) {
             try {

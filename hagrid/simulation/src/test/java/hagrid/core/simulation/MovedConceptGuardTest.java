@@ -23,7 +23,8 @@ class MovedConceptGuardTest {
         assertThatThrownBy(() -> SimulationRunnerUtils.parseScenario("concept=" + concept + ",date=2025-05-13"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(concept.toUpperCase())
-                .hasMessageContaining(SimulationRunnerUtils.LAUSITZ_REPO_URL);
+                .hasMessageContaining(SimulationRunnerUtils.LAUSITZ_REPO_URL)
+                .hasMessageContaining("lausitz-split");
     }
 
     @Test

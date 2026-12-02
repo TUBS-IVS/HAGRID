@@ -8,10 +8,12 @@ status: aktiv
 
 # HAGRID — Integrierte Personen- und Paketlogistik-Simulation
 
+> **Hinweis (02.12.2026):** Die Lausitz-Studie (Strang 2 unten) ist in ein separates privates Repository umgezogen; der letzte HAGRID-Stand mit ihr ist der Tag `lausitz-split`. Die Abschnitte zur Lausitz beschreiben diesen Stand; `hagrid.lausitz` und `analysis/lausitz/kpi/` liegen nicht mehr in diesem Repo.
+
 **HAGRID** ist das zentrale Forschungs-Repository (TU Braunschweig, Hendrik Bimmermann) zur Simulation von Paketlogistik in agentenbasierten Verkehrsmodellen. Es umfasst zwei Stränge:
 
 1. **Paketnachfrage-Modell (Hannover, 2025–2035):** simuliert jeden Tag die Paketmengen je Stopp entlang ~50-m-Straßenabschnitten, aufgeschlüsselt nach [[CEP-Dienstleister]]n (DHL, Hermes, UPS, DPD, GLS, FedEx, Amazon) und [[B2B-B2C-Segmentierung]], mit Abholpunkten und Landnutzungsdynamik.
-2. **Lausitz-Studie (aktueller Kern):** Vergleich integrierter Personen+Güter-Verkehrskonzepte gegen eine Baseline in **einem** [[MATSim]]-Setup, Untersuchungsraum [[Hoyerswerda]] ([[Lausitz]]).
+2. **Lausitz-Studie (frueher aktueller Kern, jetzt ausgelagert):** Vergleich integrierter Personen+Güter-Verkehrskonzepte gegen eine Baseline in **einem** [[MATSim]]-Setup, Untersuchungsraum [[Hoyerswerda]] ([[Lausitz]]).
 
 Die externe Paketnachfrage kommt aus dem Schwesterprojekt [[PANDA]] (Parcel Demand Analyzer), das das Hannover-gefittete [[Paketmengenmodell]] auf die Lausitz überträgt.
 

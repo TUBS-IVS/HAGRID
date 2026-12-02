@@ -170,8 +170,9 @@ public final class SimulationRunnerUtils {
         String upper = concept.trim().toUpperCase(Locale.ROOT);
         if (MOVED_LAUSITZ_CONCEPTS.contains(upper)) {
             throw new IllegalArgumentException("concept '" + upper + "' belongs to the Lausitz study, which"
-                    + " moved to its own repository: " + LAUSITZ_REPO_URL + " - run it from there. This"
-                    + " repository runs the Hannover concepts only.");
+                    + " continues in a separate private repository: " + LAUSITZ_REPO_URL + " - run it from"
+                    + " there. The last HAGRID state that contains the Lausitz study is tag lausitz-split."
+                    + " This repository runs the Hannover concepts only.");
         }
     }
 
