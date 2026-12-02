@@ -6,8 +6,8 @@ Kampagnenskripte fuer Simulationslaeufe.
 
 Wofuer: Der Laufordner `<Modulwurzel>\hagrid-matsim-output\<runId>_iter<N>_jsprit<M>\<runId>.<datei>` wird auf
 manchen Rechnern zu lang (native SQLite scheitert bei 252 Zeichen, METHODS-LOG §2.51). Mit
-`HAGRID_OUTPUT_ROOT` wandert nur der MATSim-Ausgabebaum auf eine kurze Wurzel. `hagrid-output/` (inklusive
-jsprit-Plan-Cache unter `hagrid-output/shared/jsprit-cache`) bleibt unveraendert in der Modulwurzel.
+`HAGRID_OUTPUT_ROOT` wandert nur der MATSim-Ausgabebaum auf eine kurze Wurzel. `hagrid-output/`
+bleibt unveraendert in der Modulwurzel.
 
 Setzen: im Kampagnenskript vor dem Java-Aufruf
 

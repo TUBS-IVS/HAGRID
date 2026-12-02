@@ -1,14 +1,12 @@
 # hagrid/simulation/input — Eingabedaten (nicht versioniert)
 
 Diese Datei ist getrackt und dient dem Java-Code als Root-Marker (`HagridPaths`);
-die Unterordner sind git-ignoriert und werden lokal befüllt (einzige getrackte Datendatei:
-`lausitz/vehicles/lmd-vehicle-types.xml`).
+die Unterordner sind git-ignoriert und werden lokal befüllt (getrackt sind nur die `.gitkeep`-Platzhalter).
 
 | Ordner | Studie | Herkunft |
 |---|---|---|
-| `common/emissions/` | beide | EMEP/EEA-Faktoren, siehe `SOURCES.md` dort und `analysis/lausitz/kpi/data/README.md` |
+| `common/emissions/` | Hannover | EMEP/EEA-Faktoren, siehe `SOURCES.md` dort |
 | `hannover/{config,demand,geodata,hubs,network,vehicles}/` | Hannover | Paketnachfrage 2025-05-13, Region-Hannover-Shapes, KEP-Hubs, MATSim-Netz; den Aufbau beschreibt die Ordnerliste in dieser Tabelle |
-| `lausitz/{config,demand,drt,hubs,network,population,transit,vehicles}/` | Lausitz | matsim-lausitz v2024.2 (öffentlich) + HAGRID-Nachfrage; Details in `docs/DATA-LAUSITZ.md` |
 
 Migration von einem Checkout vor dem 2026-09-17: `tools/migrate-input-layout.ps1`
 (danach `mvn -q clean install`). Ein leerer Baum wird nicht per Skript erzeugt: die

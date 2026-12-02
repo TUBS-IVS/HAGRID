@@ -1,18 +1,17 @@
-# HAGRID — Parcel demand and integrated freight/DRT simulation with MATSim
+# HAGRID — Parcel demand and last-mile freight simulation with MATSim
 
 HAGRID is a research framework of the Institute of Transportation and Urban Engineering at TU Braunschweig for parcel
-demand and last-mile logistics. It couples a parcel demand model with MATSim and jsprit simulations of delivery tours and
-demand-responsive transport (DRT). Three research strands share one core:
+demand and last-mile logistics. It couples a parcel demand model with MATSim and jsprit simulations of delivery tours.
+Two research strands share one core:
 
 | Strand | Question | Method | Headline |
 |---|---|---|---|
 | **[Hannover parcel demand 2025–2035](#6-hannover-demand-model-20252035)** | Where and when do parcels arise in the next decade? | Street-anchored demand model for every day of 2025–2035, three volume scenarios, land-use dynamics, a growing pickup network | 58 M parcels a year in 2025, 74 M in 2035 (trend); city and towns grow alike (+27.9 / +27.1 %) |
 | **[Last-mile simulation and transport geography](#7-last-mile-simulation-and-batch-evaluation-hannover)** | What does a parcel cost to deliver, and where do the vans emit? | jsprit tours of all seven carriers simulated in MATSim; batch evaluation of delivery strategies and a vehicle-capacity sweep | €1.74 per parcel in the city, €2.88 in rural areas; the suburbs carry 60 % of the van kilometres and of the CO₂ |
-| **[Lausitz: integrated passenger and parcel DRT](#8-lausitz-integrated-passenger-and-parcel-drt-hoyerswerda)** | Can one DRT fleet carry passengers and parcels in a rural region? | 100 % matsim-lausitz scenario of Hoyerswerda: baseline versus cargo hitching (1c) and capsule swap (1d) | At the same passenger service, cargo hitching needs about 138 vehicles and emits the same CO₂e as a DRT fleet plus separate delivery vans |
 
 - **Core** — geo, demand and routing utilities, repository-root detection and simulation wiring (`hagrid.core`).
 
-The separation is guarded by a source-scan test (`hagrid/simulation/src/test/java/hagrid/core/ArchitectureRulesTest.java`): it fails the build when `hagrid.hannover` and `hagrid.lausitz` reference each other, or when a `hagrid.core` class outside a four-class switchboard allowlist references a study package. It scans comment-stripped source text for package tokens, not the compiled dependency graph.
+The separation is guarded by a source-scan test (`hagrid/simulation/src/test/java/hagrid/core/ArchitectureRulesTest.java`): it fails the build when a `hagrid.core` class outside a one-class switchboard allowlist references a study package, or when any source references `hagrid.lausitz`. It scans comment-stripped source text for package tokens, not the compiled dependency graph.
 
 **The Hannover demand model** calibrates parcel demand to the carrier observations of 2021 (LSP street volumes,
 population, firms and OSM buildings) and simulates it for **every day from 2025 to 2035** at **stop level**, with buildings
@@ -40,7 +39,7 @@ Hannover, and three national volume scenarios span the range of plausible growth
 5. [Installation (Python)](#5-installation-python)
 6. [Hannover Demand Model 2025–2035](#6-hannover-demand-model-20252035) (method, scenarios, results, runs)
 7. [Last-Mile Simulation and Batch Evaluation (Hannover)](#7-last-mile-simulation-and-batch-evaluation-hannover)
-8. [Lausitz: Integrated Passenger and Parcel DRT (Hoyerswerda)](#8-lausitz-integrated-passenger-and-parcel-drt-hoyerswerda)
+8. [Lausitz (moved to a separate repository)](#8-lausitz-moved-to-a-separate-repository)
 9. [Supported Output Formats](#9-supported-output-formats)
 10. [Example Output](#10-example-output-one-simulated-day) (one simulated day)
 11. [Limitations & Assumptions](#11-limitations--assumptions)
@@ -67,7 +66,6 @@ Hannover, and three national volume scenarios span the range of plausible growth
 **Beyond the demand model**
 
 - **Last-mile simulation (Hannover)**: jsprit tours per carrier simulated in MATSim, evaluated by area type, for batch delivery and in a vehicle-capacity sweep (section 7)
-- **Lausitz study (Hoyerswerda)**: one DRT fleet for passengers and parcels, cargo hitching and capsule swap against a dedicated baseline (section 8)
 
 ## 2. Repository Structure
 
@@ -81,36 +79,33 @@ HAGRID/
 │   │   ├── input/hannover/  git-ignored inputs (raw sources, OSM extracts, notebook outputs); tools/migrate-demand-input.ps1
 │   │   ├── runs/            git-ignored model runs (year and decade runs: MATSim demand, annual store, dashboards)
 │   │   └── archive/notebooks/{estimation,estimation-batch}/   the earlier notebook chain (superseded by model/)
-│   └── simulation/            the single Maven module (packages hagrid.core / hannover / lausitz)
-│       ├── src/main/java/hagrid/{core,hannover,lausitz}/…
-│       ├── src/test/java/hagrid/{core,hannover,lausitz}/…
-│       ├── input/{common,hannover,lausitz}/   git-ignored, see hagrid/simulation/input/README.md
+│   └── simulation/            the single Maven module (packages hagrid.core / hannover)
+│       ├── src/main/java/hagrid/{core,hannover}/…
+│       ├── src/test/java/hagrid/{core,hannover}/…
+│       ├── input/{common,hannover}/   git-ignored, see hagrid/simulation/input/README.md
 │       ├── hagrid-output/
 │       └── hagrid-matsim-output/
 ├── analysis/
-│   ├── common/run-monitoring/
-│   ├── hannover/{notebooks,sweep,legacy-figures}/
-│   └── lausitz/{drt-headline,kpi}/
+│   ├── common/{run-monitoring,delivery-rate,paper_archive}/
+│   └── hannover/{notebooks,sweep,legacy-figures}/
 ├── runs/
-│   ├── hannover/           run_demand_year.bat, run_demand_decade.bat, run_analysis.bat, run_hagrid_sim*.bat, run_step*.bat, run_chain_v2dev.bat
-│   └── lausitz/            all .bat/.ps1 start scripts; one-off scripts under campaigns/
+│   └── hannover/           run_demand_year.bat, run_demand_decade.bat, run_analysis.bat, run_hagrid_sim*.bat, run_step*.bat, run_chain_v2dev.bat
 ├── external/
 │   ├── matsim-libs/        submodule (patched matsim-libs fork)
-│   ├── freight/            POM shim
-│   └── libs/               matsim-lausitz jar
+│   └── freight/            POM shim
 ├── tools/                  resync-freight.ps1, migrate-input-layout.ps1, check-run-scripts.ps1
 ├── requirements.txt
 └── docs/                   project documentation; docs/images/demand/ holds the README figures
 ```
 
-The tree shows tracked content only. Locally, `analysis/lausitz/` additionally holds `paper-figures/` (excluded via `.gitignore`) and `lmd/`; both are produced by simulation runs and are not versioned.
+The tree shows tracked content only.
 
-- `hagrid/` is an umbrella folder: `hagrid/demand/` holds the Python demand model (`model/`) and the archived notebook chain, `hagrid/simulation/` is the only Maven module. Java sources are organised along the three root packages `hagrid.core`, `hagrid.hannover` and `hagrid.lausitz`; inputs live under `hagrid/simulation/input/` (git-ignored).
-- `analysis/` holds the Python analyses, split into `common` (cross-study, e.g. run monitoring), `hannover` and `lausitz`.
-- `runs/` holds the Windows launch scripts, split by study; every script changes into the right directory itself.
-- `external/` bundles third-party code: the `matsim-libs` fork as a submodule, the `freight` POM shim and the `libs` jars.
+- `hagrid/` is an umbrella folder: `hagrid/demand/` holds the Python demand model (`model/`) and the archived notebook chain, `hagrid/simulation/` is the only Maven module. Java sources are organised along the two root packages `hagrid.core` and `hagrid.hannover`; inputs live under `hagrid/simulation/input/` (git-ignored).
+- `analysis/` holds the Python analyses, split into `common` (cross-study, e.g. run monitoring) and `hannover`.
+- `runs/` holds the Windows launch scripts (`runs/hannover/`); every script changes into the right directory itself.
+- `external/` bundles third-party code: the `matsim-libs` fork as a submodule, and the `freight` POM shim.
 - `tools/` holds helper scripts for setup, migration and static checks that are not study-specific runs.
-- `docs/` holds the living project documentation (methods log, study data, Obsidian export; the backlog files are local working files and not versioned) and the Superpowers specs and plans; `docs/legacy/hagrid/` keeps the pre-restructure module documentation unchanged, for reference only.
+- `docs/` holds the living project documentation (methods log, Obsidian export; the backlog files are local working files and not versioned) and the Superpowers specs and plans; `docs/legacy/hagrid/` keeps the pre-restructure module documentation unchanged, for reference only.
 
 `hagrid/demand/model/` is the current demand model (Python, tested): `runs/hannover/run_demand_year.bat` produces one year and hands the MATSim demand to `hagrid/simulation`, `runs/hannover/run_demand_decade.bat` simulates 2025–2035 in all scenarios. `hagrid/demand/archive/notebooks/` holds the Jupyter notebooks of the earlier Hannover demand estimation (`estimation/`; `estimation-batch/` is an older batch variant of the same chain); the model took its national series and profiles from them. `analysis/hannover/notebooks/` holds the older Hannover result-analysis notebooks used for the published papers; they carry absolute paths from the original author's machine and are kept as documentation of the analyses, not as a runnable pipeline. The paths in this paragraph are relative to the respective notebook folder, not to the repository root:
 
@@ -165,9 +160,6 @@ The tree shows tracked content only. Locally, `analysis/lausitz/` additionally h
 - **Shipping Days and Pickup Behaviour**  
   Weekday profile of business senders from LogIKTram pickups; pickup-time profile at parcel lockers after Sailer, Klein & Steinhardt (2026), with mean pickup times by station context after Hovi et al. (2023) and Morganti et al. (2014).
 
-- **Lausitz (Hoyerswerda)**  
-  Scenario inputs, their provenance and licensing are documented in `docs/DATA-LAUSITZ.md`.
-
 
 ## 4. Setup
 
@@ -205,7 +197,7 @@ but its preflight enumerates every file, so on a machine with 150 GB of runs all
 `git checkout <previous commit>` first (git moves the tracked skeleton back), then
 `tools/migrate-module-layout.ps1 -Reverse` (moves the ignored data back into it), then `mvn -q clean install`.
 
-**Runs:** all launch scripts live under `runs/hannover/` and `runs/lausitz/`; they change into the
+**Runs:** all launch scripts live under `runs/hannover/`; they change into the
 right directory themselves. `tools/check-run-scripts.ps1` checks them statically against the built jar.
 `runs/hannover/run_hagrid_sim.bat` is the campaign reference copy; at runtime
 `SimulationBatGenerator` writes the copy that is actually executed under `hagrid/simulation/`.
@@ -469,15 +461,9 @@ statistics, costs, EV assignment and emissions for one run or a batch (`runs/han
   <img src="docs/images/simulation/last-mile-geography.png" width="100%" alt="Two 3-D surfaces over Region Hannover: (a) the average delivery cost per parcel, lowest in the city centre and rising towards the rural edges, with the carriers' hubs marked; (b) the total daily delivery-van CO2 per 10 km cell, peaking over the city and the inner suburbs.">
 </p>
 
-## 8. Lausitz: Integrated Passenger and Parcel DRT (Hoyerswerda)
+## 8. Lausitz (moved to a separate repository)
 
-The Lausitz study (Hendrik Bimmermann) tests whether one demand-responsive fleet can carry passengers and parcels in a
-rural area. In the 100 % matsim-lausitz scenario of Hoyerswerda, a baseline (DRT minibuses plus separate delivery vans)
-is compared with **cargo hitching** (1c, passengers and parcels on board at once) and a **capsule swap** (1d, a passenger
-or a cargo capsule on the same driveboard). At the baseline's passenger service, cargo hitching needs about 138 vehicles
-and emits the same CO₂e as the baseline's DRT fleet plus 41 vans. KPI pipeline:
-[`analysis/lausitz/kpi`](analysis/lausitz/kpi); decisions and findings: [`docs/METHODS-LOG.md`](docs/METHODS-LOG.md);
-inputs: [`docs/DATA-LAUSITZ.md`](docs/DATA-LAUSITZ.md); runs: `runs/lausitz/`.
+The Lausitz study was moved out of this repository on 2026-12-02 and continues in the private repository `TUBS-IVS/LUPIN`. The last HAGRID state that contains Lausitz is the tag `lausitz-split`, and earlier Lausitz runs point through the `code_commit` in their `run_metadata.json` to commits that exist in both repositories. Missing entry numbers in [`docs/METHODS-LOG.md`](docs/METHODS-LOG.md) are Lausitz entries; the complete log is at that tag.
 
 ## 9. Supported Output Formats
 
@@ -547,9 +533,6 @@ The files load directly into QGIS or ArcGIS, and `hagrid/simulation` reads them 
 - **Data Availability:**  
   Some internal data (e.g. LSP reference volumes) are not publicly available and must be substituted or removed in open use.
 
-- **Lausitz study:**  
-  Methodological decisions, known limitations and retracted findings of the DRT/freight study are recorded in `docs/METHODS-LOG.md`; this README does not repeat them.
-
 ## 12. License
 
 This project is licensed under the **Creative Commons Attribution 4.0 International (CC BY 4.0)** license.
@@ -583,7 +566,7 @@ For larger changes or questions, feel free to open an Issue beforehand to discus
 ## 14. Contact
 
 **Maintainer:** Dr.-Ing. Lasse Bienzeisler  
-**Lausitz study and capacity sweep:** Hendrik Bimmermann  
+**Capacity sweep:** Hendrik Bimmermann  
 **Institution:** Technische Universität Braunschweig, Institut für Verkehr und Stadtbauwesen  
 **Email:** l.bienzeisler@tu-braunschweig.de  
 **Website:** [https://www.tu-braunschweig.de/ivs](https://www.tu-braunschweig.de/ivs)
@@ -593,9 +576,9 @@ For larger changes or questions, feel free to open an Issue beforehand to discus
 ## 15. Project Status
 
 HAGRID is under active development. Data structures, model parameters and results may change as the methods are refined;
-the demand model records its design decisions in the specifications under [`docs/demand/`](docs/demand/), the Lausitz study
+the demand model records its design decisions in the specifications under [`docs/demand/`](docs/demand/), the simulation studies
 in [`docs/METHODS-LOG.md`](docs/METHODS-LOG.md). Feedback and issues are welcome.
 
 We hope HAGRID helps researchers, logistics planners and data scientists to understand and simulate parcel flows in the
-Hannover region and integrated passenger and parcel DRT services in rural areas. If you find it useful, please star the
+Hannover region. If you find it useful, please star the
 repository and share it with others working on urban logistics and long-term scenario planning.
