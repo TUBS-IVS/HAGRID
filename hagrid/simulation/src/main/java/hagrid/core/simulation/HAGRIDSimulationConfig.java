@@ -121,7 +121,7 @@ public class HAGRIDSimulationConfig {
      * @param studyArea        geographic study area
      * @param seed             MATSim global random seed; vary for error-band replicate runs
      * @throws NullPointerException     if concept, date, or studyArea is null
-     * @throws IllegalArgumentException if maxIterations or jspritIterations is not positive, or if
+     * @throws IllegalArgumentException if maxIterations is negative, jspritIterations is not positive, or if
      *                                  zoneBasedCachingThresholdMeters is negative
      */
     public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,
@@ -131,11 +131,6 @@ public class HAGRIDSimulationConfig {
         this.date = Objects.requireNonNull(date, "date must not be null");
         if (maxIterations < 0) {
             throw new IllegalArgumentException("maxIterations must be >= 0");
-        }
-        if (maxIterations == 0) {
-            // maxIterations=0 (routing only) was a shortcut of the Lausitz LMD baseline, which moved
-            // with the study to its own repository.
-            throw new IllegalArgumentException("concept '" + concept + "' requires maxIterations > 0");
         }
         if (jspritIterations <= 0) {
             throw new IllegalArgumentException("jspritIterations must be positive");

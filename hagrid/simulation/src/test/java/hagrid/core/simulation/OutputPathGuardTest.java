@@ -34,6 +34,29 @@ class OutputPathGuardTest {
         }
     }
 
+    /**
+     * The longest file a Hannover iteration writes is the leg histogram. The guard once used a DRT
+     * file name (46 characters) and so warned for Hannover runs whose dashboard path was still short.
+     */
+    @Test void warnThresholdIsDrivenByTheLegHistogramAndTheDashboard() {
+        assertThat(OutputPathGuard.LONGEST_ITERS_SUFFIX).isEqualTo(".legHistogram_all.png");
+        // widest directory whose longest projected path still fits the Windows limit
+        int len = 100;
+        while (OutputPathGuard.longestProjectedLength(dirOfLength(DIR_SUFFIX, len + 1), RUN_ID, 250)
+                <= OutputPathGuard.WINDOWS_PATH_WARN) {
+            len++;
+        }
+        String fits = dirOfLength(DIR_SUFFIX, len);
+        String dashboard = fits + "\\analysis\\HAGRID_Dashboard_" + DIR_SUFFIX + ".html";
+        assertThat(OutputPathGuard.longestProjectedLength(fits, RUN_ID, 250)).isEqualTo(dashboard.length());
+        try (LogCapture log = LogCapture.of(OutputPathGuard.class)) {
+            OutputPathGuard.enforce(fits, RUN_ID, 250);
+            assertThat(log.warnings()).isEmpty();
+            OutputPathGuard.enforce(dirOfLength(DIR_SUFFIX, len + 1), RUN_ID, 250);
+            assertThat(log.warnings()).hasSize(1);
+        }
+    }
+
     @Test void shortPathIsQuiet() {
         String dir = dirOfLength(DIR_SUFFIX, 80);
         try (LogCapture log = LogCapture.of(OutputPathGuard.class)) {

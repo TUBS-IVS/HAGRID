@@ -555,36 +555,6 @@ class HagridConfigTest {
         }
 
         @Test
-        @DisplayName("setStudyArea(HANNOVER) is accepted")
-        void nonDrtUnchanged() {
-            HagridConfig cfg = new HagridConfig();
-            assertThatCode(() -> cfg.setStudyArea(StudyArea.HANNOVER)).doesNotThrowAnyException();
-            assertThat(cfg.getStudyArea()).isEqualTo(StudyArea.HANNOVER);
-        }
-
-        @Test
-        @DisplayName("setStudyAreaAsString is case-insensitive")
-        void setStudyAreaString() {
-            config.setStudyAreaAsString("hannover");
-            assertThat(config.getStudyArea()).isEqualTo(StudyArea.HANNOVER);
-        }
-
-        @Test
-        @DisplayName("setStudyArea after setSimulationDate preserves runId in output paths")
-        void setStudyAreaPreservesRunIdInOutputPaths() {
-            // Initialize a run first (same path as setSimulationDate uses internally)
-            config.setSimulationDate(LocalDate.of(2025, 5, 13));
-            String expectedRunId = config.getRunId(); // "BASECASE_13052025"
-
-            // Rebuilding HagridPaths via setStudyArea must re-apply the run id
-            config.setStudyArea(StudyArea.HANNOVER);
-
-            // Output paths that depend on runId must still contain the run id
-            assertThat(config.getDeliveryCarrierOutputFile()).contains(expectedRunId);
-            assertThat(config.getCarrierOutputDirectory()).contains(expectedRunId);
-        }
-
-        @Test
         @DisplayName("default HANNOVER config demand path does NOT contain lausitz segment")
         void defaultHannoverDemandPathNotLausitz() {
             config.setSimulationDate(LocalDate.of(2025, 5, 13));

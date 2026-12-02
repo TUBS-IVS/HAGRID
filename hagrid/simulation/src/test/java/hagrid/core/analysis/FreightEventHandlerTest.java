@@ -14,14 +14,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DisplayName("FreightEventHandler — vehicle/agent id classification")
 class FreightEventHandlerTest {
 
-    // The dedicated-LMD baseline (Lausitz) names its freight drivers/vehicles
+    // Hannover freight drivers/vehicles are named
     //   freight_<lsp>_veh_<lsp>_<vehicleTypeId>_<n>   with vehicleTypeId in {ct_cep_size_l, ct_cep_size_m}
     private static final String LMD_VAN_L = "freight_ups_veh_ups_ct_cep_size_l_2";
     private static final String LMD_VAN_M = "freight_hermes_veh_hermes_ct_cep_size_m_4";
 
     @Test
-    @DisplayName("classifyVehicle recognises the Lausitz LMD vans as VAN")
-    void classifiesLausitzLmdVansAsVan() {
+    @DisplayName("classifyVehicle recognises the ct_cep_size vans as VAN")
+    void classifiesCtCepSizeVansAsVan() {
         assertThat(FreightEventHandler.classifyVehicle(LMD_VAN_L))
                 .isEqualTo(FreightEventHandler.VehicleType.VAN);
         assertThat(FreightEventHandler.classifyVehicle(LMD_VAN_M))
@@ -39,8 +39,8 @@ class FreightEventHandlerTest {
     }
 
     @Test
-    @DisplayName("LinkLeaveEvent for a Lausitz LMD van is recorded as a vehicle tour")
-    void recordsLausitzVanTour() {
+    @DisplayName("LinkLeaveEvent for a ct_cep_size van is recorded as a vehicle tour")
+    void recordsCtCepSizeVanTour() {
         FreightEventHandler h = new FreightEventHandler();
         Id<Vehicle> v = Id.create(LMD_VAN_L, Vehicle.class);
         h.handleEvent(new LinkLeaveEvent(28800.0, v, Id.createLinkId("linkA")));
@@ -51,8 +51,8 @@ class FreightEventHandlerTest {
     }
 
     @Test
-    @DisplayName("Lausitz LMD freight driver is recognised for tour-boundary detection (isFreight)")
-    void recordsLausitzTourStart() {
+    @DisplayName("ct_cep_size freight driver is recognised for tour-boundary detection (isFreight)")
+    void recordsCtCepSizeTourStart() {
         FreightEventHandler h = new FreightEventHandler();
         // depot departure is the END of the leading "start" activity
         h.handleEvent(new ActivityEndEvent(28800.0, Id.create(LMD_VAN_L, Person.class),

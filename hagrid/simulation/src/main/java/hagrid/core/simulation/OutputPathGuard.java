@@ -17,7 +17,7 @@ final class OutputPathGuard {
     private static final Logger LOG = LogManager.getLogger(OutputPathGuard.class);
 
     static final int WINDOWS_PATH_WARN = 259;
-    static final String LONGEST_ITERS_SUFFIX = ".occupancy_time_profiles_StackedArea_drt.png";
+    static final String LONGEST_ITERS_SUFFIX = ".legHistogram_all.png";
 
     private OutputPathGuard() {}
 

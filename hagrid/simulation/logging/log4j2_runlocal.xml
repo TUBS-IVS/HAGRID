@@ -27,7 +27,7 @@
 
   This config used to exist only as an untracked dev local file (devlog/log4j2_dev.xml),
   which is why the sim PC hit the bug on 2026-08-25 the first time it ran a DRT_SHAREDUSE
-  arm: the fix did not travel with the repository. Committed so it does.
+  arm (a Lausitz concept, now in LUPIN): the fix did not travel with the repository. Committed so it does.
 
   HOW TO VERIFY IT IS ACTUALLY IN EFFECT (do not assume)
     1. the run console log contains NO "No logging configuration" and no "Error parsing"

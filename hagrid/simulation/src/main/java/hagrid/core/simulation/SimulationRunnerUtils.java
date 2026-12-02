@@ -566,7 +566,8 @@ public final class SimulationRunnerUtils {
             Keys are case-sensitive; an unknown key or a key set twice aborts the launch.
 
             The Lausitz concepts (drt_baseline, drt_shareduse, drt_modular, lmd_baseline) and their
-              keys moved to their own repository, %s; a start string
+              keys moved to their own repository, %s
+              (private repository; last state here: tag lausitz-split); a start string
               with one of them is refused.
 
             Example (freight):

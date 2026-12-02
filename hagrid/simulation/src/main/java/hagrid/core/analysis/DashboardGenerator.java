@@ -431,7 +431,7 @@ public class DashboardGenerator {
         }
         double successRate = parcelBase > 0 ? 100.0 * (parcelBase - totalMissed) / parcelBase : 100.0;
         // Stops jsprit could not insert into any tour (7h route-duration cap / vehicle window / capacity)
-        // — written by LausitzFreightPreprocessor.recordUnassignedJobs; 0 for the Hannover legacy path.
+        // — written by HAGRIDRouterUtils.recordUnassignedJobs, called from the Hannover legacy Router.
         int totalUnassignedParcels = sumIntAttr(delivery, "unassignedParcels");
         int totalUnassignedJobs = sumIntAttr(delivery, "unassignedJobs");
         double avgTourLengthKm = totalDeliveryVehicles > 0 ? totalDistanceKm / totalDeliveryVehicles : 0;
@@ -2029,7 +2029,7 @@ public class DashboardGenerator {
     private static int estimateCapacity(String vehicleId) {
         String lower = vehicleId.toLowerCase();
         if (lower.contains("cargobike") || lower.contains("cargo_bike")) return 30;
-        // Lausitz LMD vans (fallback only; lookupCapacity reads the real capacity from the type first).
+        // size_s/m/l vans (ct_cep_size_* types of the Hannover vehicle-types file; fallback only; lookupCapacity reads the real capacity from the type first).
         if (lower.contains("size_m"))  return 165;
         if (lower.contains("size_l"))  return 230;
         if (lower.contains("size_s"))  return 100;

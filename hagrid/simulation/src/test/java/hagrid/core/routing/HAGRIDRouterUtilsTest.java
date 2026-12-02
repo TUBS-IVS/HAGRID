@@ -20,8 +20,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Unit tests for the shared {@link HAGRIDRouterUtils#recordUnassignedJobs} helper that persists the
- * jobs jsprit could not insert into any tour as carrier attributes. Both the Hannover legacy
- * {@code Router} and the Lausitz {@code LausitzFreightPreprocessor} route with an INFINITE fleet, so
+ * jobs jsprit could not insert into any tour as carrier attributes. The Hannover legacy
+ * {@code Router} routes with an INFINITE fleet, so
  * an unassigned stop is never "out of vehicles" — it is a stop whose demand exceeds every (identical)
  * van's capacity, or that is infeasible under the 7h route-duration / 20:00 end window. Persisting the
  * parcel-level count makes that visible on the dashboard instead of a misleading zero.

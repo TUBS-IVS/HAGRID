@@ -66,5 +66,7 @@ class ParseScenarioKeysTest {
                     .containsPattern("(?m)^\\s+" + java.util.regex.Pattern.quote(key) + "\\s");
         }
         assertThat(usage).contains(SimulationRunnerUtils.LAUSITZ_REPO_URL);
+        assertThat(usage).contains("TUBS-IVS/LUPIN").contains("lausitz-split")
+                .contains("(private repository; last state here: tag lausitz-split)");
     }
 }

@@ -84,8 +84,8 @@ public class HAGRIDAnalysisRunner {
         } catch (DateTimeParseException ex) {
             throw new IllegalArgumentException("Invalid date (use yyyy-MM-dd): " + dateStr, ex);
         }
-        // maxIter may be 0 (routing-only run folders of the former Lausitz LMD baseline); jsprit must be >= 1.
-        int maxIter = intOrDefault(map, "maxIter", DEFAULT_MAX_ITER, 0);
+        // Hannover runs always have maxIter >= 1 (HAGRIDSimulationConfig refuses 0 at launch).
+        int maxIter = intOrDefault(map, "maxIter", DEFAULT_MAX_ITER, 1);
         int jspritIter = intOrDefault(map, "jspritIter", DEFAULT_JSPRIT_ITER, 1);
         String tag = map.getOrDefault("tag", "").trim();
 

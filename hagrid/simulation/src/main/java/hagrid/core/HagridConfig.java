@@ -124,7 +124,7 @@ public class HagridConfig {
 
     /** (Re)derive all input file paths from the current {@link HagridPaths}.
      * Also re-derives the freight-demand path when a simulation date is already set,
-     * so that calling {@link #setStudyArea(StudyArea)} after {@link #setSimulationDate(LocalDate)}
+     * so that calling this after {@link #setSimulationDate(LocalDate)}
      * (or vice-versa) always produces a correctly scoped demand path regardless of call order. */
     private void deriveInputPaths() {
         inputPaths.setNetwork(hagridPaths.networkFile());
@@ -868,24 +868,6 @@ public class HagridConfig {
 
     // --- Study area ---
     public StudyArea getStudyArea() { return studyArea; }
-
-    /** Sets the study area, rebuilds the path resolver, and re-derives input paths.
-     * If a run was already initialized (i.e. {@link #setSimulationDate(LocalDate)} was called),
-     * the existing run id is re-applied to the new path resolver so that output-path getters
-     * keep returning valid, run-scoped paths. */
-    public void setStudyArea(StudyArea studyArea) {
-        this.studyArea = studyArea;
-        this.hagridPaths = new HagridPaths(studyArea);
-        if (this.runId != null) {
-            this.hagridPaths.initializeRun(this.runId);
-        }
-        deriveInputPaths();
-    }
-
-    /** ScenarioRunner entry point: parse a study-area name (case-insensitive). */
-    public void setStudyAreaAsString(String studyArea) {
-        setStudyArea(StudyArea.valueOf(studyArea.trim().toUpperCase()));
-    }
 
     // --- Scenario setters for ScenarioRunner ---
     public void setConcept(String concept) {

@@ -32,7 +32,7 @@ public class FreightEventHandler implements
         "_CEP_Vehicle_", "_veh_cep_",
         "_egrocery_van_",
         "_cargoBike_", "_cargobike_",
-        "freight_"   // MATSim freight-contrib driver prefix (Lausitz dedicated LMD baseline)
+        "freight_"   // MATSim freight-contrib driver prefix (Hannover: freight_supply_..._veh_...)
     };
 
     // ── results ──
@@ -133,7 +133,7 @@ public class FreightEventHandler implements
         }
         if (vehicle.contains("_CEP_Vehicle_") || vehicle.contains("_veh_cep_") || vehicle.contains("_egrocery_van_"))
             return VehicleType.VAN;
-        // Lausitz dedicated-LMD vans (vehicle types ct_cep_size_l / ct_cep_size_m)
+        // vans of the Hannover vehicle types ct_cep_size_l / ct_cep_size_m
         if (vehicle.contains("ct_cep_size"))
             return VehicleType.VAN;
         if (vehicle.contains("_cargoBike_") || vehicle.contains("_cargobike_"))
