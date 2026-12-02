@@ -135,6 +135,26 @@ def test_link_vol_total_changed_is_different(tmp_path, capsys):
     assert rc == 1 and "DIFFERENT" in out and "LINK_VOL" in out
 
 
+def test_duplicate_element_multiplicity_is_different(tmp_path, capsys):
+    # same SET of LINK_VOL features, but one feature occurs twice in B and once in A
+    def lv(totals):
+        return [_feature({"type": "LineString", "coordinates": [[9.0, 52.0], [9.01, 52.01]]},
+                         total=t, delivery=t - 2, supply=2, cap=600) for t in totals]
+    rc, out = _run(tmp_path, capsys, _page(link_vol=lv((182, 40, 7))),
+                   _page(link_vol=lv((182, 40, 40, 7))))
+    assert rc == 1 and "DIFFERENT" in out and "LINK_VOL" in out
+
+
+def test_heat_cut_non_tie_element_changed_is_different(tmp_path, capsys):
+    # 5000 entries with a tie class at the cut; an element ABOVE the minimal weight moves
+    a_pts = _heat(5000, tail_count=300)
+    b_pts = list(a_pts)
+    assert not b_pts[100].endswith(",0.015]")
+    b_pts[100] = "[60.000000,20.000000,%s]" % a_pts[100].rsplit(",", 1)[1][:-1]
+    rc, out = _run(tmp_path, capsys, _page(heat_all=a_pts), _page(heat_all=b_pts))
+    assert rc == 1 and "DIFFERENT" in out and "HEAT_ALL" in out
+
+
 def test_heat_all_top_weight_changed_is_different(tmp_path, capsys):
     rc, out = _run(tmp_path, capsys, _page(), _page(heat_all=_heat(6, top="0.999")))
     assert rc == 1 and "DIFFERENT" in out and "HEAT_ALL" in out
