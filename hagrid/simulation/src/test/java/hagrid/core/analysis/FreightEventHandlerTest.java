@@ -14,8 +14,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DisplayName("FreightEventHandler — vehicle/agent id classification")
 class FreightEventHandlerTest {
 
-    // Hannover freight drivers/vehicles are named
-    //   freight_<lsp>_veh_<lsp>_<vehicleTypeId>_<n>   with vehicleTypeId in {ct_cep_size_l, ct_cep_size_m}
+    // Former LMD naming (not Hannover): freight_<lsp>_veh_<lsp>_<vehicleTypeId>_<n>
+    //   with vehicleTypeId in {ct_cep_size_l, ct_cep_size_m}.
+    // Hannover ids look like freight_<carrier>_veh_cep_size_160_l_7 and match "_veh_cep_".
     private static final String LMD_VAN_L = "freight_ups_veh_ups_ct_cep_size_l_2";
     private static final String LMD_VAN_M = "freight_hermes_veh_hermes_ct_cep_size_m_4";
 

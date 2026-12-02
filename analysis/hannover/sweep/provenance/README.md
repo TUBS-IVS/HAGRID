@@ -6,9 +6,9 @@ The v4 series (38 runs, capacity 30–400 step 10, `BASECASE_13052025_<cap>v4_it
 was produced on the sim-PC from committed HEAD **`019fd5f`** *plus* the working-tree diff in this
 patch. The patch touches exactly two files:
 
-- `hagrid/simulation/src/main/java/hagrid/hannover/HAGRID2MATSimPipelineRunner.java` — the `SCENARIOS` array (the 38 v4 tags,
+- `parcel-demand-2-matsim-pipeline/src/main/java/hagrid/HAGRID2MATSimPipelineRunner.java` (today: `hagrid/simulation/src/main/java/hagrid/hannover/HAGRID2MATSimPipelineRunner.java`) — the `SCENARIOS` array (the 38 v4 tags,
   ordered by informativeness, not ascending, so an aborted batch still leaves an interpretable set)
-- `run_hagrid_sim.bat` — the batch this array generates
+- `parcel-demand-2-matsim-pipeline/run_hagrid_sim.bat` — the batch this array generates
 
 Nothing else differed from `019fd5f`. That is what makes the v4−v3 distance a **pure reseed
 spread**: the tag is part of the runId, `runId.hashCode()` seeds the demand layer and

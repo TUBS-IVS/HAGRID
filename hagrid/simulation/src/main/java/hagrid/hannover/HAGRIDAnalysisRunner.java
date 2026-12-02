@@ -84,7 +84,7 @@ public class HAGRIDAnalysisRunner {
         } catch (DateTimeParseException ex) {
             throw new IllegalArgumentException("Invalid date (use yyyy-MM-dd): " + dateStr, ex);
         }
-        // Hannover runs always have maxIter >= 1 (HAGRIDSimulationConfig refuses 0 at launch).
+        // Hannover runs always have maxIter >= 1 (SimulationRunnerUtils.parseScenario refuses 0; the HAGRIDSimulationConfig constructor accepts >= 0).
         int maxIter = intOrDefault(map, "maxIter", DEFAULT_MAX_ITER, 1);
         int jspritIter = intOrDefault(map, "jspritIter", DEFAULT_JSPRIT_ITER, 1);
         String tag = map.getOrDefault("tag", "").trim();

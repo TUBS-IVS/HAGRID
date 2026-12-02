@@ -9,7 +9,8 @@ An info line `RAW EQUAL` / `RAW DIFFERENT` reports the byte comparison before no
 
 Why normalise at all: two runs of the same code with the same seed and inputs write
 dashboards that differ in a few places that carry no model information
-(Hannover reference ref1/ref2, 02.12.2026, see the split inventory `## Hannover-Referenz (Phase 2)`):
+Established by two same-seed Hannover runs (basecase, 160v2, maxIter=2) whose dashboards
+differed only in these points (companion check: `tools/compare_run_outputs.py --arm freight`):
 
 1. Generation timestamp. `DashboardGenerator.java:2278` formats `LocalDateTime.now()` as
    `yyyy-MM-dd HH:mm` into the header. Only the FIRST such match in the file is replaced
@@ -27,7 +28,9 @@ dashboards that differ in a few places that carry no model information
    (`.limit(5000)`); at the cut there is a class of links with equal count, and which of them
    make it into the list can depend on the same event order. Only if a list has exactly 5000
    entries, the class with the minimal weight is reduced to (weight, count): the members are
-   dropped, their number is kept. `HEAT_SUP` and shorter lists are never reduced.
+   dropped, their number is kept. `HEAT_SUP` and shorter lists are never reduced. This rule is
+   fail-safe and does not fire on current Hannover output: the heat lists are shorter than
+   5000 after off-network links are dropped.
 4. Run id. Only with `--run-id-a/--run-id-b`, every occurrence of the given id in A resp. B is
    replaced by `<RUN>` (needed only when comparing runs with different tags).
 
@@ -191,10 +194,14 @@ def main(argv=None):
     if bool(args.run_id_a) != bool(args.run_id_b):
         print("ERROR --run-id-a and --run-id-b must be given together")
         return 2
-    with open(args.a, "rb") as f:
-        raw_a = f.read()
-    with open(args.b, "rb") as f:
-        raw_b = f.read()
+    try:
+        with open(args.a, "rb") as f:
+            raw_a = f.read()
+        with open(args.b, "rb") as f:
+            raw_b = f.read()
+    except OSError as e:
+        print(f"ERROR cannot read input: {e}")
+        return 2
     print("RAW EQUAL" if raw_a == raw_b else "RAW DIFFERENT")
     try:
         ta, tb = raw_a.decode("utf-8"), raw_b.decode("utf-8")

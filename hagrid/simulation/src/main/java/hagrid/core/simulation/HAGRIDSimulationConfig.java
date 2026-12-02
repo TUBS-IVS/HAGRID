@@ -115,13 +115,13 @@ public class HAGRIDSimulationConfig {
      *
      * @param concept          scenario concept name
      * @param date             simulation date
-     * @param maxIterations    maximum number of MATSim iterations; must be positive
+     * @param maxIterations    maximum number of MATSim iterations; the constructor accepts >= 0, parseScenario refuses 0
      * @param jspritIterations maximum number of jsprit iterations; must be positive
      * @param tag              optional version tag (null or empty to disable)
      * @param studyArea        geographic study area
      * @param seed             MATSim global random seed; vary for error-band replicate runs
      * @throws NullPointerException     if concept, date, or studyArea is null
-     * @throws IllegalArgumentException if maxIterations is negative, jspritIterations is not positive, or if
+     * @throws IllegalArgumentException if maxIterations is negative (0 is accepted here; parseScenario refuses it), jspritIterations is not positive, or if
      *                                  zoneBasedCachingThresholdMeters is negative
      */
     public HAGRIDSimulationConfig(String concept, LocalDate date, int maxIterations, int jspritIterations,

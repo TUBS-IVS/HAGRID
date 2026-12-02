@@ -243,3 +243,11 @@ def test_missing_array_is_an_error(tmp_path, capsys):
     b = "\n".join(l for l in a.split("\n") if not l.startswith("var HEAT_SUP="))
     rc, out = _run(tmp_path, capsys, a, b)
     assert rc == 2 and "HEAT_SUP" in out
+
+
+def test_missing_input_file_exits_2(tmp_path, capsys):
+    fa = tmp_path / "a.html"
+    fa.write_text(_page(), encoding="utf-8", newline="")
+    rc = cdb.main([str(fa), str(tmp_path / "missing.html")])
+    out = capsys.readouterr().out
+    assert rc == 2 and "ERROR" in out

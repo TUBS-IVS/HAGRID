@@ -133,7 +133,8 @@ public class FreightEventHandler implements
         }
         if (vehicle.contains("_CEP_Vehicle_") || vehicle.contains("_veh_cep_") || vehicle.contains("_egrocery_van_"))
             return VehicleType.VAN;
-        // vans of the Hannover vehicle types ct_cep_size_l / ct_cep_size_m
+        // vehicle ids that embed the type id ct_cep_size_* (the former Lausitz LMD naming);
+        // Hannover ids (..._veh_cep_size_<cap>_<n>) are matched by "_veh_cep_" above
         if (vehicle.contains("ct_cep_size"))
             return VehicleType.VAN;
         if (vehicle.contains("_cargoBike_") || vehicle.contains("_cargobike_"))

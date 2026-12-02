@@ -124,8 +124,8 @@ public class HagridConfig {
 
     /** (Re)derive all input file paths from the current {@link HagridPaths}.
      * Also re-derives the freight-demand path when a simulation date is already set,
-     * so that calling this after {@link #setSimulationDate(LocalDate)}
-     * (or vice-versa) always produces a correctly scoped demand path regardless of call order. */
+     * so that the demand path is correctly scoped. Called from the constructor and from
+     * {@link #setSimulationDate(LocalDate)} only. */
     private void deriveInputPaths() {
         inputPaths.setNetwork(hagridPaths.networkFile());
         inputPaths.setVehicleTypes(hagridPaths.vehicleTypesFile());
