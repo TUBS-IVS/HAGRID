@@ -82,7 +82,7 @@ HAGRID/
 │   └── simulation/            the single Maven module (packages hagrid.core / hannover)
 │       ├── src/main/java/hagrid/{core,hannover}/…
 │       ├── src/test/java/hagrid/{core,hannover}/…
-│       ├── input/{common,hannover}/   git-ignored, see hagrid/simulation/input/README.md
+│       ├── input/hannover/   git-ignored, see hagrid/simulation/input/README.md
 │       ├── hagrid-output/
 │       └── hagrid-matsim-output/
 ├── analysis/

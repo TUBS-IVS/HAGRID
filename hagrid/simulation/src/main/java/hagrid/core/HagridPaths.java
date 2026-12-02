@@ -20,7 +20,6 @@ import java.nio.file.Paths;
  * {pipelineRoot}/
  * ├── input/                               All pipeline inputs
  * │   ├── README.md                        Tracked root marker (see detectPipelineRoot)
- * │   ├── common/emissions/                Shared EMEP/EEA emission factors
  * │   └── hannover/                        Per-study-area inputs (StudyArea.folder())
  * │       ├── demand/{runId}/              Demand shapefiles per scenario+date
  * │       ├── geodata/                     Region shapefiles

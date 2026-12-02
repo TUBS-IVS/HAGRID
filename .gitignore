@@ -147,6 +147,8 @@ hagrid/simulation/run_hagrid_sim.bat
 /tools/lausitz/
 /tools/jsprit-cache-proof.*
 /external/libs/
+# IDE output of the freight POM shim (the folder is gone since the cleanup; the rule catches new IDE output)
+/external/freight/bin/
 /hagrid/simulation/src/main/java/hagrid/lausitz/
 /hagrid/simulation/src/test/java/hagrid/lausitz/
 /hagrid/simulation/src/main/java/org/matsim/
