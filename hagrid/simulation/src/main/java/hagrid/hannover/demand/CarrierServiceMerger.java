@@ -312,7 +312,8 @@ public class CarrierServiceMerger implements Runnable {
                 // by jsprit). segCap = min(demandBorder, minVehicleCapacity): at high capacities this
                 // equals demandBorder -> one segment -> behaviour unchanged; at low capacities the
                 // group is broken into ceil(total/segCap) sub-stops. See splitMergeGroup.
-                final int segCap = Math.min(demandBorder, hagridConfig.getMinVehicleCapacity());
+                String operator = (String) carrier.getAttributes().getAttribute("provider");
+                final int segCap = Math.min(demandBorder, hagridConfig.getMinVehicleCapacity(operator));
                 List<MergeSegment> segments = splitMergeGroup(totalCapacity, segCap, finalDuration, b2b, b2c);
 
                 String mergedMetaJson = null;

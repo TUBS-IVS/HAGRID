@@ -76,6 +76,11 @@ public class HAGRIDSimulationModule extends AbstractModule {
 
 
 		Carriers carriers = CarriersUtils.getCarriers(scenario);
+		var timing = new WhiteLabelTiming(carriers);
+		if (timing.isActive()) {
+			addEventHandlerBinding().toInstance(timing);
+			addControlerListenerBinding().toInstance(timing);
+		}
 
 		final CarrierScoreStats scores = new CarrierScoreStats(carriers,
 				config.controller().getOutputDirectory() + "/carrier_scores", true);

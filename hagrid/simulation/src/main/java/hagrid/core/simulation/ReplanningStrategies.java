@@ -2,6 +2,7 @@ package hagrid.core.simulation;
 
 import com.google.inject.Inject;
 import com.google.inject.Provider;
+import hagrid.core.WhiteLabelStage;
 import hagrid.core.routing.VRPTransportCostsFactory;
 import org.matsim.api.core.v01.Scenario;
 import org.matsim.api.core.v01.TransportMode;
@@ -153,6 +154,9 @@ public class ReplanningStrategies implements Provider<CarrierStrategyManager> {
 	 */
 	private void addBestPlanStrategy(CarrierStrategyManager carrierStrategyManager) {
 		carrierStrategyManager.addStrategy(new GenericPlanStrategyImpl<>(new BestPlanSelector<>()), null, 1.0);
+		// Random departures and distance-based rerouting can both invalidate the scheduled supply shifts.
+		carrierStrategyManager.addStrategy(new GenericPlanStrategyImpl<>(new BestPlanSelector<>()),
+				WhiteLabelStage.SUPPLY_SUBPOPULATION, 1.0);
 	}
 
 	/**

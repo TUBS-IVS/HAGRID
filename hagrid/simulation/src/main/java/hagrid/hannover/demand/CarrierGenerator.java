@@ -4,6 +4,7 @@ import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
+import hagrid.core.WhiteLabelStage;
 import hagrid.hannover.pipeline.CarrierMergeLog;
 import hagrid.core.util.GeoUtils;
 import hagrid.core.util.Delivery;
@@ -121,7 +122,7 @@ public class CarrierGenerator implements Runnable {
                                         maxServicesPerCarrier);
 
                         // Validate the generated carriers and supply demand
-                        validateCarriers(carriers);
+                        validateCarriers(carriers, deliveries);
                         validateSupplyDemand(carriers, hubList);
 
                         // Check and log attributes of all carriers
@@ -141,7 +142,7 @@ public class CarrierGenerator implements Runnable {
                         
 
                 } catch (Exception e) {
-                        LOGGER.error("Error generating carriers", e);
+                        throw new IllegalStateException("Cannot generate delivery carriers", e);
                 }
         }
 
@@ -197,15 +198,24 @@ public class CarrierGenerator implements Runnable {
                         try {
                                 addCarrierServicesToCarriers(carrier, carrierDeliveries, subNetwork,
                                                 adjustedDeliveryRates);
-                                addCarrierVehiclesToCarrier(carrier, hubList);
+                                if (!hagridConfig.isWhiteLabel()) {
+                                        addCarrierVehiclesToCarrier(carrier, hubList);
+                                }
                         } catch (ServiceCreationException e) {
-                                LOGGER.error(carrierID + ": Error creating carrier services", e);
+                                throw new IllegalStateException("Cannot create services for " + carrierID, e);
                         }
 
                         return carrier;
                 }).forEach(carriers::addCarrier);
 
                 logAndValidateInsufficientCarrier(carriers, mergeThreshold, maxServiceSize);
+                if (hagridConfig.isWhiteLabel()) {
+                        // Reserve pooled depot capacity for the final routes, after small carriers have moved.
+                        carriers.getCarriers().values().forEach(carrier -> addCarrierVehiclesToCarrier(carrier, hubList));
+                }
+                carriers.getCarriers().values().forEach(carrier -> carrier.getAttributes().putAttribute(
+                                "numberOfParcels", carrier.getServices().values().stream()
+                                                .mapToInt(CarrierService::getCapacityDemand).sum()));
 
                 LOGGER.info("Carriers generated: {}", carriers.getCarriers().size());
 
@@ -421,7 +431,7 @@ public class CarrierGenerator implements Runnable {
                                 .map(Carrier::getId)
                                 .collect(Collectors.toList());
 
-                if (!insufficientServiceCarrierIds.isEmpty()) {
+                if (!insufficientServiceCarrierIds.isEmpty() && !hagridConfig.isWhiteLabel()) {
                         throw new RuntimeException("There are carriers with parcel demand below mergeThreshold ("
                                         + mergeThreshold + "). IDs: "
                                         + insufficientServiceCarrierIds);
@@ -882,7 +892,7 @@ public class CarrierGenerator implements Runnable {
 
                         final int amount = carrierDelivery.getAmount();
                         // Use minimum vehicle capacity for splitting to ensure each segment fits
-                        final int minVehicleCap = hagridConfig.getMinVehicleCapacity();
+                        final int minVehicleCap = hagridConfig.getMinVehicleCapacity(provider);
                         final int numberOfServices = (int) Math.ceil((double) amount / minVehicleCap);
                         final int cap = minVehicleCap;
                         final List<Double> weights = new ArrayList<>(carrierDelivery.getIndividualWeights());
@@ -1106,6 +1116,11 @@ public class CarrierGenerator implements Runnable {
                 String provider = providerAttribute == null ? "default"
                                 : providerAttribute.toString().toLowerCase(Locale.ROOT);
 
+                int readyAt = 0;
+                if ("wl".equals(provider) && !hagridConfig.whiteLabel().transshipmentHub().isEmpty()) {
+                        WhiteLabelStage.DELIVERY.mark(carrier);
+                        readyAt = WhiteLabelStage.DELIVERY.start();
+                }
                 int start = hagridConfig.getDeliveryStartTime(provider);
                 int end = hagridConfig.getDeliveryEndTime(provider);
                 int maxRouteDuration = hagridConfig.getMaxRouteDuration();
@@ -1120,7 +1135,7 @@ public class CarrierGenerator implements Runnable {
                                         CarrierVehicle vehicle = carrierVehicleFactory.createCEPVehicle(
                                                         closestHub.getLink(),
                                                         closestHub.getId().toString(), startTime, maxRouteDuration,
-                                                        sizeAlias);
+                                                        sizeAlias, readyAt);
                                         CarriersUtils.addCarrierVehicle(carrier, vehicle);
                                 }
                         }
@@ -1130,7 +1145,7 @@ public class CarrierGenerator implements Runnable {
                                         CarrierVehicle vehicle = carrierVehicleFactory.createCEPVehicle(
                                                         closestHub.getLink(),
                                                         closestHub.getId().toString(), startTime, maxRouteDuration,
-                                                        sizeAlias);
+                                                        sizeAlias, readyAt);
                                         CarriersUtils.addCarrierVehicle(carrier, vehicle);
                                 }
                         }
@@ -1171,7 +1186,7 @@ public class CarrierGenerator implements Runnable {
                                                         .createPoint(new Coordinate(serviceCoord.getX(),
                                                                         serviceCoord.getY()));
                                         return hubList.values().stream()
-                                                        .filter(hub -> hub.getProvider().contains(provider)
+                                                        .filter(hub -> hub.serves(provider)
                                                                         && hub.hasCapacity(numberOfParcels))
                                                         .map(hub -> new Object[] { hub, servicePoint, hub.getCoord() });
                                 })
@@ -1202,7 +1217,7 @@ public class CarrierGenerator implements Runnable {
          *
          * @param carriers The carriers to be validated.
          */
-        private void validateCarriers(final Carriers carriers) {
+        private void validateCarriers(final Carriers carriers, Map<String, ArrayList<Delivery>> deliveries) {
 
                 LOGGER.info("Validating carrier missed deliveries...");
 
@@ -1259,11 +1274,16 @@ public class CarrierGenerator implements Runnable {
                                                         summary.getTotalParcels(), totalParcels));
                 }
 
-                if (totalB2BServices != summary.getTotalB2BDeliveries() + correctionFactor) {
+                // A split of a private shipment must not change the expected B2B service count.
+                int b2bSplits = deliveries.values().stream().flatMap(List::stream)
+                                .filter(d -> d.getParcelType() == ParcelType.B2B)
+                                .mapToInt(d -> (d.getAmount() - 1) / hagridConfig.getMinVehicleCapacity(d.getProvider()))
+                                .sum();
+                if (totalB2BServices != summary.getTotalB2BDeliveries() + b2bSplits) {
                         validationErrors.append(
                                         String.format("Validation failed: Total B2B deliveries do not match. Expected %d, but got %d.%n",
                                                         summary.getTotalB2BDeliveries(),
-                                                        totalB2BServices - correctionFactor));
+                                                        totalB2BServices - b2bSplits));
                 }
 
                 if (totalB2BParcels != summary.getTotalB2BParcels()) {
@@ -1427,7 +1447,7 @@ public class CarrierGenerator implements Runnable {
                         LOGGER.info(String.format("Total deliveries match: %d.", totalServices - correctionFactor));
                         LOGGER.info(String.format("Total parcels match: %d.", totalParcels));
                         LOGGER.info(String.format("Total B2B deliveries match: %d.",
-                                        totalB2BServices - correctionFactor));
+                                        totalB2BServices - b2bSplits));
                         LOGGER.info(String.format("Total B2B parcels match: %d.", totalB2BParcels));
                 }
 

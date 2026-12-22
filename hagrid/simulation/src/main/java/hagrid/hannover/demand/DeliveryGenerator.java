@@ -86,7 +86,7 @@ public class DeliveryGenerator implements Runnable {
                                 LOGGER.info("Parcel generation completed.");
 
                         } catch (Exception e) {
-                                LOGGER.error("Error generating parcels", e);
+                        throw new IllegalStateException("Cannot generate parcel deliveries", e);
                         }
                 }
 
@@ -172,127 +172,36 @@ public class DeliveryGenerator implements Runnable {
 
         // Helper to build provider-specific attribute names with DBF truncation to 10
         // chars
-        private static String truncatedAttrName(String providerLowercase, String suffix) {
-                String name = providerLowercase + "_" + suffix;
-                return name.length() > 10 ? name.substring(0, 10) : name;
+        private long calculateExpectedParcelsFromFeatures(Map<String, List<SimpleFeature>> demand) {
+                long expected = 0;
+                for (var entry : demand.entrySet()) {
+                        String operator = entry.getKey().split("_")[0];
+                        for (var feature : entry.getValue()) {
+                                expected += ParcelCounts.read(feature, operator, hagridConfig.whiteLabel()).total();
+                        }
+                }
+                return expected;
         }
 
-        /**
-         * /**
-         * Calculates the expected total number of parcels from grouped carrier demand
-         * features.
-         * Only evaluates the carrier relevant for each group (based on the map key).
-         * 
-         * Each feature may contain total demand in <carrier>_tag and b2b in
-         * <carrier>_type.
-         * b2c is derived as (tag - type), and total = b2b + b2c.
-         *
-         * @param carrierDemand Map where key = "carrier_plz" (e.g., "dhl_30159") and
-         *                      value = features
-         * @return Total expected parcel count
-         */
-        private long calculateExpectedParcelsFromFeatures(Map<String, List<SimpleFeature>> carrierDemand) {
-                return carrierDemand.entrySet().stream()
-                                .mapToLong(entry -> {
-                                        String key = entry.getKey(); // e.g. "dhl_30159"
-                                        String[] parts = key.split("_");
-                                        if (parts.length < 2) {
-                                                throw new IllegalArgumentException(
-                                                                "Invalid carrier key format: " + key);
-                                        }
-
-                                        String provider = parts[0].toLowerCase();
-
-                                        // Build attribute names with truncation identical to
-                                        // convertDemandFromShapeToParcels
-                                        final String tagAttr = truncatedAttrName(provider, "tag");
-                                        final String typeAttr = truncatedAttrName(provider, "type");
-
-                                        return entry.getValue().stream()
-                                                        .mapToLong(feature -> {
-                                                                long b2c = getLongAttribute(feature, tagAttr);
-                                                                long b2b = getLongAttribute(feature, typeAttr);
-                                                                return b2b + b2c; // equals total if inputs are
-                                                                                  // consistent
-                                                        })
-                                                        .sum();
-                                })
-                                .sum();
-        }
-
-        /**
-         * Converts the carrier demand from SimpleFeature to Delivery objects.
-         *
-         * For each SimpleFeature, this method creates:
-         * - A B2B delivery if the provider_type attribute > 0
-         * - A B2C delivery if (provider_tag - provider_type) > 0
-         *
-         * The input key format is expected to be: "provider_plz" (e.g. "dhl_30159")
-         *
-         * @param carrierDemand Map where the key is "provider_plz", and the value is a
-         *                      list of SimpleFeatures
-         * @return Map with the same keys, each containing a list of generated Delivery
-         *         objects.
-         */
-        private Map<String, ArrayList<Delivery>> convertDemandFromShapeToParcels(
+        Map<String, ArrayList<Delivery>> convertDemandFromShapeToParcels(
                         Map<String, List<SimpleFeature>> carrierDemand) {
-
-                return carrierDemand.entrySet().stream()
-                                .collect(Collectors.toMap(
-                                                Map.Entry::getKey, // keep key "provider_plz"
-                                                entry -> {
-                                                        String[] keyParts = entry.getKey().split("_");
-                                                        if (keyParts.length < 2) {
-                                                                throw new IllegalArgumentException(
-                                                                                "Invalid carrier key format: "
-                                                                                                + entry.getKey());
-                                                        }
-
-                                                        String provider = keyParts[0].toLowerCase(); // e.g. "dhl"
-                                                        return entry.getValue().stream()
-                                                                        .flatMap(feature -> {
-                                                                                List<Delivery> deliveries = new ArrayList<>();
-
-                                                                                // Handle shapefile truncation: limit to
-                                                                                // 10 chars max
-                                                                                String tagAttr = (provider + "_tag");
-                                                                                String typeAttr = (provider + "_type");
-                                                                                if (tagAttr.length() > 10)
-                                                                                        tagAttr = tagAttr.substring(0,
-                                                                                                        10);
-                                                                                if (typeAttr.length() > 10)
-                                                                                        typeAttr = typeAttr.substring(0,
-                                                                                                        10);
-                                                                                long b2c = getLongAttribute(feature,
-                                                                                                tagAttr);
-                                                                                long b2b = getLongAttribute(feature,
-                                                                                                typeAttr);
-
-                                                                                // Create B2B delivery
-                                                                                if (b2b > 0) {
-                                                                                        deliveries.add(createDelivery(
-                                                                                                        feature,
-                                                                                                        provider,
-                                                                                                        deliveryModeOf(feature.getAttribute("stop_type")),
-                                                                                                        ParcelType.B2B,
-                                                                                                        b2b));
-                                                                                }
-
-                                                                                // Create B2C delivery
-                                                                                if (b2c > 0) {
-                                                                                        deliveries.add(createDelivery(
-                                                                                                        feature,
-                                                                                                        provider,
-                                                                                                        deliveryModeOf(feature.getAttribute("stop_type")),
-                                                                                                        ParcelType.B2C,
-                                                                                                        b2c));
-                                                                                }
-
-                                                                                return deliveries.stream();
-                                                                        })
-                                                                        .collect(Collectors
-                                                                                        .toCollection(ArrayList::new));
-                                                }));
+                Map<String, ArrayList<Delivery>> result = new HashMap<>();
+                for (var entry : carrierDemand.entrySet()) {
+                        String provider = entry.getKey().split("_")[0];
+                        var deliveries = new ArrayList<Delivery>();
+                        for (var feature : entry.getValue()) {
+                                var counts = ParcelCounts.read(feature, provider, hagridConfig.whiteLabel());
+                                DeliveryMode mode = deliveryModeOf(feature.getAttribute("stop_type"));
+                                if (counts.b2b() > 0) {
+                                        deliveries.add(createDelivery(feature, provider, mode, ParcelType.B2B, counts.b2b()));
+                                }
+                                if (counts.b2c() > 0) {
+                                        deliveries.add(createDelivery(feature, provider, mode, ParcelType.B2C, counts.b2c()));
+                                }
+                        }
+                        result.put(entry.getKey(), deliveries);
+                }
+                return result;
         }
 
         /**
@@ -312,42 +221,6 @@ public class DeliveryGenerator implements Runnable {
         }
 
         /**
-         * Safely retrieves a numeric attribute value from a given feature and converts
-         * it to a long.
-         *
-         * This method is designed to work with shapefile features that may contain
-         * optional or
-         * missing attributes. It ensures robust parsing of attribute values,
-         * particularly for
-         * numeric fields such as delivery demand counts.
-         *
-         * - If the attribute is found and is a valid Number (e.g., Integer, Double),
-         * its long value is returned.
-         * - If the attribute is missing, null, or not a Number, a fallback value of 0L
-         * is returned.
-         *
-         * Example usage in delivery conversion:
-         * - "dhl_tag" → total parcels
-         * - "dhl_type" → business deliveries (B2B)
-         *
-         * @param feature  The SimpleFeature object from the shapefile.
-         * @param attrName The name of the attribute to retrieve (e.g., "dhl_tag",
-         *                 "amazon_type").
-         * @return The long value of the attribute, or 0L if it is missing or invalid.
-         */
-        private long getLongAttribute(SimpleFeature feature, String attrName) {
-                Object value = feature.getAttribute(attrName);
-
-                // Check if the attribute exists and is numeric
-                if (value instanceof Number) {
-                        return ((Number) value).longValue(); // Convert to long
-                }
-
-                // Return 0L for missing or non-numeric attributes
-                return 0L;
-        }
-
-        /**
          * Creates a Delivery object from a SimpleFeature.
          *
          * @param feature         SimpleFeature object.
@@ -362,10 +235,10 @@ public class DeliveryGenerator implements Runnable {
                 Point point = ((Point) feature.getAttribute(0)).getCentroid();
                 Coord coord = new Coord(point.getX(), point.getY());
 
-                String deliveryPointId = String.valueOf((Long) feature.getAttribute("id"));
+                String deliveryPointId = String.valueOf(feature.getAttribute("id"));
                 String postalCode = (String) feature.getAttribute("postal_cod");
 
-                Long amount = numberOfParcels;
+                int amount = Math.toIntExact(numberOfParcels);
 
                 boolean isB2B = Delivery.ParcelType.B2B.equals(parcelType);
 
@@ -376,10 +249,10 @@ public class DeliveryGenerator implements Runnable {
                 }
 
                 return Delivery.builder()
-                                .id(deliveryPointId + "_" + deliveryPointId)
+                                .id(deliveryPointId + "_" + provider + "_" + parcelType)
                                 .coordinate(coord)
                                 .provider(provider)
-                                .amount(amount.intValue())
+                                .amount(amount)
                                 .parcelType(parcelType)
                                 .postalCode(postalCode)
                                 .individualWeights(individualWeights)
@@ -402,7 +275,7 @@ public class DeliveryGenerator implements Runnable {
                                 .forEach(hub -> {
                                         Integer plz = (Integer) hub.getAttributes().getAttribute("plz");
                                         List<String> possibleDeliveryKeys = findPossibleDeliveryKeys(deliveries, plz,
-                                                        hagridConfig.isWhiteLabel());
+                                                        hagridConfig.whiteLabel().providers().contains("dhl"));
 
                                         String closestDeliveryKey = getDeliveryKey(deliveries, hub,
                                                         possibleDeliveryKeys);
@@ -439,7 +312,7 @@ public class DeliveryGenerator implements Runnable {
                                 // representation of hub's ID
                                 .coordinate(hub.getCoord()) // Set the coordinates of the delivery point using the hub's
                                                             // coordinates
-                                .provider("dhl") // Assume the provider is DHL for parcel lockers
+                                .provider(hagridConfig.whiteLabel().operator("dhl"))
                                 .amount(parcelLockerDemand) // Set the number of parcels as per the configuration
                                 .parcelType(Delivery.ParcelType.B2C) // Assume parcel locker deliveries are
                                                                      // Business-to-Consumer (B2C)
@@ -502,9 +375,6 @@ public class DeliveryGenerator implements Runnable {
          * @param plz          Postal code to match
          * @param isWhiteLabel Whether white-label mode is active
          * @return List of candidate keys (may be empty if provider has no deliveries)
-         *
-         *         TODO: White-label logic currently only switches prefix (wl_ vs dhl_).
-         *         Extend if WL pooling rules change.
          */
         private static List<String> findPossibleDeliveryKeys(Map<String, ArrayList<Delivery>> deliveries,
                         Integer plz,

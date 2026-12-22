@@ -222,6 +222,7 @@ public final class ScenarioRunner {
 		
 		// Basic scenario settings
 		hagridConfig.setConcept(concept);
+		hagridConfig.setWhiteLabel(scenarioConfig.getWhiteLabel(concept));
 		hagridConfig.setTag(scenarioConfig.getTag());
 		hagridConfig.setSimulationDate(date);
 		hagridConfig.setFilterRegionsAsString(scenarioConfig.getFilterRegions());

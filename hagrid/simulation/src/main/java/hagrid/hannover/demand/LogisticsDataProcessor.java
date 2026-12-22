@@ -73,16 +73,23 @@ public class LogisticsDataProcessor implements Runnable {
 
             // Read parcel locker data from file
             LOGGER.info("Reading parcel locker data from file: {}", hagridConfig.getParcelLockerDataPath());
-            Map<Id<Hub>, Hub> parcelLockerList = readDataFromFile(hagridConfig.getParcelLockerDataPath(),
-                    DataType.PARCEL_LOCKER);
+            Map<Id<Hub>, Hub> parcelLockerList = new HashMap<>();
+            if (hagridConfig.isFixedParcelLockerDemand() || new File(hagridConfig.getParcelLockerDataPath()).isFile()) {
+                parcelLockerList = readDataFromFile(hagridConfig.getParcelLockerDataPath(), DataType.PARCEL_LOCKER);
+            } else {
+                LOGGER.info("Using pickup points from demand stop_type without the optional locker inventory.");
+            }
 
             // Read shipping point data from files in the folder
             LOGGER.info("Reading shipping point data from folder: {}", hagridConfig.getShippingPointDataPath());
             Map<Id<Hub>, Hub> shippingPointList = new HashMap<>();
             for (String provider : hagridConfig.getLocationProviders()) {
-                shippingPointList.putAll(
-                        readDataFromFile(hagridConfig.getShippingPointDataPath() + provider + "_paketnet_list.csv",
-                                DataType.SHIPPING_POINT));
+                String path = hagridConfig.getShippingPointDataPath() + provider + "_paketnet_list.csv";
+                if (new File(path).isFile()) {
+                    shippingPointList.putAll(readDataFromFile(path, DataType.SHIPPING_POINT));
+                } else {
+                    LOGGER.info("No optional shipping point inventory at {}", path);
+                }
             }
 
             // Store data in scenario
@@ -107,7 +114,7 @@ public class LogisticsDataProcessor implements Runnable {
 
             LOGGER.info("Logistics data processing completed.");
         } catch (Exception e) {
-            LOGGER.error("Error reading logistics data", e);
+            throw new IllegalStateException("Cannot load logistics data", e);
         }
     }
 
@@ -163,10 +170,8 @@ public class LogisticsDataProcessor implements Runnable {
         switch (dataType) {
             case HUB:
                 // Parsing hub data
-                company = dataSplit[2].toLowerCase();
-                if (hagridConfig.isWhiteLabel()) {
-                    company = "wl";
-                }
+                String owner = dataSplit[2].trim().toLowerCase(java.util.Locale.ROOT);
+                company = hagridConfig.whiteLabel().operator(owner);
                 String idAsString = dataSplit[2] + "_" + dataSplit[7];
 
                 id = Id.create(cleanId(idAsString), Hub.class);
@@ -183,12 +188,10 @@ public class LogisticsDataProcessor implements Runnable {
                 hub.getAttributes().putAttribute("ZIP Code", Integer.valueOf(dataSplit[6]));
                 hub.getAttributes().putAttribute("Location", dataSplit[7]);
 
-                if (hagridConfig.isWhiteLabel()) {
-                    if ((idAsString.contains("dp")) || (idAsString.contains("dummy"))) {
-                        hub.setCapacityLimit(hagridConfig.getHubLimitPost());
-                    } else if (company.contains("dhl") || company.contains("wl")) {
-                        hub.setCapacityLimit(hagridConfig.getHubLimitDHL());
-                    }
+                if ("wl".equals(company)) {
+                    hub.getAttributes().putAttribute("originalProvider", owner);
+                    hub.setCapacityLimit("dp/dhl".equals(owner)
+                            ? hagridConfig.getHubLimitPost() : hagridConfig.getHubLimitDHL());
                 }
                 break;
 

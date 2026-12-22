@@ -103,5 +103,8 @@ public final class HAGRID {
 		LOGGER.info("  Successful: {}  |  Failed: {}", successful, failed);
 		LOGGER.info("================================================================");
 		LOGGER.info("");
+		if (failed > 0) {
+			throw new IllegalStateException(failed + " scenario(s) failed. Check the pipeline logs.");
+		}
 	}
 }

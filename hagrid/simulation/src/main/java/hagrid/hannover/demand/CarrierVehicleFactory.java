@@ -1,5 +1,6 @@
 package hagrid.hannover.demand;
 
+import hagrid.core.WhiteLabelStage;
 import java.util.Collections;
 import java.util.Random;
 import java.util.Set;
@@ -43,7 +44,6 @@ public class CarrierVehicleFactory {
      *
      * @param homeId           The ID of the home link.
      * @param depot            The depot identifier.
-     * @param vehicleTypes     The types of vehicles available for assignment.
      * @param startTime        The start time for the vehicle in hours.
      * @param maxRouteDuration The maximum route duration in seconds.
      * @param size             The size of the vehicle ("l" or "m").
@@ -52,6 +52,11 @@ public class CarrierVehicleFactory {
      */
     public CarrierVehicle createCEPVehicle(Id<Link> homeId, String depot,
             int startTime, int maxRouteDuration, String size) {
+        return createCEPVehicle(homeId, depot, startTime, maxRouteDuration, size, 0);
+    }
+
+    CarrierVehicle createCEPVehicle(Id<Link> homeId, String depot, int startTime,
+            int maxRouteDuration, String size, int readyAt) {
         String suffix = String.valueOf(startTime);
 
         // Determine vehicle type based on size
@@ -66,7 +71,7 @@ public class CarrierVehicleFactory {
 
         // Apply time shift based on size
         double timeShift = getTimeShift(size);
-        double timeWithShift = calculateTimeWithShift(startTime, timeShift);
+        double timeWithShift = Math.max(readyAt, calculateTimeWithShift(startTime, timeShift));
         vBuilder.setEarliestStart(timeWithShift);
 
         // Calculate end time with max route duration and 1-hour buffer
@@ -81,12 +86,21 @@ public class CarrierVehicleFactory {
      *
      * @param carrierId    The ID of the carrier.
      * @param homeId       The ID of the home link.
-     * @param vehicleTypes The types of vehicles available for assignment.
      * @param early        Whether the vehicle is an early shift vehicle.
      * @return The created CarrierVehicle instance.
      */
     public CarrierVehicle createSupplyVehicle(String carrierId, Id<Link> homeId,
             boolean early) {
+        var window = early ? WhiteLabelStage.TRANSFER : WhiteLabelStage.INBOUND;
+        int start = (int) (window.start() + getTimeShift(early ? "supply_early" : "supply_late"));
+        return supplyVehicle(carrierId, homeId, early, start, window.end());
+    }
+
+    CarrierVehicle createSupplyVehicle(String carrierId, Id<Link> homeId, WhiteLabelStage stage) {
+        return supplyVehicle(carrierId, homeId, stage == WhiteLabelStage.TRANSFER, stage.start(), stage.end());
+    }
+
+    private CarrierVehicle supplyVehicle(String carrierId, Id<Link> homeId, boolean early, int start, int end) {
         // Generate a unique vehicle ID by appending "early" or "late"
         String vehicleIdSuffix = early ? "early" : "late";
         vehicleIdSuffix = "supply_" + vehicleIdSuffix;
@@ -102,10 +116,8 @@ public class CarrierVehicleFactory {
         // Create the vehicle builder
         CarrierVehicle.Builder vBuilder = CarrierVehicle.Builder.newInstance(vehicleId, homeId, vehicleType);
 
-        double timeShift = getTimeShift(early ? "supply_early" : "supply_late");
-        int start = (int) ((early ? 6 * 60 * 60 : 20 * 60 * 60) + timeShift);
         vBuilder.setEarliestStart(start);
-        vBuilder.setLatestEnd(early ? 27900 : 24 * 3600);
+        vBuilder.setLatestEnd(end);
 
         return vBuilder.build();
     }

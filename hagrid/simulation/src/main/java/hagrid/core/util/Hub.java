@@ -117,6 +117,10 @@ public class Hub implements Attributable {
     }
 
     // Getter for the company associated with the hub
+    public boolean serves(String operator) {
+        return provider.equals(operator) || ("dp/dhl".equals(provider) && "dhl".equals(operator));
+    }
+
     public String getProvider() {
         return provider;
     }
@@ -175,7 +179,7 @@ public class Hub implements Attributable {
 
     // Checks if the hub has capacity for a specified number of parcels
     public boolean hasCapacity(int numberOfParcels) {
-        return this.hasCapacity && (this.assignedSupplyDemand + numberOfParcels) < this.capacityLimit;
+        return this.hasCapacity && numberOfParcels <= this.capacityLimit - this.assignedSupplyDemand;
     }
 
     // Setter for the capacity limit of the hub

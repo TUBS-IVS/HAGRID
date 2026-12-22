@@ -10,7 +10,10 @@ import org.apache.logging.log4j.Logger;
  
 import org.matsim.api.core.v01.Scenario;
 import org.matsim.api.core.v01.network.Network;
+import org.matsim.core.router.DijkstraFactory;
+import org.matsim.core.router.costcalculators.OnlyTimeDependentTravelDisutility;
 import org.matsim.core.router.speedy.SpeedyALTFactory;
+import org.matsim.core.router.util.LeastCostPathCalculator;
  
 import org.matsim.freight.carriers.CarrierPlanWriter;
 import org.matsim.freight.carriers.CarrierVehicleTypes;
@@ -116,6 +119,35 @@ public class CarrierRouter implements Runnable {
                     synchronized (factory) {
                         return factory.createPathCalculator(net, disutility, travelTime);
                     }
+                })
+                .build();
+    }
+
+    /** Choose the fastest road path for the short morning shift, retaining the fleet's monetary costs. */
+    static NetworkBasedTransportCosts createTransferCosts(Network network, CarrierVehicleTypes types) {
+        return NetworkBasedTransportCosts.Builder.newInstance(network, types.getVehicleTypes().values())
+                .setTimeSliceWidth(1800)
+                .setTravelTime((link, time, person, vehicle) -> {
+                    double speed = Math.min(link.getFreespeed(time), vehicle.getType().getMaximumVelocity());
+                    // QSim advances vehicles in one-second steps.
+                    return Math.floor(link.getLength() / speed) + 1;
+                })
+                .setThreadSafeLeastCostPathCalculatorFactory((net, disutility, travelTime) -> {
+                    var fastest = new DijkstraFactory().createPathCalculator(net,
+                            new OnlyTimeDependentTravelDisutility(travelTime), travelTime);
+                    return (from, to, start, person, vehicle) -> {
+                        var path = fastest.calcLeastCostPath(from, to, start, person, vehicle);
+                        if (path == null) {
+                            return null;
+                        }
+                        double cost = 0;
+                        double time = start;
+                        for (var link : path.links) {
+                            cost += disutility.getLinkTravelDisutility(link, time, person, vehicle);
+                            time += travelTime.getLinkTravelTime(link, time, person, vehicle);
+                        }
+                        return new LeastCostPathCalculator.Path(path.nodes, path.links, path.travelTime, cost);
+                    };
                 })
                 .build();
     }

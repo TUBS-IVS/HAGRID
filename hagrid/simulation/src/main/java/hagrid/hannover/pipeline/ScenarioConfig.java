@@ -18,6 +18,7 @@
 
 package hagrid.hannover.pipeline;
 
+import hagrid.core.WhiteLabelConfig;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -61,6 +62,7 @@ public final class ScenarioConfig {
 
 	// Core scenario settings
 	private final List<String> concepts;
+	private final WhiteLabelConfig whiteLabel;
 	private final List<LocalDate> dates;
 	private final String tag;
 	private final String filterRegions;
@@ -79,7 +81,10 @@ public final class ScenarioConfig {
 	private final int deliveryTimeWindowEndHour;
 
 	private ScenarioConfig(Builder builder) {
-		this.concepts = Collections.unmodifiableList(new ArrayList<>(builder.concepts));
+		this.concepts = List.copyOf(builder.concepts);
+		this.whiteLabel = concepts.contains("white_label")
+				? new WhiteLabelConfig(builder.whiteLabel.providers(), builder.transshipmentHub, builder.costPerParcel)
+				: WhiteLabelConfig.OFF;
 		this.dates = Collections.unmodifiableList(new ArrayList<>(builder.dates));
 		this.tag = builder.tag;
 		this.filterRegions = builder.filterRegions;
@@ -108,6 +113,10 @@ public final class ScenarioConfig {
 	 */
 	public List<String> getConcepts() {
 		return concepts;
+	}
+
+	public WhiteLabelConfig getWhiteLabel(String concept) {
+		return "white_label".equalsIgnoreCase(concept) ? whiteLabel : WhiteLabelConfig.OFF;
 	}
 
 	/**
@@ -530,6 +539,10 @@ public final class ScenarioConfig {
 
 		// Core settings
 		private final List<String> concepts = new ArrayList<>();
+		private WhiteLabelConfig whiteLabel = WhiteLabelConfig.ALL;
+		private String transshipmentHub = "";
+		private double costPerParcel;
+
 		private final List<LocalDate> dates = new ArrayList<>();
 		private String tag = "";
 		private String filterRegions = "Hannover";
@@ -554,6 +567,27 @@ public final class ScenarioConfig {
 		// Delivery time window (real TW for scoring penalties)
 		private int deliveryTimeWindowStartHour = 8;
 		private int deliveryTimeWindowEndHour = 20;
+
+		/** Select basecase or White Label. Omitting provider names pools all seven providers. */
+		public Builder whiteLabel(boolean enabled, String... providers) {
+			whiteLabel = enabled ? WhiteLabelConfig.selected(providers) : WhiteLabelConfig.OFF;
+			return concepts(enabled ? "white_label" : "basecase");
+		}
+
+		/** Route the pooled inbound volume through this existing member depot. */
+		public Builder transshipmentHub(String hubId) {
+			transshipmentHub = Objects.requireNonNull(hubId, "hubId").trim();
+			if (transshipmentHub.isEmpty()) {
+				throw new IllegalArgumentException("A transshipment hub ID is required");
+			}
+			return this;
+		}
+
+		/** Accounting cost in EUR, applied once per inbound White Label parcel. */
+		public Builder transshipmentCostPerParcel(double euros) {
+			costPerParcel = euros;
+			return this;
+		}
 
 		private Builder() {
 			// Set defaults
@@ -941,6 +975,13 @@ public final class ScenarioConfig {
 		}
 
 		private void validate() {
+			if (concepts.contains("white_label") && !whiteLabel.enabled()) {
+				throw new IllegalArgumentException("Conflicting White Label concept and disabled switch");
+			}
+			if (whiteLabel.enabled() && !concepts.contains("white_label")
+					&& (!transshipmentHub.isEmpty() || costPerParcel != 0)) {
+				throw new IllegalArgumentException("Transshipment requires White Label");
+			}
 			if (concepts.isEmpty()) {
 				throw new IllegalStateException("No concepts configured");
 			}

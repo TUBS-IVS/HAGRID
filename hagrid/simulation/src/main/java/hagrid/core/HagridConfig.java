@@ -3,6 +3,8 @@ package hagrid.core;
 import hagrid.core.util.StudyArea;
 import org.matsim.freight.carriers.TimeWindow;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -34,6 +36,7 @@ public class HagridConfig {
     // =========================================================================
     
     private Scenario scenario = Scenario.BASECASE;
+    private WhiteLabelConfig whiteLabel = WhiteLabelConfig.OFF;
     private LocalDate simulationDate;
     private String tag = "";
     private String runId;
@@ -133,12 +136,23 @@ public class HagridConfig {
         inputPaths.setShippingPoints(hagridPaths.shippingPointsDir());
         inputPaths.setParcelLockers(hagridPaths.parcelLockersFile());
         if (simulationDate != null) {
-            // Demand uses baseRunId (shared per concept+date, tag doesn't affect it)
-            String baseRunId = scenario.name() + "_" + simulationDate.format(DateTimeFormatter.ofPattern("ddMMyyyy"));
-            String formattedDate = simulationDate.format(DateTimeFormatter.ISO_LOCAL_DATE);
-            String dayOfWeek = simulationDate.getDayOfWeek().toString().substring(0, 1).toUpperCase() +
-                    simulationDate.getDayOfWeek().toString().substring(1).toLowerCase();
-            inputPaths.setFreightDemand(hagridPaths.demandShapefile(baseRunId, formattedDate, dayOfWeek));
+            String day = simulationDate.format(DateTimeFormatter.ofPattern("ddMMyyyy"));
+            String formattedDate = simulationDate.toString();
+            String dayOfWeek = simulationDate.getDayOfWeek().getDisplayName(
+                    java.time.format.TextStyle.FULL, Locale.ENGLISH);
+            String base = (isWhiteLabel() ? Scenario.BASECASE : scenario).name() + "_" + day;
+            String path = hagridPaths.demandShapefile(base, formattedDate, dayOfWeek);
+            if ((isWhiteLabel() || scenario == Scenario.BASECASE) && !Files.isRegularFile(Path.of(path))) {
+                // Both concepts can consume the same dated Python export, independent of the run tag.
+                String calendar = hagridPaths.demandShapefile("calendar-" + formattedDate, formattedDate, dayOfWeek);
+                String legacy = hagridPaths.demandShapefile("WHITE_LABEL_" + day, formattedDate, dayOfWeek);
+                if (Files.isRegularFile(Path.of(calendar))) {
+                    path = calendar;
+                } else if (isWhiteLabel() && Files.isRegularFile(Path.of(legacy))) {
+                    path = legacy;
+                }
+            }
+            inputPaths.setFreightDemand(path);
         }
     }
 
@@ -188,9 +202,7 @@ public class HagridConfig {
     public static class ProviderConfig {
         
         // Provider lists for data sources
-        private List<String> shapefileProviders = new ArrayList<>(List.of(
-            "dhl_tag", "hermes_tag", "ups_tag", "amazon_tag", "dpd_tag", "gls_tag", "fedex_tag"
-        ));
+        private List<String> shapefileProviders;
         private List<String> locationProviders = new ArrayList<>(List.of(
             "dhl", "dpd", "gls", "hermes", "ups"
         ));
@@ -205,22 +217,22 @@ public class HagridConfig {
 
         void initializeDefaultRates(Scenario scenario) {
             deliveryRates.clear();
-            switch (scenario) {
-                case WHITE_LABEL:
-                    deliveryRates.put("wl", 94);
-                    shapefileProviders = List.of("wl_tag");
-                    break;
-                case BASECASE:
-                default:
-                    deliveryRates.put("dhl", 94);
-                    deliveryRates.put("gls", 91);
-                    deliveryRates.put("hermes", 91);
-                    deliveryRates.put("dpd", 89);
-                    deliveryRates.put("ups", 89);
-                    deliveryRates.put("amazon", 93);
-                    deliveryRates.put("fedex", 89);
-                    break;
+            deliveryRates.put("dhl", 94);
+            deliveryRates.put("gls", 91);
+            deliveryRates.put("hermes", 91);
+            deliveryRates.put("dpd", 89);
+            deliveryRates.put("ups", 89);
+            deliveryRates.put("amazon", 93);
+            deliveryRates.put("fedex", 89);
+            if (scenario == Scenario.WHITE_LABEL) {
+                deliveryRates.put("wl", 94);
             }
+            configureOperators(scenario == Scenario.WHITE_LABEL ? WhiteLabelConfig.ALL : WhiteLabelConfig.OFF);
+        }
+
+        private void configureOperators(WhiteLabelConfig pooling) {
+            shapefileProviders = WhiteLabelConfig.PROVIDERS.stream()
+                    .map(pooling::operator).distinct().map(name -> name + "_tag").toList();
         }
 
         public int getDeliveryRate(String provider) {
@@ -623,7 +635,18 @@ public class HagridConfig {
     
     public void setScenario(Scenario scenario) {
         this.scenario = scenario;
+        whiteLabel = scenario == Scenario.WHITE_LABEL ? WhiteLabelConfig.ALL : WhiteLabelConfig.OFF;
         providers.initializeDefaultRates(scenario);
+    }
+
+    public WhiteLabelConfig whiteLabel() { return whiteLabel; }
+
+    public void setWhiteLabel(WhiteLabelConfig config) {
+        if (config.enabled() != isWhiteLabel()) {
+            throw new IllegalArgumentException("White Label settings conflict with concept " + scenario);
+        }
+        whiteLabel = config;
+        providers.configureOperators(config);
     }
 
     public boolean isWhiteLabel() {
@@ -702,6 +725,12 @@ public class HagridConfig {
      * Get minimum vehicle capacity (for parcel splitting).
      * Convenience method delegating to vehicles().getMinCapacity().
      */
+    public int getMinVehicleCapacity(String provider) {
+        return vehicles.getSizesForProvider(provider).stream()
+                .mapToInt(vehicles::getCapacity)
+                .min().orElseThrow(() -> new IllegalStateException("No vehicles for " + provider));
+    }
+
     public int getMinVehicleCapacity() {
         return vehicles.getMinCapacity();
     }
@@ -871,8 +900,7 @@ public class HagridConfig {
 
     // --- Scenario setters for ScenarioRunner ---
     public void setConcept(String concept) {
-        this.scenario = Scenario.parse(concept);
-        providers.initializeDefaultRates(scenario);
+        setScenario(Scenario.parse(concept));
     }
 
     /**

@@ -1,9 +1,9 @@
 package hagrid.hannover.demand;
 
 import com.google.inject.Inject;
-import com.google.inject.Singleton;
 import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
+import hagrid.core.WhiteLabelStage;
 import hagrid.core.util.Hub;
 import hagrid.core.util.HAGRIDUtils;
 import org.apache.logging.log4j.LogManager;
@@ -20,7 +20,6 @@ import java.util.*;
  * The SupplyCarrierGenerator class is responsible for generating supply
  * carriers based on the previously generated carriers and their services.
  */
-// @Singleton
 public class SupplyCarrierGenerator implements Runnable {
 
     private static final Logger LOGGER = LogManager.getLogger(SupplyCarrierGenerator.class);
@@ -88,7 +87,8 @@ public class SupplyCarrierGenerator implements Runnable {
             Carriers splitSupplyCarriers = splitSupplyCarriers(supplyCarriers);
 
             // Validate generated supply carriers
-            validateSupplyCarriers(supplyCarriers, splitSupplyCarriers, hubs, hagridConfig.isWhiteLabel());
+            validateSupply(supplyCarriers, hubs);
+            validateSupply(splitSupplyCarriers, hubs);
 
 
             new CarrierPlanWriter(supplyCarriers).write(new HannoverPaths(hagridConfig.io()).supplyCarriersUnrouted());
@@ -96,10 +96,11 @@ public class SupplyCarrierGenerator implements Runnable {
 
             new CarrierPlanWriter(splitSupplyCarriers).write(new HannoverPaths(hagridConfig.io()).supplyCarriersSplitUnrouted());
             LOGGER.info("Written: {}", new HannoverPaths(hagridConfig.io()).supplyCarriersSplitUnrouted());
+            scenario.addScenarioElement("supply", splitSupplyCarriers);
             LOGGER.info("Supply carrier generation completed successfully.");
 
         } catch (Exception e) {
-            LOGGER.error("Error generating supply carriers", e);
+            throw new IllegalStateException("Cannot generate supply carriers", e);
         }
     }
 
@@ -112,7 +113,9 @@ public class SupplyCarrierGenerator implements Runnable {
         this.supplyVehCap = hagridConfig.getSupplyVehCap();
         this.durationPerStop = hagridConfig.getSupplyDurationPerStop();
         this.minSupplySplitDemand = hagridConfig.getMinSupplySplitDemand();
-        
+        if (supplyVehCap <= 0) {
+            throw new IllegalArgumentException("Supply vehicle capacity must be positive");
+        }
         // Convert supply link directions from String to Id<Link>
         this.supplyLinkDirections = new HashMap<>();
         this.supplyLinkIds = new ArrayList<>();
@@ -129,17 +132,7 @@ public class SupplyCarrierGenerator implements Runnable {
                 supplyVehCap, durationPerStop, minSupplySplitDemand, supplyLinkDirections.keySet());
     }
 
-    /**
-     * Splits the supply carriers into sub-carriers for each direction (North, East,
-     * South, West). This is determined by the placement of supply vehicles -> thats
-     * why we have to create 4 Carriers for the links -> otherwise matsim will
-     * always choose the clostest vehicle for supply -> a little bit hard coded, but
-     * well... All other Scenarios should copy the baseline to make it comparable
-     * 
-     *
-     * @param supplyCarriers The generated supply carriers.
-     * @return A Carriers object containing the split supply carriers.
-     */
+    /** Only inbound vehicles may start from a regional entry link. */
     private Carriers splitSupplyCarriers(Carriers supplyCarriers) {
 
         LOGGER.info("Split Supply Services in different Starting Points on the Map");
@@ -151,7 +144,7 @@ public class SupplyCarrierGenerator implements Runnable {
         // Iterate over the original supply carriers
         for (Carrier carrier : new ArrayList<>(supplyCarriers.getCarriers().values())) {
             // Skip the carrier "from_dhl_anderten"
-            if (!carrier.getId().toString().contains("from_dhl_anderten")) {
+            if (!isTransfer(carrier)) {
                 
                 int carrierDemand = getNumberOfParcels(carrier);
                 
@@ -181,7 +174,6 @@ public class SupplyCarrierGenerator implements Runnable {
             }
         }
 
-        scenario.addScenarioElement("supply", splitSupplyCarriers);
 
         return splitSupplyCarriers;
     }
@@ -234,7 +226,7 @@ public class SupplyCarrierGenerator implements Runnable {
                     originalCarrier.getAttributes().getAttribute("provider"));
             subCarrier.getAttributes().putAttribute("supplyLink", linkId.toString());
             subCarrier.getAttributes().putAttribute("hubId", originalCarrier.getAttributes().getAttribute("hubId"));
-
+            subCarrier.getAttributes().putAttribute("supplyStage", "inbound");
             // Set up vehicles for the sub-carrier based on the link ID
             setupCarrierSupplyVehicles(subCarrier, linkId);
 
@@ -281,178 +273,90 @@ public class SupplyCarrierGenerator implements Runnable {
         return "south";
     }
 
-    /**
-     * Creates supply carriers based on existing carriers, hubs, and vehicle types.
-     *
-     * @param carriers Existing carriers in the scenario.
-     * @param hubs     Map of hubs to be supplied.
-     * @return Generated supply carriers.
-     */
-    private Carriers createSupplyCarriersAndServices(Carriers carriers, Map<Id<Hub>, Hub> hubs) {
-        Carriers supplyCarriers = new Carriers();
-
-        // Aggregate the parcel demand for each hub
-        for (Carrier existingCarrier : carriers.getCarriers().values()) {
-            Hub correspondingHub = (Hub) existingCarrier.getAttributes().getAttribute("hub");
-            int numberOfParcels = getNumberOfParcels(existingCarrier);
-            correspondingHub.increaseAssignedSupplyDemand(numberOfParcels);
-            LOGGER.debug("Added {} parcels to hub {}", numberOfParcels, correspondingHub.getId());
-        }
-
-        if (hagridConfig.isWhiteLabel()) {
-            // Create supply carriers for white label scenario
-            createWhiteLabelSupplyCarriers(hubs, supplyCarriers);
-        } else {
-            // Create supply carriers for non-white label scenario
-            createNonWhiteLabelSupplyCarriers(hubs, supplyCarriers);
-        }
-
-        return supplyCarriers;
+    private static boolean isTransfer(Carrier carrier) {
+        return "transfer".equals(carrier.getAttributes().getAttribute("supplyStage"));
     }
 
-    /**
-     * Creates supply carriers for the white label scenario.
-     *
-     * @param hubs           Map of hubs to be supplied.
-     * @param supplyCarriers Container for the generated supply carriers.
-     */
-    private void createWhiteLabelSupplyCarriers(Map<Id<Hub>, Hub> hubs, Carriers supplyCarriers) {
+    private Carriers createSupplyCarriersAndServices(Carriers deliveries, Map<Id<Hub>, Hub> hubs) {
+        // Hub selection reserved capacity before consolidation. Rebuild from final services exactly once.
+        hubs.values().forEach(hub -> hub.setAssignedSupplyDemand(0));
+        for (Carrier delivery : deliveries.getCarriers().values()) {
+            String id = (String) delivery.getAttributes().getAttribute("hubId");
+            Hub hub = hubs.get(Id.create(id, Hub.class));
+            String operator = (String) delivery.getAttributes().getAttribute("provider");
+            if (hub == null || !hub.serves(operator)) {
+                throw new IllegalStateException("Unknown delivery hub " + id + " for " + delivery.getId());
+            }
+            hub.increaseAssignedSupplyDemand(getNumberOfParcels(delivery));
+        }
+
+        Carriers supply = new Carriers();
+        String transferId = hagridConfig.whiteLabel().transshipmentHub();
+        Map<String, Hub> gateways = new LinkedHashMap<>();
+        if (!transferId.isEmpty()) {
+            gateways.put("wl", requireGateway(hubs, transferId, "wl"));
+        }
+        Map<String, List<Hub>> indirect = new LinkedHashMap<>();
         for (Hub hub : hubs.values()) {
-            if (hub.getAssignedSupplyDemand() > 0) {
-                Carrier supplyCarrier = createSupplyCarrier(hub, getRandomSupplyLinkID(), null, true);
-                addSupplyCarrierServices(supplyCarrier, hub, 0, null, null, null);
-                supplyCarriers.addCarrier(supplyCarrier);
-                LOGGER.info("Created supply carrier for hub {} with {} parcels", hub.getId(),
-                        getNumberOfParcels(supplyCarrier));
+            if (hub.getAssignedSupplyDemand() == 0) {
+                continue;
             }
-        }
-    }
-
-    /**
-     * Creates supply carriers for the non-white label scenario.
-     *
-     * @param hubs           Map of hubs to be supplied.
-     * @param supplyCarriers Container for the generated supply carriers.
-     */
-    private void createNonWhiteLabelSupplyCarriers(Map<Id<Hub>, Hub> hubs, Carriers supplyCarriers) {
-
-        LOGGER.info("Creating Hub Supply Carrier");
-
-        Hub andertenHub = hubs.get(Id.create("dhl_hannover_anderten", Hub.class));
-        int supplyToAnderten = 0;
-
-        Carrier supplyCarrierDhlFromAnderten = createSupplyCarrier(andertenHub, andertenHub.getLink(),
-                "supply_from_dhl_anderten", false);
-        supplyCarriers.addCarrier(supplyCarrierDhlFromAnderten);
-
-        Carrier supplyCarrierDhlToAnderten = createSupplyCarrier(andertenHub, getRandomSupplyLinkID(),
-                "supply_to_dhl_anderten", false);
-        supplyCarriers.addCarrier(supplyCarrierDhlToAnderten);
-
-        // Sort the hubs before processing
-        List<Hub> sortedHubs = sortHubs(hubs);
-
-        for (Hub hub : sortedHubs) {
-            if (hub.getAssignedSupplyDemand() > 0) {
-                if (!hub.getProvider().equalsIgnoreCase("dhl")) {
-                    Carrier supplyCarrierForHub = createSupplyCarrier(hub, getRandomSupplyLinkID(), null, false);
-                    addSupplyCarrierServices(supplyCarrierForHub, hub, 0, null, null, null);                    
-                    supplyCarriers.addCarrier(supplyCarrierForHub);
-                } else {
-                    supplyToAnderten += hub.getAssignedSupplyDemand();
-                    if (!hub.getId().toString().contains("anderten")) {
-                        addSupplyCarrierServices(supplyCarrierDhlFromAnderten, hub, 0, null, null, null);
-                    }
-
-                }
+            String operator = hub.getProvider();
+            if ("dhl".equals(operator)) {
+                gateways.computeIfAbsent(operator, key -> requireGateway(hubs, "dhl_hannover_anderten", key));
             }
-
-        }
-
-        addSupplyCarrierServices(supplyCarrierDhlToAnderten, null, supplyToAnderten, "dhl_anderten", "dhl",
-                andertenHub.getLink());
-
-        // Log all created supply carriers
-        for (Carrier carrier : supplyCarriers.getCarriers().values()) {
-            LOGGER.info("Supply Carrier ID = {}, Assigned Demand = {}", carrier.getId(), getNumberOfParcels(carrier));
-        }
-
-    }
-
-    /**
-     * Sorts the hubs such that non-DHL hubs come first, followed by Deutsche Post
-     * hubs (dp/dhl),
-     * and finally DHL hubs.
-     *
-     * @param hubs The map of hubs to be sorted.
-     * @return A sorted list of hubs.
-     */
-    private List<Hub> sortHubs(Map<Id<Hub>, Hub> hubs) {
-        List<Hub> sortedHubs = new ArrayList<>(hubs.values());
-        sortedHubs.sort((hub1, hub2) -> {
-            boolean isHub1DHL = hub1.getProvider().equalsIgnoreCase("dhl");
-            boolean isHub1DeutschePost = hub1.getProvider().equalsIgnoreCase("dp/dhl");
-            boolean isHub2DHL = hub2.getProvider().equalsIgnoreCase("dhl");
-            boolean isHub2DeutschePost = hub2.getProvider().equalsIgnoreCase("dp/dhl");
-
-            if (!isHub1DHL && !isHub1DeutschePost && (isHub2DHL || isHub2DeutschePost)) {
-                return -1;
-            } else if ((isHub1DHL || isHub1DeutschePost) && !isHub2DHL && !isHub2DeutschePost) {
-                return 1;
-            } else if (isHub1DeutschePost && isHub2DHL) {
-                return -1;
-            } else if (isHub1DHL && isHub2DeutschePost) {
-                return 1;
+            if (gateways.containsKey(operator)) {
+                indirect.computeIfAbsent(operator, key -> new ArrayList<>()).add(hub);
             } else {
-                return 0;
-            }
-        });
-        return sortedHubs;
-    }
-
-    /**
-     * Creates a supply carrier for the given hub with an optional carrier ID.
-     *
-     * @param hub          The hub to be supplied.
-     * @param linkId       The link ID where the carrier is located.
-     * @param carrierId    Optional carrier ID. If null, it will be generated based
-     *                     on the hub ID.
-     * @param isWhiteLabel Whether the scenario is white label.
-     * @return The created supply carrier.
-     */
-    private Carrier createSupplyCarrier(Hub hub, Id<Link> linkId, String carrierId, boolean isWhiteLabel) {
-        String id = carrierId == null ? "supply_" + hub.getId().toString().replace("/", "_") : carrierId;
-        Carrier supplyCarrier = CarriersUtils.createCarrier(Id.create(id, Carrier.class));
-        CarriersUtils.setCarrierMode(supplyCarrier, "car");
-        String supplyLink = null;
-
-        if (isWhiteLabel) {
-            Carriers supplyCarriersBaseCase = new Carriers();
-            new CarrierPlanXmlReader(supplyCarriersBaseCase, vehicleTypes).readFile("carrierPlans_Supply.xml");
-
-            for (Carrier carrierBaseCase : supplyCarriersBaseCase.getCarriers().values()) {
-                if (carrierBaseCase.getId().toString().contains("supply_" + hub.getId().toString().replace("/", "_"))) {
-                    supplyLink = (String) carrierBaseCase.getAttributes().getAttribute("supplyLink");
-                    LOGGER.info("Found supply Link for: " + supplyCarrier.getId() + " -> " + supplyLink);
-                    break;
-                }
+                String id = "supply_" + hub.getId().toString().replace("/", "_");
+                Carrier inbound = createSupplyCarrier(hub, getRandomSupplyLinkID(), id, false);
+                addSupplyServices(inbound, hub, hub.getAssignedSupplyDemand());
+                supply.addCarrier(inbound);
             }
         }
+        indirect.forEach((operator, depots) -> {
+            String suffix = "dhl".equals(operator) ? "dhl_anderten" : "wl_" + transferId.replace("/", "_");
+            supplyVia(supply, gateways.get(operator), depots, suffix);
+        });
+        return supply;
+    }
 
-        Id<Link> finalLinkId = supplyLink == null ? linkId : Id.createLinkId(supplyLink);
-        supplyCarrier.getAttributes().putAttribute("carrierType", "supply");
-        supplyCarrier.getAttributes().putAttribute("supplyLink", finalLinkId.toString());
-        supplyCarrier.getAttributes().putAttribute("hubId", hub.getId().toString());
-        supplyCarrier.getAttributes().putAttribute("provider", hub.getProvider());  
-        
-        // TODO: Add working implementaion
-        CarriersUtils.setCarrierMode(supplyCarrier, "car");
+    private static Hub requireGateway(Map<Id<Hub>, Hub> hubs, String id, String operator) {
+        Hub hub = hubs.get(Id.create(id, Hub.class));
+        if (hub == null || !operator.equals(hub.getProvider())) {
+            throw new IllegalArgumentException("Unknown or ineligible transshipment hub " + id + " for " + operator);
+        }
+        return hub;
+    }
 
-        setupCarrierSupplyVehicles(supplyCarrier, linkId);
+    private void supplyVia(Carriers carriers, Hub gateway, List<Hub> depots, String suffix) {
+        int total = depots.stream().mapToInt(Hub::getAssignedSupplyDemand).sum();
+        Carrier inbound = createSupplyCarrier(gateway, getRandomSupplyLinkID(), "supply_to_" + suffix, false);
+        addSupplyServices(inbound, gateway, total);
+        carriers.addCarrier(inbound);
 
-        supplyCarrier.getCarrierCapabilities().setFleetSize(FleetSize.INFINITE);
+        Carrier outbound = createSupplyCarrier(gateway, gateway.getLink(), "supply_from_" + suffix, true);
+        for (Hub depot : depots) {
+            if (!depot.getId().equals(gateway.getId())) {
+                addSupplyServices(outbound, depot, depot.getAssignedSupplyDemand());
+            }
+        }
+        if (!outbound.getServices().isEmpty()) {
+            carriers.addCarrier(outbound);
+        }
+    }
 
-        return supplyCarrier;
+    private Carrier createSupplyCarrier(Hub hub, Id<Link> origin, String id, boolean transfer) {
+        Carrier carrier = CarriersUtils.createCarrier(Id.create(id, Carrier.class));
+        CarriersUtils.setCarrierMode(carrier, "car");
+        carrier.getAttributes().putAttribute("carrierType", "supply");
+        carrier.getAttributes().putAttribute("supplyStage", transfer ? "transfer" : "inbound");
+        carrier.getAttributes().putAttribute("supplyLink", origin.toString());
+        carrier.getAttributes().putAttribute("hubId", hub.getId().toString());
+        carrier.getAttributes().putAttribute("provider", hub.getProvider());
+        setupCarrierSupplyVehicles(carrier, origin);
+        carrier.getCarrierCapabilities().setFleetSize(FleetSize.INFINITE);
+        return carrier;
     }
 
     /**
@@ -462,6 +366,13 @@ public class SupplyCarrierGenerator implements Runnable {
      * @param linkId  The link ID where the vehicles are located.
      */
     private void setupCarrierSupplyVehicles(Carrier carrier, Id<Link> linkId) {
+        if ("wl".equals(carrier.getAttributes().getAttribute("provider"))) {
+            var stage = isTransfer(carrier) ? WhiteLabelStage.TRANSFER : WhiteLabelStage.INBOUND;
+            stage.mark(carrier);
+            CarriersUtils.addCarrierVehicle(carrier,
+                    carrierVehicleFactory.createSupplyVehicle(carrier.getId().toString(), linkId, stage));
+            return;
+        }
         CarrierVehicle carrierVehicleEarly = carrierVehicleFactory.createSupplyVehicle(carrier.getId().toString(),
                 linkId, true);
         CarriersUtils.addCarrierVehicle(carrier, carrierVehicleEarly);
@@ -480,221 +391,67 @@ public class SupplyCarrierGenerator implements Runnable {
         return carrier.getServices().values().stream().mapToInt(CarrierService::getCapacityDemand).sum();
     }
 
-    /**
-     * Adds supply carrier services to the given carrier.
-     *
-     * @param carrier The carrier.
-     * @param hub     The hub to be supplied.
-     * @param amount  The amount of parcels.
-     * @param idHub   The hub ID.
-     * @param company The company.
-     * @param linkId  The link ID.
-     */
-    private void addSupplyCarrierServices(Carrier carrier, Hub hub, int amount, String idHub, String company,
-            Id<Link> linkId) {
-        int amountToHub = (hub == null) ? amount : hub.getAssignedSupplyDemand();
-        String hubId = (hub == null) ? idHub : hub.getId().toString();
-        String hubCompany = (hub == null) ? company : hub.getProvider();
-        Id<Link> hubLink = (hub == null) ? linkId : hub.getLink();
-
-        int numberOfServices = (int) Math.ceil(((double) amountToHub) / supplyVehCap);
-
-        for (int i = 0; i < numberOfServices - 1; i++) {
-            CarrierService.Builder serviceBuilder = CarrierService.Builder
-                    .newInstance(Id.create(hubId.replace("/", "_") + "_" + i, CarrierService.class), hubLink);
-            serviceBuilder.setCapacityDemand(supplyVehCap);
-            serviceBuilder.setServiceDuration(durationPerStop);
-            serviceBuilder.setServiceStartTimeWindow(TimeWindow.newInstance(0, 24 * 3600));
-            CarrierService service = serviceBuilder.build();
-            service.getAttributes().putAttribute("provider", hubCompany);
+    private void addSupplyServices(Carrier carrier, Hub destination, int demand) {
+        String hubId = destination.getId().toString();
+        Id<Link> link = destination.getLink();
+        if (!network.getLinks().containsKey(link)) {
+            throw new IllegalStateException("Missing delivery link " + link + " for hub " + hubId);
+        }
+        var stage = WhiteLabelStage.of(carrier);
+        if (stage != null && durationPerStop > stage.end() - stage.start()) {
+            throw new IllegalArgumentException("Unloading time exceeds the " + stage + " window");
+        }
+        TimeWindow window = stage == null ? TimeWindow.newInstance(0, 24 * 3600)
+                : TimeWindow.newInstance(stage.start(), stage.end() - durationPerStop);
+        for (int i = 0; demand > 0; i++) {
+            int amount = Math.min(demand, supplyVehCap);
+            var serviceId = Id.create(hubId.replace("/", "_") + "_" + i, CarrierService.class);
+            CarrierService service = CarrierService.Builder.newInstance(serviceId, link)
+                    .setCapacityDemand(amount)
+                    .setServiceDuration(durationPerStop)
+                    .setServiceStartingTimeWindow(window)
+                    .build();
+            if ("wl".equals(destination.getProvider()) && !isTransfer(carrier)) {
+                // Inbound volumes include parcels delivered locally at the gateway.
+                service.getAttributes().putAttribute("transshipmentCostEur",
+                        hagridConfig.whiteLabel().costFor(amount).toPlainString());
+            }
+            service.getAttributes().putAttribute("destinationHub", hubId);
+            service.getAttributes().putAttribute("provider", destination.getProvider());
             service.getAttributes().putAttribute("type", "supply");
-            service.getAttributes().putAttribute("coord", network.getLinks().get(hubLink).getCoord());
-            CarriersUtils.addSkill(service, "supply"); 
+            service.getAttributes().putAttribute("coord", network.getLinks().get(link).getCoord());
+            CarriersUtils.addSkill(service, "supply");
             CarriersUtils.addService(carrier, service);
-        }
-
-        CarrierService.Builder serviceBuilder = CarrierService.Builder.newInstance(
-                Id.create(hubId.replace("/", "_") + "_" + (numberOfServices - 1), CarrierService.class), hubLink);
-        serviceBuilder.setCapacityDemand(amountToHub - ((numberOfServices - 1) * supplyVehCap));
-        serviceBuilder.setServiceDuration(durationPerStop);
-        serviceBuilder.setServiceStartTimeWindow(TimeWindow.newInstance(0, 24 * 3600));
-        CarrierService service = serviceBuilder.build();
-        service.getAttributes().putAttribute("provider", hubCompany);
-        service.getAttributes().putAttribute("type", "supply");
-        service.getAttributes().putAttribute("coord", network.getLinks().get(hubLink).getCoord());
-        CarriersUtils.addSkill(service, "supply"); 
-        CarriersUtils.addService(carrier, service);
-    }
-
-    /**
-     * Validates the generated supply carriers by dividing them into direct and
-     * indirect supply and validating each.
-     *
-     * @param supplyCarriers      The generated supply carriers.
-     * @param splitSupplyCarriers
-     * @param hubs                The hubs to be validated.
-     * @param isWhiteLabel        Indicates if the scenario is white label.
-     * @throws SupplyCarrierValidationException if the validation fails.
-     */
-    private void validateSupplyCarriers(Carriers supplyCarriers, Carriers splitSupplyCarriers, Map<Id<Hub>, Hub> hubs,
-            boolean isWhiteLabel)
-            throws SupplyCarrierValidationException {
-
-        if (isWhiteLabel) {
-            // Placeholder for validating white label supply carriers
-            validateWhiteLabelSupplyCarriers(supplyCarriers, hubs);
-        } else {
-            // Validate direct supply carriers
-            validateDirectSupplyCarriers(supplyCarriers, hubs);
-
-            // Validate indirect supply carriers
-            validateIndirectSupplyCarriers(supplyCarriers, hubs);
-
-            if (splitSupplyCarriers != null) {
-                // Validate splitted supply carriers
-                validateSplitSupplyCarriers(supplyCarriers, splitSupplyCarriers, hubs);
-            }
-
-        }
-
-    }
-
-    /**
-     * Validates the split supply carriers by ensuring that the total demand of the
-     * split carriers matches the original carrier.
-     *
-     * @param supplyCarriers      The generated supply carriers.
-     * @param splitSupplyCarriers The split supply carriers.
-     * @param hubs                The hubs to be validated.
-     * @throws SupplyCarrierValidationException if the validation fails.
-     */
-    private void validateSplitSupplyCarriers(Carriers supplyCarriers, Carriers splitSupplyCarriers,
-            Map<Id<Hub>, Hub> hubs) throws SupplyCarrierValidationException {
-        for (Carrier originalCarrier : supplyCarriers.getCarriers().values()) {
-            // Skip "from_anderten" carrier
-            if (originalCarrier.getId().toString().contains("from_dhl_anderten")) {
-                continue;
-            }
-            int originalDemand = getNumberOfParcels(originalCarrier);
-            int splitDemand = splitSupplyCarriers.getCarriers().values().stream()
-                    .filter(carrier -> carrier.getId().toString().startsWith(originalCarrier.getId().toString()))
-                    .mapToInt(this::getNumberOfParcels)
-                    .sum();
-
-            if (originalDemand != splitDemand) {
-                throw new SupplyCarrierValidationException(String.format(
-                        "Validation failed: Total demand for split carriers of %s (%d) does not match original demand (%d)",
-                        originalCarrier.getId(), splitDemand, originalDemand));
-            }
-
-            LOGGER.info(
-                    "Validation successful: Total demand for split carriers of {} matches original demand. Original Demand: {}, Split Demand: {}",
-                    originalCarrier.getId(), originalDemand, splitDemand);
+            demand -= amount;
         }
     }
 
-    /**
-     * Validates the direct supply carriers (non-DHL/Deutsche Post).
-     *
-     * @param supplyCarriers The generated supply carriers.
-     * @param hubs           The hubs to be validated.
-     * @throws SupplyCarrierValidationException if the validation fails.
-     */
-    private void validateDirectSupplyCarriers(Carriers supplyCarriers, Map<Id<Hub>, Hub> hubs)
-            throws SupplyCarrierValidationException {
-        LOGGER.info("Starting validation of direct supply carriers...");
-        for (Hub hub : hubs.values()) {
-            if (!hub.getProvider().contains("dhl")) {
-                int assignedDemand = hub.getAssignedSupplyDemand();
-                int carrierDemand = supplyCarriers.getCarriers().values().stream()
-                        .filter(carrier -> carrier.getAttributes().getAttribute("hubId").equals(hub.getId().toString()))
-                        .flatMap(carrier -> carrier.getServices().values().stream())
-                        .mapToInt(CarrierService::getCapacityDemand)
-                        .sum();
-
-                if (assignedDemand != carrierDemand) {
-                    String errorMessage = String.format(
-                            "Validation failed: Assigned demand for hub %s (%d) does not match carrier demand (%d)",
-                            hub.getId(), assignedDemand, carrierDemand);
-                    LOGGER.error(errorMessage);
-                    throw new SupplyCarrierValidationException(errorMessage);
+    /** At each depot, inbound parcels minus onward transfers must equal last-mile demand. */
+    private void validateSupply(Carriers supply, Map<Id<Hub>, Hub> hubs) {
+        Map<String, Integer> balance = new HashMap<>();
+        for (Carrier carrier : supply.getCarriers().values()) {
+            String origin = (String) carrier.getAttributes().getAttribute("hubId");
+            if (isTransfer(carrier)) {
+                balance.merge(origin, -getNumberOfParcels(carrier), Math::addExact);
+            }
+            for (CarrierService service : carrier.getServices().values()) {
+                String id = (String) service.getAttributes().getAttribute("destinationHub");
+                Hub hub = hubs.get(Id.create(id, Hub.class));
+                if (hub == null || !hub.getLink().equals(service.getServiceLinkId())
+                        || !hub.getProvider().equals(carrier.getAttributes().getAttribute("provider"))
+                        || service.getCapacityDemand() <= 0 || service.getCapacityDemand() > supplyVehCap) {
+                    throw new IllegalStateException("Invalid supply service " + service.getId() + " for hub " + id);
                 }
-
-                LOGGER.info("Hub {}: Assigned Demand = {}, Carrier Demand = {}", hub.getId(), assignedDemand,
-                        carrierDemand);
+                balance.merge(id, service.getCapacityDemand(), Math::addExact);
             }
         }
-        LOGGER.info(
-                "Validation successful: Total assigned direct supply demand matches total direct supply carrier demand.");
-    }
-
-    /**
-     * Validates the indirect supply carriers (DHL).
-     *
-     * @param supplyCarriers The generated supply carriers.
-     * @param hubs           The hubs to be validated.
-     * @throws SupplyCarrierValidationException if the validation fails.
-     */
-    private void validateIndirectSupplyCarriers(Carriers supplyCarriers, Map<Id<Hub>, Hub> hubs)
-            throws SupplyCarrierValidationException {
-        Hub andertenHub = hubs.get(Id.create("dhl_hannover_anderten", Hub.class));
-
-        // Calculate the total assigned demand for DHL hubs excluding Anderten
-        int totalAssignedDemandDHLExcludingAnderten = hubs.values().stream()
-                .filter(hub -> hub.getProvider().contentEquals("dhl") && !hub.equals(andertenHub))
-                .mapToInt(Hub::getAssignedSupplyDemand)
-                .sum();
-
-        // Calculate the total assigned demand for the hub with provider "dhl"
-        int totalAssignedDemandProviderDHL = hubs.values().stream()
-                .filter(hub -> hub.getProvider().equals("dhl"))
-                .mapToInt(Hub::getAssignedSupplyDemand)
-                .sum();
-
-        Carrier fromAndertenCarrier = supplyCarriers.getCarriers().values().stream()
-                .filter(carrier -> carrier.getId().toString().equals("supply_from_dhl_anderten"))
-                .findFirst().orElse(null);
-
-        Carrier toAndertenCarrier = supplyCarriers.getCarriers().values().stream()
-                .filter(carrier -> carrier.getId().toString().equals("supply_to_dhl_anderten"))
-                .findFirst().orElse(null);
-
-        int fromAndertenCarrierDemand = fromAndertenCarrier != null ? getNumberOfParcels(fromAndertenCarrier) : 0;
-        int toAndertenCarrierDemand = toAndertenCarrier != null ? getNumberOfParcels(toAndertenCarrier) : 0;
-
-        if (totalAssignedDemandProviderDHL != toAndertenCarrierDemand) {
-            String errorMessage = String.format(
-                    "Validation failed: Total DHL provider assigned supply demand (%d) does not match carrier demand to Anderten (%d)",
-                    totalAssignedDemandProviderDHL, toAndertenCarrierDemand);
-            throw new SupplyCarrierValidationException(errorMessage);
+        for (Hub hub : hubs.values()) {
+            int received = balance.getOrDefault(hub.getId().toString(), 0);
+            if (received != hub.getAssignedSupplyDemand()) {
+                throw new IllegalStateException("Supply mismatch at " + hub.getId() + ": received " + received
+                        + ", expected " + hub.getAssignedSupplyDemand());
+            }
         }
-
-        if (totalAssignedDemandDHLExcludingAnderten != fromAndertenCarrierDemand) {
-            String errorMessage = String.format(
-                    "Validation failed: Total DHL assigned supply demand excluding Anderten (%d) does not match carrier demand from Anderten (%d)",
-                    totalAssignedDemandDHLExcludingAnderten, fromAndertenCarrierDemand);
-            throw new SupplyCarrierValidationException(errorMessage);
-        }
-
-        LOGGER.info(
-                "Validation successful: Total DHL assigned supply demand matches total carrier demand from and to Anderten.");
-        LOGGER.info("Total DHL provider assigned supply demand: {}", totalAssignedDemandProviderDHL);
-        LOGGER.info("Carrier demand to Anderten: {}", toAndertenCarrierDemand);
-        LOGGER.info("Total DHL assigned supply demand excluding Anderten: {}", totalAssignedDemandDHLExcludingAnderten);
-        LOGGER.info("Carrier demand from Anderten: {}", fromAndertenCarrierDemand);
-    }
-
-    /**
-     * Placeholder for validating the white label supply carriers.
-     *
-     * @param supplyCarriers The generated supply carriers.
-     * @param hubs           The hubs to be validated.
-     * @throws SupplyCarrierValidationException if the validation fails.
-     */
-    private void validateWhiteLabelSupplyCarriers(Carriers supplyCarriers, Map<Id<Hub>, Hub> hubs)
-            throws SupplyCarrierValidationException {
-        // Placeholder for white label supply carrier validation logic
-        LOGGER.info("White label supply carriers validation is not implemented yet.");
     }
 
     /**

@@ -92,6 +92,12 @@ public final class HAGRID2MATSimPipelineRunner {
 	// =========================================================================
 
 	private static final ScenarioConfig[] SCENARIOS = {
+			// Example for a single White Label run (replace the sweep below with this entry).
+			// settings("wl_dhl_hermes", LocalDate.of(2025, 5, 13), "160_l")
+			//         .whiteLabel(true, "dhl", "hermes")
+			//         .transshipmentHub("dhl_hannover_anderten")  // optional
+			//         .transshipmentCostPerParcel(0.10)           // optional, EUR
+			//         .build(),
 
 			// DEV-PC ARM, 2026-07-31: completes the v2 capacity sweep.
 			// 30v2-150v2 are already done on the sim-PC (70v2 crashed there on a JVM
@@ -170,17 +176,16 @@ public final class HAGRID2MATSimPipelineRunner {
 
 	/** Create a scenario without version tag (runId = CONCEPT_ddMMyyyy). */
 	private static ScenarioConfig scenario(String concept, LocalDate date, String... vehicleSizes) {
-		return buildScenario(concept, "", date, vehicleSizes);
+		return settings("", date, vehicleSizes).concepts(concept).build();
 	}
 
 	/** Create a scenario with a version tag (runId = CONCEPT_ddMMyyyy_TAG). */
 	private static ScenarioConfig scenario(String concept, String tag, LocalDate date, String... vehicleSizes) {
-		return buildScenario(concept, tag, date, vehicleSizes);
+		return settings(tag, date, vehicleSizes).concepts(concept).build();
 	}
 
-	private static ScenarioConfig buildScenario(String concept, String tag, LocalDate date, String... vehicleSizes) {
+	private static ScenarioConfig.Builder settings(String tag, LocalDate date, String... vehicleSizes) {
 		return ScenarioConfig.builder()
-				.concepts(concept)
 				.dates(date)
 				.tag(tag)
 				.filterRegions(REGION)
@@ -192,7 +197,6 @@ public final class HAGRID2MATSimPipelineRunner {
 				.applyServiceSimplifier(true)
 				.runRouting(RUN_ROUTING)
 				.jspritIterations(JSPRIT_ITERATIONS)
-				.enableCaching(ENABLE_CACHING)
-				.build();
+				.enableCaching(ENABLE_CACHING);
 	}
 }

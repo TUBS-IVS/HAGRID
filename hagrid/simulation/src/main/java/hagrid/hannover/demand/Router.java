@@ -45,6 +45,7 @@ import org.matsim.vehicles.VehicleUtils;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import hagrid.core.HagridConfig;
+import hagrid.core.WhiteLabelStage;
 import org.matsim.freight.carriers.CarrierPlanWriter;
 import org.matsim.freight.carriers.CarrierPlanXmlReader;
 import org.matsim.freight.carriers.CarrierVehicleTypes;
@@ -315,6 +316,27 @@ public class Router {
     }
 
     private void routeCarriers(Carriers carriers, VRPTransportCosts netBasedCosts, Network network,
+            String carrierType, ExecutorService workers) {
+        if (!"supply".equals(carrierType) || carriers.getCarriers().values().stream()
+                .noneMatch(c -> WhiteLabelStage.of(c) == WhiteLabelStage.TRANSFER)) {
+            routeGroup(carriers, netBasedCosts, network, carrierType, workers);
+            return;
+        }
+        // Keep transfer path selection and its cache separate from normal cost-based routing.
+        var regular = new Carriers();
+        var transfers = new Carriers();
+        for (var carrier : carriers.getCarriers().values()) {
+            var group = WhiteLabelStage.of(carrier) == WhiteLabelStage.TRANSFER ? transfers : regular;
+            group.addCarrier(carrier);
+        }
+        if (!regular.getCarriers().isEmpty()) {
+            routeGroup(regular, netBasedCosts, network, carrierType, workers);
+        }
+        var transferCosts = CarrierRouter.createTransferCosts(network, CarrierVehicleTypes.getVehicleTypes(transfers));
+        routeGroup(transfers, transferCosts, network, carrierType, workers);
+    }
+
+    private void routeGroup(Carriers carriers, VRPTransportCosts netBasedCosts, Network network,
             String carrierType, ExecutorService workers) {
         ensureCacheInitialized();
         LOGGER.info("Starting routing of carriers using {}...", threadingType);
@@ -825,6 +847,9 @@ public class Router {
     // separately so changes to a type with the same ID cannot masquerade as a cache hit.
     private String routingSettings(Carrier carrier) {
         var settings = new java.util.StringJoiner("\0");
+        if (WhiteLabelStage.of(carrier) == WhiteLabelStage.TRANSFER) {
+            settings.add("transfer-fastest-v1");
+        }
         var fleet = carrier.getCarrierCapabilities();
         settings.add(CarriersUtils.getCarrierMode(carrier)).add(fleet.getFleetSize().name())
                 .add(Integer.toString(getJspritIterations())).add(Double.toString(getUTurnPenaltyCost()))

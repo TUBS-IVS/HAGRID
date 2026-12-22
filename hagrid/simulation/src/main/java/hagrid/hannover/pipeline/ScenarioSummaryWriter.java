@@ -126,6 +126,25 @@ public final class ScenarioSummaryWriter {
 		sb.append("  Simulation Date: ").append(context.getSimulationDate()).append(SEPARATOR);
 		sb.append("  Started At:      ").append(context.getStartedAt()).append(SEPARATOR);
 		sb.append("  Filter Regions:  ").append(context.getScenarioConfig().getFilterRegions()).append(SEPARATOR);
+		var pooling = context.getScenarioConfig().getWhiteLabel(context.getConcept());
+		sb.append("  White Label:     ").append(pooling.enabled()).append(SEPARATOR);
+		if (pooling.enabled()) {
+			sb.append("  Participants:    ").append(String.join(", ", pooling.providers())).append(SEPARATOR);
+			sb.append("  Supply via:      ").append(pooling.transshipmentHub().isEmpty()
+					? "direct" : pooling.transshipmentHub()).append(SEPARATOR);
+			sb.append("  Inbound:         previous evening 20:00-24:00").append(SEPARATOR);
+			if (!pooling.transshipmentHub().isEmpty()) {
+				sb.append("  Transfer:        06:00-07:45, delivery from 07:45").append(SEPARATOR);
+			}
+			sb.append("  EUR per inbound parcel: ").append(pooling.costPerParcel()).append(SEPARATOR);
+			if (context.getPipelineStatistics() != null) {
+				var pooled = context.getPipelineStatistics().getProviderStats().get("wl");
+				int parcels = pooled == null ? 0 : pooled.totalParcels();
+				sb.append("  Pooled parcels: ").append(parcels).append(SEPARATOR);
+				sb.append("  Transshipment cost (EUR): ").append(pooling.costFor(parcels).toPlainString())
+						.append(SEPARATOR);
+			}
+		}
 		sb.append(SEPARATOR);
 	}
 

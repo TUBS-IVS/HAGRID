@@ -86,7 +86,7 @@ public class DemandProcessor implements Runnable {
 
             LOGGER.info("Freight demand data processing completed.");
         } catch (Exception e) {
-            LOGGER.error("Error reading freight demand data", e);
+            throw new IllegalStateException("Cannot process demand " + hagridConfig.getFreightDemandPath(), e);
         }
     }
 
@@ -98,7 +98,7 @@ public class DemandProcessor implements Runnable {
      * @param features collection of freight demand features
      */
     private void logRawParcelsPerProvider(Collection<SimpleFeature> features) {
-        final String[] providers = { "amazon", "dhl", "dpd", "fedex", "gls", "hermes", "ups" };
+        var providers = hagrid.core.WhiteLabelConfig.PROVIDERS;
 
         long grandB2B = 0L;
         long grandB2C = 0L;
@@ -208,71 +208,34 @@ public class DemandProcessor implements Runnable {
      *                        demand data.
      * @return Grouped features by provider and postal code.
      */
-    private Map<String, List<SimpleFeature>> groupFeaturesByProviderAndPostalCode(
+    Map<String, List<SimpleFeature>> groupFeaturesByProviderAndPostalCode(
             Collection<SimpleFeature> freightFeatures) {
-        return freightFeatures.stream()
-
-                // Note: In my dissertation project, I filtered out features where 'total' >
-                // 1500 to exclude large deliveries.
-                // These large DHL deliveries are somewhat ambiguous in the dataset and are
-                // likely handled differently.
-                // Assumption:
-                // - DHL manages these large deliveries separately, possibly due to specific
-                // business relationships.
-                // - At a 'dhl_total' threshold of 1500, considering DHL's market share, this
-                // corresponds to about 800 packages.
-                // - This is approximately the threshold where deploying a ~3/4 full 7.5-ton
-                // truck becomes viable.
-                // Reasoning:
-                // - Our estimation methods might incorrectly assign packages to other providers
-                // at these points,
-                // even though DHL likely has unique, provider-specific delivery relationships
-                // there.
-                // - These points might represent locations where DHL has significant business
-                // clients,
-                // resulting in large, concentrated delivery volumes that are not representative
-                // of standard CEP services.
-                // Adjustment:
-                // - In the dissertation, we evaluated 'total' values, which may be challenging
-                // for external readers to interpret.
-                // - To enhance clarity and realism, we adjust the threshold to (2 * 230) for
-                // DHL.
-                // - The number 230 represents the approximate capacity of a large delivery van.
-                // - Therefore, (2 * 230) equals 460 packages, corresponding to more than two
-                // fully loaded vans.
-                // - Deliveries exceeding this amount are likely handled directly by trucks and
-                // are not typical CEP services.
-                // - Direct Delivery by Supply Trucks! Not using the CEP Supply Chain /
-                // Warehouse Network.
-
-                // Outcome:
-                // - This approach is better to read and more realistic.
-                // - There are not many features with 'dhl_total' greater than 1500, so
-                // filtering at 1500 or 460 yields similar results.
-                // - By filtering DHL deliveries over 460 packages (more than two delivery
-                // vans), the package input remains effectively the same.
-                // - This adjustment is more realistic and easier to understand for external
-                // readers!
-                // - Updated: Now using getDynamicDHLBorder() = 2 × max vehicle capacity
-
-                .filter(feature -> (Long) feature.getAttribute("dhl_tag") <= hagridConfig.getDHLBorder())
-                .filter(feature -> !((String) feature.getAttribute("postal_cod")).isEmpty())
-                .flatMap(feature -> hagridConfig.getShpProviders().stream()
-                        .map(provider -> new AbstractMap.SimpleEntry<>(
-                                provider.replace("_tag", "") + "_" + (String) feature.getAttribute("postal_cod"),
-                                feature)))
-                .filter(entry -> {
-                    String base = entry.getKey().split("_")[0];
-                    long b2c = asLongSafe(entry.getValue().getAttribute(base + "_tag"));
-                    Long b2bVal = asLongNullable(entry.getValue().getAttribute(base + "_type"));
-                    if (b2bVal == null) {
-                        b2bVal = asLongNullable(entry.getValue().getAttribute(base + "_typ"));
-                    }
-                    long b2b = b2bVal == null ? 0L : b2bVal;
-                    return b2c > 0L || b2b > 0L;
-                })
-                .collect(Collectors.groupingBy(Map.Entry::getKey,
-                        Collectors.mapping(Map.Entry::getValue, Collectors.toList())));
+        Map<String, List<SimpleFeature>> groups = new HashMap<>();
+        var operators = hagridConfig.getShpProviders().stream().map(p -> p.replace("_tag", "")).toList();
+        for (SimpleFeature feature : freightFeatures) {
+            String postalCode = (String) feature.getAttribute("postal_cod");
+            if (postalCode == null || postalCode.isBlank()) {
+                throw new IllegalArgumentException("Missing postal code at " + feature.getID());
+            }
+            // Apply the same truck-delivery exclusion before comparing pooling scenarios.
+            if (asLongSafe(feature.getAttribute("dhl_tag")) > hagridConfig.getDHLBorder()) {
+                continue;
+            }
+            long total = 0;
+            for (String operator : operators) {
+                var counts = ParcelCounts.read(feature, operator, hagridConfig.whiteLabel());
+                if (counts.total() > 0) {
+                    groups.computeIfAbsent(operator + "_" + postalCode, k -> new ArrayList<>()).add(feature);
+                    total += counts.total();
+                }
+            }
+            Object expected = feature.getAttribute("wl_tag");
+            if (hagridConfig.isWhiteLabel() && expected != null && total != asLongSafe(expected)) {
+                throw new IllegalArgumentException("White Label needs original provider and B2B/B2C fields at "
+                        + feature.getID() + ". Expected " + expected + " parcels but found " + total);
+            }
+        }
+        return groups;
     }
 
     /**
@@ -290,28 +253,12 @@ public class DemandProcessor implements Runnable {
         for (Map.Entry<String, List<SimpleFeature>> entry : carrierDemand.entrySet()) {
             String base = entry.getKey().split("_")[0]; // e.g. "dhl", "amazon"
 
-            // Shapefile-safe names
-            String attrTag = safe10(base + "_tag");
-            String attrType = safe10(base + "_type");
-            String attrTyp = safe10(base + "_typ"); // fallback
-
             long deliveries = 0L;
             long parcels = 0L;
-
             for (SimpleFeature f : entry.getValue()) {
-                long b2c = asLongSafe(f.getAttribute(attrTag));
-                Long b2bVal = asLongNullable(f.getAttribute(attrType));
-                if (b2bVal == null) {
-                    b2bVal = asLongNullable(f.getAttribute(attrTyp));
-                }
-                long b2b = (b2bVal == null ? 0L : b2bVal);
-
-                parcels += (b2c + b2b);
-
-                if (b2c > 0L)
-                    deliveries++;
-                if (b2b > 0L)
-                    deliveries++;
+                var counts = ParcelCounts.read(f, base, hagridConfig.whiteLabel());
+                parcels += counts.total();
+                deliveries += (counts.b2b() > 0 ? 1 : 0) + (counts.b2c() > 0 ? 1 : 0);
             }
 
             totalDeliveries += deliveries;
@@ -355,6 +302,15 @@ public class DemandProcessor implements Runnable {
         }
     }
 
+    private long clusteringStops(String key, List<SimpleFeature> features) {
+        String operator = key.split("_")[0];
+        if (operator.equals("wl")) {
+            // Grouping already removed empty points. Include B2B-only stops in the pooled fleet.
+            return features.size();
+        }
+        return features.stream().filter(f -> asLongSafe(f.getAttribute(operator + "_tag")) > 0).count();
+    }
+
     /**
      * Identifies carrier demands that need splitting based on the number of
      * delivery points.
@@ -366,11 +322,7 @@ public class DemandProcessor implements Runnable {
             Map<String, List<SimpleFeature>> carrierDemand) {
         return carrierDemand.entrySet().stream()
                 .filter(entry -> {
-                    long entryTotalDeliveries = entry.getValue().stream()
-                            .mapToLong(feature -> (Long) feature.getAttribute(entry.getKey().split("_")[0] + "_tag") > 0
-                                    ? 1
-                                    : 0)
-                            .sum();
+                    long entryTotalDeliveries = clusteringStops(entry.getKey(), entry.getValue());
                     // Use demandBorder (default 600) for KMeans clustering split
                     // This is different from minVehicleCapacity which is used for parcel splitting!
                     boolean needForSplit = entryTotalDeliveries > hagridConfig.getDemandBorder();
@@ -395,9 +347,7 @@ public class DemandProcessor implements Runnable {
         final int demandBorder = hagridConfig.getDemandBorder();
         LOGGER.info("KMeans Demand Border (max deliveries per carrier): {}", demandBorder);
         carrierDemandNeedForSplit.forEach((key, demand) -> {
-            long deliveries = demand.stream()
-                    .mapToLong(feature -> (Long) feature.getAttribute(key.split("_")[0] + "_tag") > 0 ? 1 : 0)
-                    .sum();
+            long deliveries = clusteringStops(key, demand);
             int toSplit = (int) Math.ceil(deliveries / (double) demandBorder);
 
             LOGGER.info("Need for Split: {}: Number of Deliveries: {}", key, deliveries);
@@ -413,9 +363,7 @@ public class DemandProcessor implements Runnable {
                 List<SimpleFeature> groupedFeatures = clusterLists.get(i);
 
                 String newKey = key + "_" + i;
-                int deliveriesNew = (int) groupedFeatures.stream()
-                        .mapToLong(feature -> (Long) feature.getAttribute(key.split("_")[0] + "_tag") > 0 ? 1 : 0)
-                        .sum();
+                long deliveriesNew = clusteringStops(key, groupedFeatures);
 
                 LOGGER.info("Assigned Demand for new Carrier {}: {}", newKey, deliveriesNew);
                 carrierDemand.put(newKey, groupedFeatures);
