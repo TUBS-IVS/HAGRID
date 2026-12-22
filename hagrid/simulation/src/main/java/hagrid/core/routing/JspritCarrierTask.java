@@ -2,15 +2,12 @@ package hagrid.core.routing;
 
 import com.graphhopper.jsprit.core.algorithm.VehicleRoutingAlgorithm;
 import com.graphhopper.jsprit.core.problem.VehicleRoutingProblem;
-import com.graphhopper.jsprit.core.problem.solution.VehicleRoutingProblemSolution;
-import com.graphhopper.jsprit.core.util.Solutions;
 import org.apache.logging.log4j.Logger;
 import org.apache.logging.log4j.LogManager;
 import org.matsim.api.core.v01.network.Network;
 
 import org.matsim.freight.carriers.Carrier;
 import org.matsim.freight.carriers.CarrierPlan;
-import org.matsim.freight.carriers.jsprit.MatsimJspritFactory;
 import org.matsim.freight.carriers.jsprit.NetworkBasedTransportCosts;
 import org.matsim.freight.carriers.jsprit.NetworkRouter;
 import org.matsim.freight.carriers.jsprit.VRPTransportCosts;
@@ -72,8 +69,7 @@ public class JspritCarrierTask implements PrioritizedRunnable {
         VehicleRoutingAlgorithm algorithm = HAGRIDRouterUtils.configureAlgorithm(
                 vrp, serviceCount, 1, network, uTurnPenaltyCost);
 
-        VehicleRoutingProblemSolution solution = Solutions.bestOf(algorithm.searchSolutions());
-        CarrierPlan newPlan = MatsimJspritFactory.createPlan(solution);
+        CarrierPlan newPlan = RoutingSolutions.completePlan(carrier, algorithm.searchSolutions());
 
         LOGGER.info("Routing plan for carrier {}", carrier.getId());
         NetworkRouter.routePlan(newPlan, netBasedCosts);

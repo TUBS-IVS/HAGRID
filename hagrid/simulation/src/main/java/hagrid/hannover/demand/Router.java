@@ -7,18 +7,17 @@ import org.matsim.freight.carriers.Carrier;
 import org.matsim.freight.carriers.CarrierPlan;
 import org.matsim.freight.carriers.Carriers;
 import org.matsim.freight.carriers.CarriersUtils;
-import org.matsim.freight.carriers.jsprit.MatsimJspritFactory;
 import org.matsim.freight.carriers.jsprit.NetworkRouter;
 import org.matsim.freight.carriers.jsprit.VRPTransportCosts;
 
 import com.graphhopper.jsprit.core.algorithm.VehicleRoutingAlgorithm;
 import com.graphhopper.jsprit.core.algorithm.listener.IterationEndsListener;
 import com.graphhopper.jsprit.core.problem.VehicleRoutingProblem;
-import com.graphhopper.jsprit.core.problem.job.Job;
 import com.graphhopper.jsprit.core.problem.solution.VehicleRoutingProblemSolution;
 import com.graphhopper.jsprit.core.util.Solutions;
 
 import hagrid.core.routing.HAGRIDRouterUtils;
+import hagrid.core.routing.RoutingSolutions;
 import hagrid.core.routing.CarrierRoutingMetrics;
 import hagrid.core.routing.GatedCarrierTask;
 import hagrid.core.routing.JspritCarrierTask;
@@ -764,19 +763,13 @@ public class Router {
                 }
             });
             long jspritStart = System.currentTimeMillis();
-            VehicleRoutingProblemSolution solution = Solutions.bestOf(algorithm.searchSolutions());
+            CarrierPlan newPlan = RoutingSolutions.completePlan(carrier, algorithm.searchSolutions());
             long jspritEnd = System.currentTimeMillis();
             LOGGER.info("JSPRIT solution for carrier {} found. Search took {}s (class={} deliveries={})",
                     carrier.getId(), (System.currentTimeMillis() - start) / 1000, clazz, deliveriesTotal);
-            // Persist jobs jsprit could not insert (INFINITE fleet -> demand exceeds every van's
-            // capacity, or infeasible under the 7h/end-window cap) so the dashboard shows the real
-            // count instead of a false zero on the Hannover legacy path.
-            HAGRIDRouterUtils.recordUnassignedJobs(carrier,
-                    solution.getUnassignedJobs().stream().map(Job::getId).toList());
             // Step B warns if its own uTurnPenalty differs from the value routing used here.
             HAGRIDRouterUtils.recordUTurnPenalty(carrier, getUTurnPenaltyCost());
             CarriersUtils.setJspritIterations(carrier, iterationCounter.get());
-            CarrierPlan newPlan = MatsimJspritFactory.createPlan(solution);
             long routeStart = System.currentTimeMillis();
             NetworkRouter.routePlan(newPlan, netBasedCosts);
             long routeEnd = System.currentTimeMillis();
@@ -885,6 +878,13 @@ public class Router {
             if (cached == null) return false;
             Object v = cached.getAttributes().getAttribute("cacheVersion");
             if (v == null || !CACHE_VERSION.equals(v.toString())) return false;
+            if (cached.getSelectedPlan() == null
+                    || !cached.getServices().keySet().equals(targetCarrier.getServices().keySet())
+                    || !cached.getShipments().keySet().equals(targetCarrier.getShipments().keySet())
+                    || !RoutingSolutions.coversAllJobs(targetCarrier, cached.getSelectedPlan())) {
+                LOGGER.warn("Ignoring cached tours with mismatched demand for carrier {}", targetCarrier.getId());
+                return false;
+            }
 
             // If we restore a plan from cache, we must also ensure that the services and vehicles are exactly as in the cached carrier.
             // Remove all existing services and vehicles, then add all from the cached carrier for full consistency.

@@ -19,32 +19,21 @@ import com.graphhopper.jsprit.core.algorithm.box.Jsprit;
 import com.graphhopper.jsprit.core.algorithm.listener.IterationEndsListener;
 import com.graphhopper.jsprit.core.algorithm.listener.VehicleRoutingAlgorithmListeners;
 import com.graphhopper.jsprit.core.algorithm.state.StateManager;
-import com.graphhopper.jsprit.core.algorithm.state.UpdateEndLocationIfRouteIsOpen;
 import com.graphhopper.jsprit.core.algorithm.termination.IterationWithoutImprovementTermination;
 import com.graphhopper.jsprit.core.problem.VehicleRoutingProblem;
 import hagrid.core.routing.UTurnSoftConstraint;
 import com.graphhopper.jsprit.core.problem.constraint.ConstraintManager;
-import com.graphhopper.jsprit.core.problem.constraint.ConstraintManager.Priority;
-import com.graphhopper.jsprit.core.problem.constraint.ServiceDeliveriesFirstConstraint;
-import com.graphhopper.jsprit.core.problem.constraint.SwitchNotFeasible;
-import com.graphhopper.jsprit.core.problem.constraint.VehicleDependentTimeWindowConstraints;
 import com.graphhopper.jsprit.core.problem.cost.VehicleRoutingActivityCosts;
 import com.graphhopper.jsprit.core.problem.driver.Driver;
-import com.graphhopper.jsprit.core.problem.solution.VehicleRoutingProblemSolution;
 import com.graphhopper.jsprit.core.problem.solution.route.activity.TourActivity;
 import com.graphhopper.jsprit.core.problem.vehicle.Vehicle;
-import com.graphhopper.jsprit.core.util.Solutions;
 // import com.graphhopper.jsprit.io.algorithm.AlgorithmConfig;
 // import com.graphhopper.jsprit.io.algorithm.AlgorithmConfigXmlReader;
 // import com.graphhopper.jsprit.io.algorithm.VehicleRoutingAlgorithms;
 
 import hagrid.core.routing.DepartureTimeReScheduler;
 import hagrid.core.routing.HAGRIDRouterUtils;
-import hagrid.core.routing.MaxRouteDurationConstraint;
-import hagrid.core.routing.OpenRouteStateVerifier;
-import hagrid.core.routing.RouteRealStartTimeMemorizer;
-import hagrid.core.routing.TimeWindowConstraintWithDriverTime;
-import hagrid.core.routing.UpdateDepartureTimeAndPracticalTimeWindows;
+import hagrid.core.routing.RoutingSolutions;
 import hagrid.core.routing.ZoneBasedTransportCosts;
 
 import org.matsim.api.core.v01.Id;
@@ -139,24 +128,8 @@ public final class CarrierVehicleReRouter {
      */
     static ConstraintManager buildConstraintManager(VehicleRoutingProblem vrp, StateManager stateManager,
             Network network, double uTurnPenaltyCost) {
-        ConstraintManager constraintManager = new ConstraintManager(vrp, stateManager);
-
-        constraintManager.addConstraint(
-                new MaxRouteDurationConstraint(MAXROUTEDURATION, stateManager, vrp.getTransportCosts()),
-                Priority.CRITICAL);
-        constraintManager.addConstraint(
-                new TimeWindowConstraintWithDriverTime(stateManager, vrp.getTransportCosts(), MAXROUTEDURATION),
-                Priority.CRITICAL);
-
-        constraintManager.addConstraint(new VehicleDependentTimeWindowConstraints(stateManager,
-                vrp.getTransportCosts(), vrp.getActivityCosts()), ConstraintManager.Priority.HIGH);
-        constraintManager.addConstraint(new ServiceDeliveriesFirstConstraint(),
-                ConstraintManager.Priority.CRITICAL);
-
-        constraintManager.addTimeWindowConstraint();
-        constraintManager.addLoadConstraint();
-        constraintManager.addSkillsConstraint();
-        constraintManager.addConstraint(new SwitchNotFeasible(stateManager));
+        ConstraintManager constraintManager =
+                HAGRIDRouterUtils.createConstraints(vrp, stateManager, MAXROUTEDURATION);
 
         if (network != null && uTurnPenaltyCost > 0.0) {
             constraintManager.addConstraint(new UTurnSoftConstraint(network, uTurnPenaltyCost));
@@ -164,7 +137,7 @@ public final class CarrierVehicleReRouter {
         return constraintManager;
     }
 
-    private VehicleRoutingActivityCosts createVehicleRoutingActivityCosts() {
+    static VehicleRoutingActivityCosts createVehicleRoutingActivityCosts() {
         // Activity costs
         VehicleRoutingActivityCosts activityCosts = new VehicleRoutingActivityCosts() {
 
@@ -174,7 +147,7 @@ public final class CarrierVehicleReRouter {
             public double getActivityCost(TourActivity act, double arrivalTime, Driver arg2, Vehicle vehicle) {
                 double tooLate = Math.max(0, arrivalTime - act.getTheoreticalLatestOperationStartTime());
                 double waiting = Math.max(0, act.getTheoreticalEarliestOperationStartTime() - arrivalTime);
-                double service = act.getOperationTime() * vehicle.getType().getVehicleCostParams().perWaitingTimeUnit;
+                double service = act.getOperationTime() * vehicle.getType().getVehicleCostParams().perServiceTimeUnit;
                 return penalty4missedTws * tooLate
                         + vehicle.getType().getVehicleCostParams().perWaitingTimeUnit * waiting + service;
 
@@ -182,7 +155,7 @@ public final class CarrierVehicleReRouter {
 
             @Override
             public double getActivityDuration(TourActivity act, double arrivalTime, Driver driver, Vehicle vehicle) {
-                return Math.max(0, act.getEndTime() - act.getArrTime());
+                return act.getOperationTime();
             }
         };
         return activityCosts;
@@ -258,15 +231,14 @@ public final class CarrierVehicleReRouter {
                 boolean usingZoneBasedRouting = false;
 
                 if (isUsingZones) {
-                    // TODO Different modes?
-                    vrpNetwork = CarriersUtils.getCarrierMode(carrier).contains("cargobike") ? bikeNetwork : carNetwork;
-                    vrpBuilder = MatsimJspritFactory.createRoutingProblemBuilder(carrier, vrpNetwork);
-                    transportCosts = byModeVRPTransportCosts.get(CarriersUtils.getCarrierMode(carrier));
+                    String mode = CarriersUtils.getCarrierMode(carrier);
+                    transportCosts = mode == null ? null : byModeVRPTransportCosts.get(mode);
                     if (transportCosts == null) {
-                        log.warn("No zone-based transport costs registered for mode {}. Falling back to network-based costs for carrier {}.",
-                                CarriersUtils.getCarrierMode(carrier), carrier.getId());
-                        transportCosts = netBasedTransportCosts;
+                        throw new IllegalStateException("No routing costs for mode " + mode
+                                + " of carrier " + carrier.getId());
                     }
+                    vrpNetwork = mode.contains("cargobike") ? bikeNetwork : carNetwork;
+                    vrpBuilder = MatsimJspritFactory.createRoutingProblemBuilder(carrier, vrpNetwork);
                     usingZoneBasedRouting = transportCosts instanceof ZoneBasedTransportCosts;
                 } else {
                     vrpNetwork = carNetwork;
@@ -281,15 +253,6 @@ public final class CarrierVehicleReRouter {
                 VehicleRoutingProblem vrp = vrpBuilder.build();
 
                 StateManager stateManager = new StateManager(vrp);
-
-                stateManager.addStateUpdater(new RouteRealStartTimeMemorizer(stateManager, vrp.getTransportCosts()));
-                stateManager.updateLoadStates();
-                stateManager.updateTimeWindowStates();
-                stateManager.updateSkillStates();
-                stateManager.addStateUpdater(new UpdateEndLocationIfRouteIsOpen());
-                stateManager.addStateUpdater(new OpenRouteStateVerifier());
-                stateManager.addStateUpdater(new UpdateDepartureTimeAndPracticalTimeWindows(stateManager,
-                        vrp.getTransportCosts(), MAXROUTEDURATION));
 
                 ConstraintManager constraintManager = constraintManagerFor(vrp, stateManager, vrpNetwork);
 
@@ -321,7 +284,7 @@ public final class CarrierVehicleReRouter {
                 algorithm.getAlgorithmListeners().addListener(new StopWatch(),
                         VehicleRoutingAlgorithmListeners.Priority.HIGH);
 
-                algorithm.addListener(new DepartureTimeReScheduler());
+                algorithm.addListener(new DepartureTimeReScheduler(MAXROUTEDURATION));
 
                 // String basePath =
                 // "C:/Users/bienzeisler/HAGRID/HAGRID/phd/sim-output/basecase/jsprit";
@@ -336,10 +299,19 @@ public final class CarrierVehicleReRouter {
                 // VehicleRoutingAlgorithmListeners.Priority.HIGH
                 // );
 
-                VehicleRoutingProblemSolution solution = Solutions.bestOf(algorithm.searchSolutions());
+                CarrierPlan plan;
+                try {
+                    plan = RoutingSolutions.completePlan(carrier, algorithm.searchSolutions());
+                } catch (RoutingSolutions.IncompletePlanException e) {
+                    if (!RoutingSolutions.coversAllJobs(carrier, carrierPlan)) {
+                        throw e;
+                    }
+                    log.warn("{} Keeping existing complete tours.", e.getMessage());
+                    HAGRIDRouterUtils.recordUnassignedJobs(carrier, List.of());
+                    return new RoutingRunResult(usingZoneBasedRouting,
+                            usingZoneBasedRouting ? countVisitedZones(carrier, carrierPlan) : -1);
+                }
                 CarriersUtils.setJspritIterations(carrier, iterationCounter.get());
-                //
-                CarrierPlan plan = MatsimJspritFactory.createPlan(solution);
                 NetworkRouter.routePlan(plan, transportCosts);
 
                 if (transportCosts instanceof ZoneBasedTransportCosts zoneCosts) {
@@ -351,6 +323,7 @@ public final class CarrierVehicleReRouter {
 
                 carrierPlan.getScheduledTours().clear();
                 carrierPlan.getScheduledTours().addAll(plan.getScheduledTours());
+                carrierPlan.setJspritScore(plan.getJspritScore());
 
                 vrp = null;
                 algorithm = null;
@@ -368,16 +341,12 @@ public final class CarrierVehicleReRouter {
                 plansForReOptimization = new ArrayList<>();
 
                 if (isUsingZones) {
-                    // // Netbased transport costs
-                    // ZoneBasedTransportCosts.Builder tpCostsBuilder =
-                    // ZoneBasedTransportCosts.Builder
-                    // .newInstance(network, vehicleTypes.getVehicleTypes().values());
-                    // tpCostsBuilder.setTravelTime(travelTimes);
-                    // tpCostsBuilder.setTimeSliceWidth(1800);
-                    //// netBasedTransportCosts = tpCostsBuilder.build();
-                    // ByModeVRPTransportCosts =
-                    // vrpTransportCostsFactory.createVRPTransportCostsWithModeCongestedTravelTime();
-
+                    // MATSim can update travel times between rounds without changing link IDs.
+                    for (VRPTransportCosts costs : byModeVRPTransportCosts.values()) {
+                        if (costs instanceof ZoneBasedTransportCosts zoneCosts) {
+                            zoneCosts.clearTravelTimeCache();
+                        }
+                    }
                 } else {
                     // Netbased transport costs
                     NetworkBasedTransportCosts.Builder tpCostsBuilder = NetworkBasedTransportCosts.Builder

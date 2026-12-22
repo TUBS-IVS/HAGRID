@@ -46,8 +46,7 @@ import java.util.*;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
@@ -59,10 +58,8 @@ import java.util.concurrent.atomic.LongAdder;
  * and the fromLink and not the toLink.
  *
  * <p>
- * It can be used with multiple threads. Note that each thread gets its own
- * leastCostPathCalculator. It is created only once and cached afterwards. Thus
- * it requires a threadSafe leastCostPathCalculatorFactory (the calculator
- * itself does not need to be thread-safe).
+ * Concurrent calls borrow a calculator for one path at a time. Only the immutable
+ * routing preparation is shared between calculators for this provider.
  *
  * <p>
  * If the client of this class requests cost-information to get from
@@ -420,14 +417,7 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 
 		private int timeSliceWidth = Integer.MAX_VALUE;
 
-		private LeastCostPathCalculatorFactory leastCostPathCalculatorFactory = new LeastCostPathCalculatorFactory() {
-
-			@Override
-			public LeastCostPathCalculator createPathCalculator(Network network, TravelDisutility travelCosts,
-					TravelTime travelTimes) {
-				return new SpeedyALTFactory().createPathCalculator(network, travelCosts, travelTime);
-			}
-		};
+		private LeastCostPathCalculatorFactory leastCostPathCalculatorFactory;
 
 		private VehicleTypeDependentRoadPricingCalculator roadPricingCalculator = new VehicleTypeDependentRoadPricingCalculator();
 
@@ -499,6 +489,9 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		 * time dependent network option.
 		 */
 		public Builder setTimeSliceWidth(int timeSliceWidth) {
+			if (timeSliceWidth <= 0) {
+				throw new IllegalArgumentException("timeSliceWidth must be positive");
+			}
 			this.timeSliceWidth = timeSliceWidth;
 			return this;
 		}
@@ -610,28 +603,15 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 
 	private final Network network;
 
-	/**
-	 * cost-cache to cache transport-costs and transport-times (see
-	 * {@link TransportData}) according to {@link TransportDataKey}
-	 */
-	// Shared, static cache for transport data
-	private static final ConcurrentHashMap<TransportDataKey, TransportData> sharedCostCache = new ConcurrentHashMap<>();
+	// This provider owns one network, mode and travel-time profile.
+	private final ConcurrentHashMap<TransportDataKey, TransportData> costCache = new ConcurrentHashMap<>();
+	private static final TransportData ZERO = new TransportData(0, 0, 0);
 
-	// Synchronized method to initialize the shared cache
-	// private synchronized void initializeSharedCache() {
-	// 	if (!isCacheInitialized) {
-	// 		LOGGER.info("Initializing shared ZoneBasedTransportCosts cache (currently {} entries)...", sharedCostCache.size());
-	// 		// Add any pre-computation for cache if necessary (placeholder)
-	// 		isCacheInitialized = true;
-	// 		LOGGER.info("Shared ZoneBasedTransportCosts cache initialized.");
-	// 	}
-	// }
+	/** Call between planning rounds, before any worker queries the updated travel times. */
+	public void clearTravelTimeCache() {
+		costCache.clear();
+	}
 
-	/**
-	 * caches leastCostPathCalculators according to
-	 * <code>Thread.currentThread().getId()</code>
-	 */
-    private final ConcurrentHashMap<Long, LeastCostPathCalculator> legacyRouterCache = new ConcurrentHashMap<>();
 
 	private final TravelDisutility travelDisutility;
 
@@ -663,11 +643,9 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 
 	private final double zoneBasedEuclideanThresholdMeters;
 
+	private final ArrayBlockingQueue<LeastCostPathCalculator> routers;
 	private final int routerPoolSize;
-
-	private final ConcurrentLinkedQueue<LeastCostPathCalculator> routerPool = new ConcurrentLinkedQueue<>();
-
-	private final AtomicInteger routerPoolCount = new AtomicInteger(0);
+	private int createdRouters;
 
 	public final Counter cacheRequestedCounter = new Counter("#ZoneTransportCostRequests ");
 
@@ -692,14 +670,16 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		this.travelDisutility = builder.finalDisutility;
 		this.travelTime = builder.travelTime;
 		this.network = builder.network;
-		this.leastCostPathCalculatorFactory = builder.leastCostPathCalculatorFactory;
+		// One factory per network and cost profile shares SpeedyALT's graph and landmarks.
+		this.leastCostPathCalculatorFactory = builder.leastCostPathCalculatorFactory == null
+				? new SpeedyALTFactory() : builder.leastCostPathCalculatorFactory;
 		this.roadPricingCalc = builder.roadPricingCalculator;
 		this.timeSliceWidth = builder.timeSliceWidth;
 		this.defaultTypeId = builder.defaultTypeId;
 		this.zoneBasedCachingEnabled = builder.zoneBasedCachingEnabled;
 		this.zoneBasedEuclideanThresholdMeters = builder.zoneBasedEuclideanThresholdMeters;
 		this.routerPoolSize = builder.routerPoolSize;
-		// initializeSharedCache();
+		this.routers = new ArrayBlockingQueue<>(routerPoolSize);
 
 		// Preload all zones into zoneCache (fast lookup during routing)
 		// for (Link link : network.getLinks().values()) {
@@ -713,64 +693,36 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		// this.ttRequestedCounter = new Counter("numTravelCosts requested ");
 	}
 
-	/**
-	 * Gets the transport-time.
-	 *
-	 * <p>
-	 * If <code>fromId.equals(toId)</code> it returns 0.0. Otherwise, it looks up in
-	 * the cache whether the transport-time has already been computed (see
-	 * {@link TransportDataKey}, {@link TransportData}). If so, it returns the
-	 * cached travel-time. If not, it computes and caches new values with the
-	 * leastCostPathCalc defined in here.
-	 *
-	 * @Throws {@link IllegalStateException} if vehicle is null
-	 */
 	@Override
 	public double getTransportTime(Location fromId, Location toId, double departureTime, Driver driver,
 			Vehicle vehicle) {
-		// If the origin and destination are the same, transport time is zero
-		if (fromId == toId || Objects.equals(fromId.getId(), toId.getId())) {
-			return 0.0;
-		}
+		return transportData(fromId, toId, departureTime, vehicle).transportTime;
+	}
 
-		// Use a default vehicle if none is provided
+	private TransportData transportData(Location fromId, Location toId, double departureTime, Vehicle vehicle) {
+		if (fromId == toId || Objects.equals(fromId.getId(), toId.getId())) {
+			return ZERO;
+		}
 		if (vehicle == null) {
 			vehicle = getDefaultVehicle(fromId);
 		}
-
-		// Ensure departure time is non-negative
-		if (departureTime < 0) {
-			departureTime = 0;
-		}
 		Link fromLink = network.getLinks().get(getLinkId(fromId.getId()));
 		Link toLink = network.getLinks().get(getLinkId(toId.getId()));
-
-		// Create the transport data key using zone information if available
-		TransportDataKey transportDataKey = createTransportDataKey(fromId, toId, departureTime, vehicle, fromLink,
-				toLink);
-
-		// Retrieve the transport data from the shared cache
+		TransportDataKey key = createTransportDataKey(fromId, toId, Math.max(0, departureTime),
+				vehicle, fromLink, toLink);
 		cacheRequestedCounter.incCounter();
 		recordCacheRequest();
-		TransportData data = sharedCostCache.get(transportDataKey);
-
-		// If cached data is found, return the cached transport time
+		TransportData data = costCache.get(key);
 		if (data != null) {
 			cacheHitCounter.incCounter();
 			recordCacheHit();
-			return data.transportTime;
-		} else {
-			// Notify listeners that calculation is starting
-			informStartCalc();
-
-			// Compute the transport data and cache it
-			TransportData newData = computeAndCacheTransportData(fromId, toId, departureTime, vehicle,
-					transportDataKey, fromLink, toLink);
-
-			// Notify listeners that calculation has ended
+			return data;
+		}
+		informStartCalc();
+		try {
+			return computeAndCacheTransportData(vehicle, key, fromLink, toLink);
+		} finally {
 			informEndCalc();
-
-			return newData.transportTime;
 		}
 	}
 
@@ -792,66 +744,10 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 			l.startCalculation(threadId);
 	}
 
-	/**
-	 * Gets the transport-costs.
-	 *
-	 * <p>
-	 * If <code>fromId.equals(toId)</code> it returns 0.0. Otherwise, it looks up in
-	 * the cache whether the transport-costs have already been computed (see
-	 * {@link TransportDataKey}, {@link TransportData}). If so, it returns the
-	 * cached travel-cost value. If not, it computes and caches new values with the
-	 * leastCostPathCalc defined in here.
-	 *
-	 * @Throws {@link IllegalStateException} if vehicle is null
-	 */
 	@Override
 	public double getTransportCost(Location fromId, Location toId, double departureTime, Driver driver,
 			Vehicle vehicle) {
-		// If the origin and destination are the same, transport cost is zero
-		if (fromId == toId || Objects.equals(fromId.getId(), toId.getId())) {
-			return 0.0;
-		}
-
-		// Use a default vehicle if none is provided
-		if (vehicle == null) {
-			vehicle = getDefaultVehicle(fromId);
-		}
-
-		// Ensure departure time is non-negative
-		if (departureTime < 0) {
-			departureTime = 0;
-		}
-
-		Link fromLink = network.getLinks().get(getLinkId(fromId.getId()));
-		Link toLink = network.getLinks().get(getLinkId(toId.getId()));
-
-		// Create the transport data key using zone information if available
-		TransportDataKey transportDataKey = createTransportDataKey(fromId, toId, departureTime, vehicle, fromLink,
-				toLink);
-
-		// Retrieve the transport data from the shared cache
-		cacheRequestedCounter.incCounter();
-		recordCacheRequest();
-		TransportData data = sharedCostCache.get(transportDataKey);
-
-		// If cached data is found, return the cached transport cost
-		if (data != null) {
-			cacheHitCounter.incCounter();
-			recordCacheHit();
-			return data.transportCosts;
-		} else {
-			// Notify listeners that calculation is starting
-			informStartCalc();
-
-			// Compute the transport data and cache it
-			TransportData newData = computeAndCacheTransportData(fromId, toId, departureTime, vehicle,
-					transportDataKey, fromLink, toLink);
-
-			// Notify listeners that calculation has ended
-			informEndCalc();
-
-			return newData.transportCosts;
-		}
+		return transportData(fromId, toId, departureTime, vehicle).transportCosts;
 	}
 
 	private Integer getZone(Link link) {
@@ -861,64 +757,9 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		});
 	}
 
-	/**
-	 * Gets the distance for the transport.
-	 *
-	 * <p>
-	 * If <code>fromId.equals(toId)</code> it returns 0.0. Otherwise, it looks up in
-	 * the cache whether the transport-distance has already been computed (see
-	 * {@link TransportDataKey}, {@link TransportData}). If so, it returns the
-	 * cached distance. If not, it computes and caches new values with the
-	 * leastCostPathCalc defined in here.
-	 *
-	 * @Throws {@link IllegalStateException} if vehicle is null
-	 */
 	@Override
 	public double getDistance(Location fromId, Location toId, double departureTime, Vehicle vehicle) {
-		// If the origin and destination are the same, distance is zero
-		if (fromId == toId || Objects.equals(fromId.getId(), toId.getId())) {
-			return 0.0;
-		}
-
-		// Use a default vehicle if none is provided
-		if (vehicle == null) {
-			vehicle = getDefaultVehicle(fromId);
-		}
-
-		// Ensure departure time is non-negative
-		if (departureTime < 0) {
-			departureTime = 0;
-		}
-		Link fromLink = network.getLinks().get(getLinkId(fromId.getId()));
-		Link toLink = network.getLinks().get(getLinkId(toId.getId()));
-
-		// Create the transport data key using zone information if available
-		TransportDataKey transportDataKey = createTransportDataKey(fromId, toId, departureTime, vehicle, fromLink,
-				toLink);
-
-		// Retrieve the transport data from the shared cache
-		cacheRequestedCounter.incCounter();
-		recordCacheRequest();
-		TransportData data = sharedCostCache.get(transportDataKey);
-
-		// If cached data is found, return the cached transport distance
-		if (data != null) {
-			cacheHitCounter.incCounter();
-			recordCacheHit();
-			return data.transportDistance;
-		} else {
-			// Notify listeners that calculation is starting
-			informStartCalc();
-
-			// Compute the transport data and cache it
-			TransportData newData = computeAndCacheTransportData(fromId, toId, departureTime, vehicle, transportDataKey,
-					fromLink, toLink);
-
-			// Notify listeners that calculation has ended
-			informEndCalc();
-
-			return newData.transportDistance;
-		}
+		return transportData(fromId, toId, departureTime, vehicle).transportDistance;
 	}
 
 	/**
@@ -996,69 +837,39 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 
 	@Override
 	public LeastCostPathCalculator getRouter() {
-		long threadId = Thread.currentThread().threadId();
-		return legacyRouterCache.computeIfAbsent(threadId, id -> {
-			LeastCostPathCalculator calc = leastCostPathCalculatorFactory
-					.createPathCalculator(network, travelDisutility, travelTime);
-			LOGGER.trace("Created thread-local router via getRouter for thread {}", id);
-			return calc;
-		});
-	}
-
-	// private LeastCostPathCalculator createLeastCostPathCalculator() {
-	// LeastCostPathCalculator router =
-	// routerCache.get(Thread.currentThread().getId());
-	// if (router == null) {
-	// LeastCostPathCalculator newRouter =
-	// leastCostPathCalculatorFactory.createPathCalculator(network,
-	// travelDisutility, travelTime);
-	// router = routerCache.putIfAbsent(Thread.currentThread().getId(), newRouter);
-	// if (router == null) {
-	// router = newRouter;
-	// }
-	// }
-	// return router;
-	// }
-
-	private record RouterHandle(LeastCostPathCalculator router, boolean pooled) {}
-
-	private RouterHandle borrowRouter() {
-		LeastCostPathCalculator router = routerPool.poll();
-		if (router != null) {
-			return new RouterHandle(router, true);
-		}
-
-		if (routerPoolCount.get() < routerPoolSize) {
-			if (routerPoolCount.incrementAndGet() <= routerPoolSize) {
-				LeastCostPathCalculator created = leastCostPathCalculatorFactory.createPathCalculator(network, travelDisutility, travelTime);
-				LOGGER.trace("Created pooled router. poolSize={} created={}", routerPoolSize, routerPoolCount.get());
-				return new RouterHandle(created, true);
+		return (from, to, time, person, vehicle) -> {
+			LeastCostPathCalculator router = borrowRouter();
+			try {
+				return router.calcLeastCostPath(from, to, time, person, vehicle);
+			} finally {
+				routers.add(router);
 			}
-			routerPoolCount.decrementAndGet();
-		}
-
-		router = routerPool.poll();
-		if (router != null) {
-			return new RouterHandle(router, true);
-		}
-
-		long threadId = Thread.currentThread().threadId();
-		LeastCostPathCalculator fallback = legacyRouterCache.computeIfAbsent(threadId,
-				id -> {
-					LeastCostPathCalculator calc = leastCostPathCalculatorFactory.createPathCalculator(network, travelDisutility, travelTime);
-					LOGGER.trace("Created thread-local router for thread {}", id);
-					return calc;
-				});
-		return new RouterHandle(fallback, false);
+		};
 	}
 
-	private void returnRouter(RouterHandle handle) {
-		if (handle == null || !handle.pooled) {
-			return;
+	private LeastCostPathCalculator borrowRouter() {
+		LeastCostPathCalculator available = routers.poll();
+		if (available != null) {
+			return available;
 		}
-		LeastCostPathCalculator router = handle.router();
-		if (router != null) {
-			routerPool.offer(router);
+		// Serialize first use of the shared factory, never the path searches.
+		synchronized (routers) {
+			available = routers.poll();
+			if (available != null) {
+				return available;
+			}
+			if (createdRouters < routerPoolSize) {
+				LeastCostPathCalculator created = leastCostPathCalculatorFactory
+						.createPathCalculator(network, travelDisutility, travelTime);
+				createdRouters++;
+				return created;
+			}
+		}
+		try {
+			return routers.take();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Interrupted waiting for a routing calculator", e);
 		}
 	}
 
@@ -1089,14 +900,13 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		return roadPricingCalc;
 	}
 
-	private TransportData computeAndCacheTransportData(Location fromId, Location toId, double departureTime,
-			Vehicle vehicle, TransportDataKey key, Link fromLink, Link toLink) {
+	private TransportData computeAndCacheTransportData(Vehicle vehicle, TransportDataKey key,
+			Link fromLink, Link toLink) {
+		// Use a fixed representative, independent of which worker requests this time bin first.
+		double departureTime = key.getTime() * timeSliceWidth;
 		org.matsim.vehicles.Vehicle matsimVehicle = getMatsimVehicle(vehicle);
-		RouterHandle routerHandle = borrowRouter();
-		LeastCostPathCalculator router = routerHandle.router();
-
-		Path path = router.calcLeastCostPath(fromLink.getToNode(), toLink.getFromNode(), departureTime, null,
-				matsimVehicle);
+		Path path = getRouter().calcLeastCostPath(fromLink.getToNode(), toLink.getFromNode(),
+				departureTime, null, matsimVehicle);
 
 		double additionalCostTo = travelDisutility.getLinkTravelDisutility(toLink, departureTime + path.travelTime,
 				null, matsimVehicle);
@@ -1110,7 +920,7 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 
 		TransportData newData = new TransportData(path.travelCost + additionalCostTo,
 				path.travelTime + additionalTimeTo, travelDistance);
-		TransportData existing = sharedCostCache.putIfAbsent(key, newData);
+		TransportData existing = costCache.putIfAbsent(key, newData);
 		if (existing == null) {
 			cacheMemorizedCounter.incCounter();
 			recordCacheMemoized();
@@ -1119,7 +929,6 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 			cacheHitCounter.incCounter();
 			recordCacheHit();
 		}
-		returnRouter(routerHandle);
 		return existing;
 	}
 
@@ -1144,7 +953,7 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		long periodHits = Math.max(0L, totalHits - lastSummaryTotalHits.getAndSet(totalHits));
 		long periodMemoized = Math.max(0L, totalMemoized - lastSummaryTotalMemoized.getAndSet(totalMemoized));
 
-		return new CacheStatsSnapshot(sharedCostCache.size(), totalRequests, totalHits, totalMemoized,
+		return new CacheStatsSnapshot(costCache.size(), totalRequests, totalHits, totalMemoized,
 				periodRequests, periodHits, periodMemoized);
 	}
 

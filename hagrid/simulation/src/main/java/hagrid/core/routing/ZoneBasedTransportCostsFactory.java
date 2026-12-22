@@ -66,7 +66,7 @@ public class ZoneBasedTransportCostsFactory implements VRPTransportCostsFactory 
                 zoneBuilder.setZoneBasedEuclideanThreshold(zoneBasedEuclideanThresholdMeters);
             }
             
-            // Create ZoneBasedTransportCosts, which uses the shared cache
+            // Keep each mode on its own network cost cache.
             byModeVRPTransportCosts.put(mode, zoneBuilder.build());
         }
 

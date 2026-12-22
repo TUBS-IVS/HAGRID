@@ -4,14 +4,11 @@ import com.graphhopper.jsprit.core.algorithm.VehicleRoutingAlgorithm;
 import com.graphhopper.jsprit.core.algorithm.box.Jsprit;
 import com.graphhopper.jsprit.core.algorithm.listener.VehicleRoutingAlgorithmListeners;
 import com.graphhopper.jsprit.core.algorithm.state.StateManager;
-import com.graphhopper.jsprit.core.algorithm.state.UpdateEndLocationIfRouteIsOpen;
 import com.graphhopper.jsprit.core.algorithm.termination.IterationWithoutImprovementTermination;
 import com.graphhopper.jsprit.core.problem.VehicleRoutingProblem;
 import com.graphhopper.jsprit.core.problem.constraint.ConstraintManager;
 import com.graphhopper.jsprit.core.problem.constraint.ConstraintManager.Priority;
 import com.graphhopper.jsprit.core.problem.constraint.ServiceDeliveriesFirstConstraint;
-import com.graphhopper.jsprit.core.problem.constraint.SwitchNotFeasible;
-import com.graphhopper.jsprit.core.problem.constraint.VehicleDependentTimeWindowConstraints;
 
 import hagrid.core.HagridPaths;
 
@@ -88,35 +85,7 @@ public class HAGRIDRouterUtils {
                                                               int jspritIterations, Network network,
                                                               double uTurnPenaltyCost) {
         StateManager stateManager = new StateManager(vrp);
-        ConstraintManager constraintManager = new ConstraintManager(vrp, stateManager);
-
-        stateManager.addStateUpdater(new RouteRealStartTimeMemorizer(stateManager, vrp.getTransportCosts()));
-        stateManager.updateLoadStates();
-        stateManager.updateTimeWindowStates();
-        //TODO TEST
-        // stateManager.updateSkillStates();
-        stateManager.addStateUpdater(new UpdateEndLocationIfRouteIsOpen());
-        stateManager.addStateUpdater(new OpenRouteStateVerifier());
-        stateManager.addStateUpdater(new UpdateDepartureTimeAndPracticalTimeWindows(stateManager,
-                vrp.getTransportCosts(), MAXROUTEDURATION));
-
-        constraintManager.addConstraint(
-                new MaxRouteDurationConstraint(MAXROUTEDURATION, stateManager, vrp.getTransportCosts()),
-                Priority.CRITICAL);
-        constraintManager.addConstraint(
-                new TimeWindowConstraintWithDriverTime(stateManager, vrp.getTransportCosts(), MAXROUTEDURATION),
-                Priority.CRITICAL);
-
-        constraintManager.addConstraint(new VehicleDependentTimeWindowConstraints(stateManager,
-                vrp.getTransportCosts(), vrp.getActivityCosts()), ConstraintManager.Priority.HIGH);
-        constraintManager.addConstraint(new ServiceDeliveriesFirstConstraint(),
-                ConstraintManager.Priority.CRITICAL);
-
-        constraintManager.addTimeWindowConstraint();
-        constraintManager.addLoadConstraint();
-        // TODO 
-        // constraintManager.addSkillsConstraint();
-        constraintManager.addConstraint(new SwitchNotFeasible(stateManager));
+        ConstraintManager constraintManager = createConstraints(vrp, stateManager, MAXROUTEDURATION);
 
         // Soft U-turn penalty: discourages reverse-link maneuvers in route solutions
         if (network != null && uTurnPenaltyCost > 0.0) {
@@ -185,10 +154,30 @@ public class HAGRIDRouterUtils {
         algorithm.setMaxIterations(iterations);
         algorithm.addTerminationCriterion(new IterationWithoutImprovementTermination(termination));
         algorithm.getAlgorithmListeners().addListener(new StopWatch(), VehicleRoutingAlgorithmListeners.Priority.HIGH);
-        algorithm.addListener(new DepartureTimeReScheduler());
+        algorithm.addListener(new DepartureTimeReScheduler(MAXROUTEDURATION));
   
 
         return algorithm;
+    }
+
+    /** Register HAGRID rules only. Jsprit.Builder adds the standard constraints and state updaters. */
+    public static ConstraintManager createConstraints(
+            VehicleRoutingProblem vrp, StateManager stateManager, int maxRouteDurationSeconds) {
+        ConstraintManager constraintManager = new ConstraintManager(vrp, stateManager);
+        stateManager.addStateUpdater(new RouteRealStartTimeMemorizer(stateManager, vrp.getTransportCosts()));
+        stateManager.addStateUpdater(new OpenRouteStateVerifier());
+        stateManager.addStateUpdater(new UpdateDepartureTimeAndPracticalTimeWindows(stateManager,
+                vrp.getTransportCosts(), maxRouteDurationSeconds));
+
+        constraintManager.addConstraint(
+                new MaxRouteDurationConstraint(maxRouteDurationSeconds, stateManager, vrp.getTransportCosts()),
+                Priority.CRITICAL);
+        constraintManager.addConstraint(
+                new TimeWindowConstraintWithDriverTime(stateManager, vrp.getTransportCosts(), maxRouteDurationSeconds),
+                Priority.CRITICAL);
+        constraintManager.addConstraint(new ServiceDeliveriesFirstConstraint(),
+                ConstraintManager.Priority.CRITICAL);
+        return constraintManager;
     }
 
     /**

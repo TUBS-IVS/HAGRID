@@ -125,10 +125,8 @@ public class TimeWindowConstraintWithDriverTime implements HardActivityConstrain
 			 *                       		                 |--- vehicle's arrival @nextAct
 			 *        latest arrival of vehicle @nextAct ---|                     
 			 */
-			if(arrTimeAtNextAct > latestVehicleArrival){
-				return ConstraintsStatus.NOT_FULFILLED_BREAK;
-			}
-			if(arrTimeAtNextAct > latestArrTimeAtNextAct){
+			// This detour may miss the shift end while a later insertion still fits.
+			if (arrTimeAtNextAct > latestVehicleArrival || arrTimeAtNextAct > latestArrTimeAtNextAct) {
 				return ConstraintsStatus.NOT_FULFILLED;
 			}
 			/*
