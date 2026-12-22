@@ -7,7 +7,6 @@ import org.matsim.freight.carriers.Carrier;
 import org.matsim.freight.carriers.CarrierPlan;
 import org.matsim.freight.carriers.Carriers;
 import org.matsim.freight.carriers.CarriersUtils;
-import org.matsim.freight.carriers.jsprit.NetworkRouter;
 import org.matsim.freight.carriers.jsprit.VRPTransportCosts;
 
 import com.graphhopper.jsprit.core.algorithm.VehicleRoutingAlgorithm;
@@ -37,7 +36,12 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.Optional;
 import org.matsim.freight.carriers.CarrierService;
 import java.util.Locale;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import org.matsim.vehicles.VehicleUtils;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import hagrid.core.HagridConfig;
@@ -66,7 +70,7 @@ public class Router {
     private static final String CACHE_FILE_PREFIX = "carrier_";
     private static final String CACHE_FILE_SUFFIX = ".xml"; // plain xml (no gzip)
     // version removed from file name pattern per requirement; keep constant if needed for future invalidation
-    private static final String CACHE_VERSION = "v1"; 
+    private static final String CACHE_VERSION = "v2";
     // =================================================
 
     private static final boolean CACHE_IO_AVAILABLE = initCacheIoFlag();
@@ -315,24 +319,15 @@ public class Router {
         ensureCacheInitialized();
         LOGGER.info("Starting routing of carriers using {}...", threadingType);
 
-        long cacheFileCount = 0L;
-        if (carrierCacheEnabled) {
-            try {
-                cacheFileCount = Files.list(carrierCacheDir)
-                        .filter(p -> p.getFileName().toString().startsWith(CACHE_FILE_PREFIX) && p.getFileName().toString().endsWith(CACHE_FILE_SUFFIX))
-                        .count();
-            } catch (Exception e) {
-                LOGGER.warn("Could not enumerate cache directory {}: {}", carrierCacheDir, e.toString());
+        for (Carrier carrier : carriers.getCarriers().values()) {
+            var selected = carrier.getSelectedPlan();
+            if (selected != null && !RoutingSolutions.rerouteIfComplete(carrier, selected, netBasedCosts)) {
+                LOGGER.warn("Discarding stale plans for carrier {}", carrier.getId());
+                carrier.clearPlans();
+                carrier.getAttributes().removeAttribute("totalDeliveries");
             }
         }
-
-        int cachedBefore = 0;
-        if (carrierCacheEnabled) {
-            cachedBefore = preloadCarrierPlansFromCache(carriers);
-            LOGGER.info("[CACHE] preload restoredPlans={} existingCacheFiles={} totalCarriers={} (dir={})", cachedBefore, cacheFileCount, carriers.getCarriers().size(), carrierCacheDir);
-        }
-
-        // Carriers already having a plan after preload
+        int cachedBefore = preloadCarrierPlansFromCache(carriers, netBasedCosts);
         long withPlan = carriers.getCarriers().values().stream().filter(c -> c.getSelectedPlan() != null).count();
 
         List<Carrier> carriersNeedingRouting = carriers.getCarriers().values().stream()
@@ -447,7 +442,7 @@ public class Router {
                                         routeCarrier(carrier, netBasedCosts, network, progress, sortedCarriers.size(), carrierType);
                                     } catch (InterruptedException ie) {
                                         Thread.currentThread().interrupt();
-                                        LOGGER.error("Interrupted during gating", ie);
+                                        throw new IllegalStateException("Interrupted routing " + carrier.getId(), ie);
                                     } finally {
                                         if (acquired)
                                             bigGateFjp.release();
@@ -519,9 +514,6 @@ public class Router {
                                 final int services = carrier.getServices().size();
                                 try {
                                     routeCarrier(carrier, netBasedCosts, network, progress, sortedCarriers.size(), carrierType);
-                                } catch (Exception ex) {
-                                    LOGGER.error("Routing failed for carrier {}: {}", carrier.getId(),
-                                            ex.getMessage(), ex);
                                 } finally {
                                     int done = finishedCounter.incrementAndGet();
                                     if (services >= BIG_THRESHOLD) {
@@ -581,7 +573,7 @@ public class Router {
                                     routeCarrier(carrier, netBasedCosts, network, progress, sortedCarriers.size(), carrierType);
                                 } catch (InterruptedException ie) {
                                     Thread.currentThread().interrupt();
-                                    LOGGER.error("Interrupted during gating", ie);
+                                    throw new IllegalStateException("Interrupted routing " + carrier.getId(), ie);
                                 } finally {
                                     if (acquired)
                                         bigGateRx.release();
@@ -613,21 +605,17 @@ public class Router {
                             .blockLast();
                     break;
             }
-        } catch (InterruptedException | ExecutionException e) {
-            LOGGER.error("Error in parallel routing execution", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted during " + carrierType + " routing", e);
+        } catch (ExecutionException e) {
+            throw new IllegalStateException("Failed " + carrierType + " routing: " + e.getCause(), e.getCause());
+        } finally {
+            stopStatusScheduler();
         }
-
         long endTime = System.currentTimeMillis();
-        // Stop global status scheduler
-        stopStatusScheduler();
         LOGGER.info("Finished routing ({} newly routed + {} cached) using {} in {} seconds.",
                 carriersNeedingRouting.size(), cachedBefore, threadingType, (endTime - startTime) / 1000);
-
-        // Plotting the runtime
-        // HAGRIDRouterUtils.plotCumulativeRoutingRuntime(startTime, endTime,
-        // routedTimes, threadingType.toString(), carrierType);
-        // HAGRIDRouterUtils.plotIndividualRoutingRuntime(startTime, routedTimes,
-        // threadingType.toString(), carrierType);
     }
 
     /**
@@ -652,31 +640,6 @@ public class Router {
         String attrCarrierType = carrier.getAttributes().getAttribute("carrierType") == null ? "delivery"
                 : carrier.getAttributes().getAttribute("carrierType").toString();
         String effectiveCarrierType = (overrideCarrierType != null && !overrideCarrierType.isBlank()) ? overrideCarrierType : attrCarrierType;
-        if (carrierCacheEnabled) {
-            try {
-                if (tryRestoreCarrierPlanFromCache(carrier, services, clazz)) {
-                    deliveriesTotal = getOrComputeTotalDeliveries(carrier); // ensure attribute
-                    int shipments = carrier.getShipments().size();
-                    int totalCapacityDemand = deliveriesTotal;
-                    int b2b = carrier.getServices().values().stream()
-                            .map(s -> s.getAttributes().getAttribute("b2b"))
-                            .mapToInt(o -> (o instanceof Integer) ? (Integer) o : 0)
-                            .sum();
-                    int b2c = carrier.getServices().values().stream()
-                            .map(s -> s.getAttributes().getAttribute("b2c"))
-                            .mapToInt(o -> (o instanceof Integer) ? (Integer) o : 0)
-                            .sum();
-                    metrics.add(new CarrierRoutingMetrics(
-                            carrier.getId().toString(), provider, services, shipments, totalCapacityDemand,
-                            b2b, b2c, clazz, threadingType.toString(), effectiveCarrierType,
-                            -1, -1, 0));
-                    LOGGER.info("[CACHE-HIT] Using cached plan for carrier {} (services={} deliveries={})", carrier.getId(), services, deliveriesTotal);
-                    return;
-                }
-            } catch (Exception e) {
-                LOGGER.warn("Cache restore failed for carrier {}: {} -> continue without cache", carrier.getId(), e.toString());
-            }
-        }
         double start = System.currentTimeMillis();
         String workerThread = Thread.currentThread().getName();
         if (statusLogger != null) {
@@ -717,15 +680,15 @@ public class Router {
                 }
             });
             long jspritStart = System.currentTimeMillis();
-            CarrierPlan newPlan = RoutingSolutions.completePlan(carrier, algorithm.searchSolutions());
+            var candidates = algorithm.searchSolutions();
             long jspritEnd = System.currentTimeMillis();
-            LOGGER.info("JSPRIT solution for carrier {} found. Search took {}s (class={} deliveries={})",
+            LOGGER.info("JSPRIT search for carrier {} finished. Search took {}s (class={} deliveries={})",
                     carrier.getId(), (System.currentTimeMillis() - start) / 1000, clazz, deliveriesTotal);
             // Step B warns if its own uTurnPenalty differs from the value routing used here.
             HAGRIDRouterUtils.recordUTurnPenalty(carrier, getUTurnPenaltyCost());
             CarriersUtils.setJspritIterations(carrier, iterationCounter.get());
             long routeStart = System.currentTimeMillis();
-            NetworkRouter.routePlan(newPlan, netBasedCosts);
+            CarrierPlan newPlan = RoutingSolutions.completePlan(carrier, candidates, netBasedCosts);
             long routeEnd = System.currentTimeMillis();
             carrier.addPlan(newPlan);
             carrier.setSelectedPlan(newPlan);
@@ -770,6 +733,7 @@ public class Router {
                         services, clazz, threadingType.toString(), elapsed, workerThread, ex.toString());
             }
             activeCarriers.remove(carrier.getId().toString());
+            throw new IllegalStateException("Routing failed for carrier " + carrier.getId() + ": " + ex.getMessage(), ex);
         }
     }
 
@@ -818,7 +782,8 @@ public class Router {
     }
 
     // ===== Cache helper methods =====
-    private boolean tryRestoreCarrierPlanFromCache(Carrier targetCarrier, int services, String clazz) {
+    private boolean tryRestoreCarrierPlanFromCache(Carrier targetCarrier, int services, String clazz,
+            VRPTransportCosts costs) {
         if (!carrierCacheEnabled || !CACHE_IO_AVAILABLE) return false;
         Path file = buildCacheFilePath(targetCarrier.getId().toString());
         if (file == null || !Files.exists(file)) return false;
@@ -833,29 +798,16 @@ public class Router {
             Object v = cached.getAttributes().getAttribute("cacheVersion");
             if (v == null || !CACHE_VERSION.equals(v.toString())) return false;
             if (cached.getSelectedPlan() == null
-                    || !cached.getServices().keySet().equals(targetCarrier.getServices().keySet())
-                    || !cached.getShipments().keySet().equals(targetCarrier.getShipments().keySet())
-                    || !RoutingSolutions.coversAllJobs(targetCarrier, cached.getSelectedPlan())) {
+                    || !routingSettings(targetCarrier).equals(cached.getAttributes().getAttribute("routingSettings"))
+                    || !RoutingSolutions.rerouteIfComplete(targetCarrier, cached.getSelectedPlan(), costs)) {
                 LOGGER.warn("Ignoring cached tours with mismatched demand for carrier {}", targetCarrier.getId());
                 return false;
             }
 
-            // If we restore a plan from cache, we must also ensure that the services and vehicles are exactly as in the cached carrier.
-            // Remove all existing services and vehicles, then add all from the cached carrier for full consistency.
-            if (targetCarrier.getPlans().isEmpty()) {
-                // Remove all existing services
-                targetCarrier.getServices().clear();
-                // Remove all existing vehicles
-                targetCarrier.getCarrierCapabilities().getCarrierVehicles().clear();
-                // Add all services from cache
-                cached.getServices().forEach((id, service) -> CarriersUtils.addService(targetCarrier, service));
-                // Add all vehicles from cache
-                cached.getCarrierCapabilities().getCarrierVehicles().forEach((id, vehicle) -> targetCarrier.getCarrierCapabilities().getCarrierVehicles().put(id, vehicle));
-                // Add plans
-                cached.getPlans().forEach(targetCarrier::addPlan);
-                if (cached.getSelectedPlan() != null) targetCarrier.setSelectedPlan(cached.getSelectedPlan());
-            }
-            // If plan was not loaded, do not touch services (keep as is)
+            // Only transfer the validated plan. Demand, fleet and attributes belong to this run.
+            CarrierPlan restored = cached.getSelectedPlan();
+            targetCarrier.addPlan(restored);
+            targetCarrier.setSelectedPlan(restored);
             copyAttrIfExists(cached, targetCarrier, "jspritIterations");
             copyAttrIfExists(cached, targetCarrier, "jspritComputationTime");
             // compute and store deliveries
@@ -869,11 +821,44 @@ public class Router {
         }
     }
 
+    // The XML reader resolves vehicle types from the current run. Store the original parameters
+    // separately so changes to a type with the same ID cannot masquerade as a cache hit.
+    private String routingSettings(Carrier carrier) {
+        var settings = new java.util.StringJoiner("\0");
+        var fleet = carrier.getCarrierCapabilities();
+        settings.add(CarriersUtils.getCarrierMode(carrier)).add(fleet.getFleetSize().name())
+                .add(Integer.toString(getJspritIterations())).add(Double.toString(getUTurnPenaltyCost()))
+                .add(System.getProperty(HAGRIDRouterUtils.JSPRIT_SEED_PROPERTY, ""));
+        fleet.getCarrierVehicles().values().stream().sorted(Comparator.comparing(v -> v.getId().toString()))
+                .forEach(vehicle -> {
+                    var type = vehicle.getType();
+                    var cost = type.getCostInformation();
+                    settings.add(vehicle.getId().toString()).add(vehicle.getLinkId().toString())
+                            .add(Double.toString(vehicle.getEarliestStartTime()))
+                            .add(Double.toString(vehicle.getLatestEndTime()))
+                            .add(type.getId().toString()).add(type.getNetworkMode())
+                            .add(String.valueOf(type.getCapacity().getOther()))
+                            .add(Double.toString(type.getMaximumVelocity()))
+                            .add(String.valueOf(cost.getFixedCosts())).add(String.valueOf(cost.getCostsPerMeter()))
+                            .add(String.valueOf(cost.getCostsPerSecond()))
+                            .add(String.valueOf(VehicleUtils.getCostsPerSecondInService(cost)))
+                            .add(String.valueOf(VehicleUtils.getCostsPerSecondWaiting(cost)))
+                            .add(CarriersUtils.getSkills(type).toString());
+                });
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(settings.toString().getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private void persistCarrierToCache(Carrier carrier) {
         if (!carrierCacheEnabled || !CACHE_IO_AVAILABLE) return;
         if (carrier.getSelectedPlan() == null) return;
         try {
             carrier.getAttributes().putAttribute("cacheVersion", CACHE_VERSION);
+            carrier.getAttributes().putAttribute("routingSettings", routingSettings(carrier));
             getOrComputeTotalDeliveries(carrier);
             Carriers wrapper = new Carriers();
             wrapper.addCarrier(carrier);
@@ -920,17 +905,16 @@ public class Router {
 
     /**
      * Preload cached plans for carriers that have individual cache files.
-     * Adds metrics for cache hits, so downstream reporting includes them.
      * @return number of carriers restored from cache
      */
-    private int preloadCarrierPlansFromCache(Carriers carriers) {
+    private int preloadCarrierPlansFromCache(Carriers carriers, VRPTransportCosts costs) {
         if (!carrierCacheEnabled || !CACHE_IO_AVAILABLE) return 0;
         int hits = 0;
         for (Carrier c : carriers.getCarriers().values()) {
             if (c.getSelectedPlan() != null) continue; // already has plan
             int services = c.getServices().size();
             String clazz = services >= BIG_THRESHOLD ? "LARGE" : "SMALL";
-            if (tryRestoreCarrierPlanFromCache(c, services, clazz) && c.getSelectedPlan() != null) {
+            if (tryRestoreCarrierPlanFromCache(c, services, clazz, costs) && c.getSelectedPlan() != null) {
                 // Only count restored plan; do NOT generate metrics here (metrics reflect runtime routing only)
                 hits++;
             }

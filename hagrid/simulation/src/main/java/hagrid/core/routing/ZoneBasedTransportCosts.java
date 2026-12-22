@@ -769,36 +769,28 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		return listeners;
 	}
 
-	/**
-	 * Backward transport-costs are approximated by calculating
-	 * <code>getTransportCost(fromId, toId, arrivalTime, driver, vehicle);</code>.
-	 *
-	 * <p>
-	 * This is a rather bad approximation. If you require this, you should implement
-	 * another {@link VehicleRoutingTransportCosts}
-	 *
-	 * @Throws {@link IllegalStateException} if vehicle is null
-	 */
 	@Override
 	public double getBackwardTransportCost(Location fromId, Location toId, double arrivalTime, Driver driver,
 			Vehicle vehicle) {
-		return getTransportCost(fromId, toId, arrivalTime, driver, vehicle);
+		double departure = arrivalTime - getBackwardTransportTime(fromId, toId, arrivalTime, driver, vehicle);
+		return getTransportCost(fromId, toId, departure, driver, vehicle);
 	}
 
-	/**
-	 * Backward transport-time are approximated by calculating
-	 * <code>getTransportTime(fromId, toId, arrivalTime, driver, vehicle);</code>.
-	 *
-	 * <p>
-	 * This is a rather bad approximation. If you require this, you should implement
-	 * another {@link VehicleRoutingTransportCosts}.
-	 *
-	 * @Throws {@link IllegalStateException} if vehicle is null
-	 */
+	/** Find the latest feasible departure in the piecewise constant forward travel-time profile. */
 	@Override
 	public double getBackwardTransportTime(Location fromId, Location toId, double arrivalTime, Driver driver,
 			Vehicle vehicle) {
-		return getTransportTime(fromId, toId, arrivalTime, driver, vehicle);
+		if (!Double.isFinite(arrivalTime)) throw new IllegalArgumentException("Invalid arrival time: " + arrivalTime);
+		double probe = arrivalTime;
+		while (true) {
+			double duration = getTransportTime(fromId, toId, probe, driver, vehicle);
+			double start = (int) (probe / timeSliceWidth) * (double) timeSliceWidth;
+			if (start <= 0 || arrivalTime - duration >= start) {
+				// A jump at a boundary may require arriving early and waiting.
+				return Math.max(duration, arrivalTime - probe);
+			}
+			probe = Math.nextDown(start);
+		}
 	}
 
 	private org.matsim.vehicles.Vehicle getMatsimVehicle(Vehicle vehicle) {
@@ -913,7 +905,7 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		double additionalTimeTo = travelTime.getLinkTravelTime(toLink, departureTime + path.travelTime, null,
 				matsimVehicle);
 
-		double travelDistance = fromLink.getLength();
+		double travelDistance = toLink.getLength();
 		for (Link link : path.links) {
 			travelDistance += link.getLength();
 		}

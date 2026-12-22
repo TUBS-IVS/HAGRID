@@ -187,7 +187,7 @@ public class HAGRIDScenarioBuilder {
      * @param simConfig the simulation configuration with paths
      * @throws Exception if carrier files cannot be read or written
      */
-    private static void mergeCarriers(CarrierVehicleTypes types, HAGRIDSimulationConfig simConfig) throws Exception {
+    static void mergeCarriers(CarrierVehicleTypes types, HAGRIDSimulationConfig simConfig) throws Exception {
         Instant start = Instant.now();
 
         Carriers delivery = new Carriers();
@@ -212,12 +212,6 @@ public class HAGRIDScenarioBuilder {
         supply.getCarriers().values().forEach(merged::addCarrier);
         LOGGER.info("Merged carrier collection contains {} carriers", merged.getCarriers().size());
 
-        // TODO: Temporary workaround: set routing parameters manually
-        for (Carrier carrier : merged.getCarriers().values()) {
-            CarriersUtils.setCarrierMode(carrier, "car");
-            CarriersUtils.setJspritIterations(carrier, 40);
-            CarriersUtils.setJspritComputationTime(carrier, 900.0);
-        }
         // Quick Fix service parcel type attributes (e.g. "Mixed" -> "MIXED" -> Change of enum values)
         fixServiceParcelTypeAttributes(merged);
 

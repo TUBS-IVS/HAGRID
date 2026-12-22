@@ -102,7 +102,7 @@ public class CarrierRouter implements Runnable {
 
             LOGGER.info("Routing process for carriers completed successfully.");
         } catch (Exception e) {
-            LOGGER.error("Error routing carriers", e);
+            throw new IllegalStateException("Carrier routing failed: " + e.getMessage(), e);
         }
     }
 

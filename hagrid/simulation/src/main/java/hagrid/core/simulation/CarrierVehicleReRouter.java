@@ -50,9 +50,9 @@ import org.matsim.freight.carriers.Carrier;
 import org.matsim.freight.carriers.CarrierPlan;
 import org.matsim.freight.carriers.CarrierVehicleTypes;
 import org.matsim.freight.carriers.CarriersUtils;
+import org.matsim.freight.carriers.ScheduledTour;
 import org.matsim.freight.carriers.jsprit.MatsimJspritFactory;
 import org.matsim.freight.carriers.jsprit.NetworkBasedTransportCosts;
-import org.matsim.freight.carriers.jsprit.NetworkRouter;
 import org.matsim.freight.carriers.jsprit.VRPTransportCosts;
 
 public final class CarrierVehicleReRouter {
@@ -65,8 +65,7 @@ public final class CarrierVehicleReRouter {
 
     private final TravelTime travelTimes;
 
-    private static final double MAXROUTEDURATIONHOUR = 7.0;
-    private static final int MAXROUTEDURATION = (int) MAXROUTEDURATIONHOUR * 3600;
+    private static final int MAXROUTEDURATION = HAGRIDRouterUtils.MAXROUTEDURATION;
 
     private static final int STARTOPTIMIZATION = 25;
     private static final int STOPOPTIMIZATION = 100;
@@ -301,18 +300,21 @@ public final class CarrierVehicleReRouter {
 
                 CarrierPlan plan;
                 try {
-                    plan = RoutingSolutions.completePlan(carrier, algorithm.searchSolutions());
+                    plan = RoutingSolutions.completePlan(carrier, algorithm.searchSolutions(), transportCosts);
                 } catch (RoutingSolutions.IncompletePlanException e) {
-                    if (!RoutingSolutions.coversAllJobs(carrier, carrierPlan)) {
+                    // Recompute legs on a copy. Invalid alternatives must never mutate the original.
+                    var tours = carrierPlan.getScheduledTours().stream()
+                            .map(t -> ScheduledTour.newInstance(t.getTour().duplicate(), t.getVehicle(), t.getDeparture()))
+                            .toList();
+                    plan = new CarrierPlan(tours);
+                    if (!RoutingSolutions.rerouteIfComplete(carrier, plan, transportCosts)) {
                         throw e;
                     }
-                    log.warn("{} Keeping existing complete tours.", e.getMessage());
+                    log.warn("{} Keeping existing stops with updated travel times.", e.getMessage());
+                    plan.setJspritScore(carrierPlan.getJspritScore());
                     HAGRIDRouterUtils.recordUnassignedJobs(carrier, List.of());
-                    return new RoutingRunResult(usingZoneBasedRouting,
-                            usingZoneBasedRouting ? countVisitedZones(carrier, carrierPlan) : -1);
                 }
                 CarriersUtils.setJspritIterations(carrier, iterationCounter.get());
-                NetworkRouter.routePlan(plan, transportCosts);
 
                 if (transportCosts instanceof ZoneBasedTransportCosts zoneCosts) {
                     String mode = CarriersUtils.getCarrierMode(carrier);
@@ -356,11 +358,8 @@ public final class CarrierVehicleReRouter {
                     netBasedTransportCosts = tpCostsBuilder.build();
                 }
 
-                if (replanningContext.getIteration() >= STARTOPTIMIZATION
-                        && replanningContext.getIteration() <= STOPOPTIMIZATION) {
-                    startCarrierReplanning = true;
-                }
-
+                int iteration = replanningContext.getIteration();
+                startCarrierReplanning = iteration >= STARTOPTIMIZATION && iteration <= STOPOPTIMIZATION;
             }
 
             @Override
@@ -399,7 +398,7 @@ public final class CarrierVehicleReRouter {
                             boolean usedZoneRouting = runResult.usedZoneRouting();
                             int visitedZones = runResult.visitedZones();
 
-                            long algoRunTime = (System.currentTimeMillis() - start) / 1000;
+                            double algoRunTime = (System.currentTimeMillis() - start) / 1000.0;
 
                             if (usedZoneRouting) {
                                 zoneBasedRoutingCount.incrementAndGet();
@@ -415,7 +414,7 @@ public final class CarrierVehicleReRouter {
                     currentNumber, tempList.size(), carrier.getId(), serviceCount, algoRunTime/60,
                     providerLabel);
 
-                            carrier.getAttributes().putAttribute("algoRunTime", (double) algoRunTime);
+                            carrier.getAttributes().putAttribute("algoRunTime", algoRunTime);
                             CarriersUtils.setJspritComputationTime(carrier, algoRunTime);
 
                         }, executor))
@@ -425,7 +424,8 @@ public final class CarrierVehicleReRouter {
                     CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).get();
                 } catch (InterruptedException | ExecutionException e) {
                     log.error("Error during parallel carrier routing", e);
-                    throw new RuntimeException("Parallel routing failed", e);
+                    if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Parallel routing failed: " + e, e);
                 } finally {
                     int totalZoneBased = zoneBasedRoutingCount.get();
                     int totalNetworkBased = networkRoutingCount.get();

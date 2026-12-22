@@ -127,6 +127,7 @@ class RoutingRegressionTest {
         .setType(VehicleTypeImpl.Builder.newInstance("truck").addCapacityDimension(0, 10).build())
         .build();
     var job = Service.Builder.newInstance("parcel").setLocation(Location.newInstance("s"))
+        .setTimeWindow(TimeWindow.newInstance(0, requested.getServiceStartTimeWindow().getEnd()))
         .addSizeDimension(0, 2).build();
     var route = VehicleRoute.Builder.newInstance(vehicle).addService(job).build();
     var missing = new VehicleRoutingProblemSolution(List.of(), 0);

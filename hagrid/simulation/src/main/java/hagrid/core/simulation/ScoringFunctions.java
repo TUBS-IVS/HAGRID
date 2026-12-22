@@ -5,19 +5,18 @@ import org.apache.logging.log4j.Logger;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.events.Event;
 import org.matsim.api.core.v01.events.LinkEnterEvent;
+import org.matsim.api.core.v01.events.VehicleEntersTrafficEvent;
+import org.matsim.api.core.v01.events.VehicleLeavesTrafficEvent;
 import org.matsim.api.core.v01.network.Link;
 import org.matsim.api.core.v01.network.Network;
 import org.matsim.api.core.v01.population.Activity;
 import org.matsim.api.core.v01.population.Leg;
-import org.matsim.core.gbl.Gbl;
 import org.matsim.core.population.routes.NetworkRoute;
 import org.matsim.core.scoring.ScoringFunction;
 import org.matsim.core.scoring.SumScoringFunction;
 import org.matsim.freight.carriers.Carrier;
 import org.matsim.freight.carriers.CarrierPlan;
 import org.matsim.freight.carriers.CarrierVehicle;
-import org.matsim.freight.carriers.CarriersUtils;
-import org.matsim.freight.carriers.ScheduledTour;
 import org.matsim.freight.carriers.TimeWindow;
 import org.matsim.freight.carriers.controller.CarrierScoringFunctionFactory;
 import org.matsim.freight.carriers.controller.FreightActivity;
@@ -25,6 +24,13 @@ import org.matsim.freight.carriers.jsprit.VehicleTypeDependentRoadPricingCalcula
 import org.matsim.vehicles.Vehicle;
 
 
+import org.matsim.freight.carriers.events.AbstractCarrierEvent;
+import org.matsim.freight.carriers.events.CarrierServiceStartEvent;
+import org.matsim.freight.carriers.events.CarrierShipmentDeliveryStartEvent;
+import org.matsim.freight.carriers.events.CarrierShipmentPickupStartEvent;
+import org.matsim.freight.carriers.events.CarrierTourEndEvent;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -131,7 +137,8 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
      * @author stefan
      *
      */
-    static class DriversActivityScoring implements SumScoringFunction.BasicScoring, SumScoringFunction.ActivityScoring {
+    static class DriversActivityScoring implements SumScoringFunction.BasicScoring,
+            SumScoringFunction.ActivityScoring, SumScoringFunction.ArbitraryEventScoring {
 
         private double score;
         private final CarrierCostTracker costTracker;
@@ -141,9 +148,8 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
         private final double missedTimeWindowPenalty = 5.0;
         private final double maxWorkDuration = 7.5 * 3600;
 
-        private double startTime = -1;
-        
-        private boolean isExceedingWorkTime = false;
+        private final Map<Id<Vehicle>, Double> firstService = new HashMap<>();
+        private final Set<Id<Vehicle>> overtimeCharged = new HashSet<>();
 
         public DriversActivityScoring(CarrierCostTracker costTracker) {
             super();
@@ -151,13 +157,26 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
         }
 
         @Override
-        public void finish() {
-//			try {
-//				fileWriter.close();
-//			} catch (IOException e) {
-//				// TODO Auto-generated catch block
-//				e.printStackTrace();
-//			}
+        public void finish() { }
+
+        // MATSim assigns a distinct simulation vehicle to each freight driver. FreightActivity
+        // itself has no driver ID, so track overtime from its corresponding start event.
+        @Override
+        public void handleEvent(Event event) {
+            if (event instanceof CarrierTourEndEvent end) {
+                firstService.remove(end.getVehicleId());
+                overtimeCharged.remove(end.getVehicleId());
+            } else if (event instanceof CarrierServiceStartEvent
+                    || event instanceof CarrierShipmentPickupStartEvent
+                    || event instanceof CarrierShipmentDeliveryStartEvent) {
+                var vehicle = ((AbstractCarrierEvent) event).getVehicleId();
+                if (vehicle == null) return;
+                double start = firstService.computeIfAbsent(vehicle, ignored -> event.getTime());
+                if (event.getTime() - start > maxWorkDuration && overtimeCharged.add(vehicle)) {
+                    score -= missedTimeWindowPenalty;
+                    costTracker.overtimeCosts += missedTimeWindowPenalty;
+                }
+            }
         }
 
         @Override
@@ -175,19 +194,6 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
             if(act instanceof FreightActivity) {
             	double actStartTime = act.getStartTime().seconds();
 
-            	if(startTime < 0) {
-            		startTime = actStartTime;
-            	}
-//            	
-            	if((actStartTime - startTime) > maxWorkDuration) {
-
-            		if(!isExceedingWorkTime) {
-            			score += (missedTimeWindowPenalty * -1);
-            			costTracker.overtimeCosts += missedTimeWindowPenalty;
-            		}
-            	}
-
-//                log.info(act + " start: " + Time.writeTime(actStartTime));
                 TimeWindow tw = ((FreightActivity) act).getTimeWindow();
                 if(actStartTime > tw.getEnd()){
                     double penalty_score = (-1)*(actStartTime - tw.getEnd())*missedTimeWindowPenalty;
@@ -238,26 +244,16 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
 
         @Override
         public void finish() {
-
+            CarrierPlan selected = carrier.getSelectedPlan();
+            costTracker.fixCosts = selected == null ? 0 : selected.getScheduledTours().stream()
+                    .filter(tour -> !tour.getTour().getTourElements().isEmpty())
+                    .mapToDouble(tour -> tour.getVehicle().getType().getCostInformation().getFixedCosts())
+                    .sum();
         }
 
         @Override
         public double getScore() {
-            double score = 0.;
-            CarrierPlan selectedPlan = carrier.getSelectedPlan();
-            if(selectedPlan == null) return 0.;            
-            for(ScheduledTour tour : selectedPlan.getScheduledTours()){    
-            	
-            	double tourStartTime = tour.getDeparture();
-            	
-                if(!tour.getTour().getTourElements().isEmpty()){
-                    double fixCost = tour.getVehicle().getType().getVehicleCostInformation().getFix();
-                    score += (-1) * fixCost;
-                    costTracker.fixCosts += fixCost;
-                }
-            }
-
-            return score;
+            return -costTracker.fixCosts;
         }
 
     }
@@ -268,12 +264,24 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
 	 * @author stefan
 	 *
 	 */
-	public static class SimpleDriversLegScoring implements SumScoringFunction.BasicScoring, SumScoringFunction.LegScoring {
+    public static class SimpleDriversLegScoring implements SumScoringFunction.BasicScoring,
+            SumScoringFunction.LegScoring, SumScoringFunction.ArbitraryEventScoring {
 
 		private double score = 0.0;
 		private final Network network;
 		private final Carrier carrier;
-		private final Set<CarrierVehicle> employedVehicles;
+        // A generic route carries neither the vehicle ID nor the number of entered links.
+        private final Map<Id<Vehicle>, ShortLeg> active = new HashMap<>();
+
+        private static final class ShortLeg {
+            final double departure;
+            Id<Link> entered;
+            double replaySeconds = Double.NaN;
+
+            ShortLeg(double departure) {
+                this.departure = departure;
+            }
+        }
 		private final double uTurnPenaltyCost;
 		private final CarrierCostTracker costTracker;
 
@@ -284,69 +292,100 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
 			this.carrier = carrier;
 			this.uTurnPenaltyCost = uTurnPenaltyCost;
 			this.costTracker = costTracker;
-			employedVehicles = new HashSet<>();
 		}
 
 		@Override
-		public void finish() { }
+		public void finish() {
+            // Only replay streams without traffic-exit events can have unmatched arrivals.
+            active.forEach((id, leg) -> {
+                if (Double.isFinite(leg.replaySeconds)) {
+                    charge(vehicleFor(id), network.getLinks().get(leg.entered).getLength(), leg.replaySeconds);
+                }
+            });
+            active.clear();
+        }
 
-		@Override
-		public double getScore() {
-			return score;
-		}
+        @Override
+        public double getScore() {
+            return score;
+        }
 
-		private double getTimeParameter(CarrierVehicle vehicle) {
-			return vehicle.getType().getCostInformation().getCostsPerSecond();
-		}
+        @Override
+        public void handleEvent(Event event) {
+            if (event instanceof VehicleEntersTrafficEvent start) {
+                active.put(start.getVehicleId(), new ShortLeg(start.getTime()));
+            } else if (event instanceof LinkEnterEvent link) {
+                var current = active.get(link.getVehicleId());
+                if (current == null) return;
+                if (current.entered == null) {
+                    current.entered = link.getLinkId();
+                } else {
+                    // Two or more entries produce a NetworkRoute, handled once in handleLeg.
+                    active.remove(link.getVehicleId());
+                }
+            } else if (event instanceof VehicleLeavesTrafficEvent end) {
+                var current = active.remove(end.getVehicleId());
+                if (current != null && current.entered != null) {
+                    charge(vehicleFor(end.getVehicleId()), network.getLinks().get(current.entered).getLength(),
+                            end.getTime() - current.departure);
+                }
+            }
+        }
 
-		private double getDistanceParameter(CarrierVehicle vehicle) {
-			return vehicle.getType().getCostInformation().getCostsPerMeter();
-		}
+        private CarrierVehicle vehicleFor(Id<Vehicle> id) {
+            var fleet = carrier.getCarrierCapabilities().getCarrierVehicles();
+            var vehicle = fleet.get(id);
+            if (vehicle != null) return vehicle;
+            // CarrierAgent creates one simulation vehicle per driver, even with an infinite fleet.
+            String prefix = "freight_" + carrier.getId() + "_veh_";
+            String driver = id.toString();
+            int suffix = driver.lastIndexOf('_');
+            if (driver.startsWith(prefix) && suffix > prefix.length()) {
+                vehicle = fleet.get(Id.createVehicleId(driver.substring(prefix.length(), suffix)));
+            }
+            if (vehicle == null) throw new IllegalStateException("Unknown freight vehicle " + id);
+            return vehicle;
+        }
 
-		@Override
-		public void handleLeg(Leg leg) {
-			if(leg.getRoute() instanceof NetworkRoute nRoute){
-				Id<Vehicle> vehicleId = nRoute.getVehicleId();
-				CarrierVehicle vehicle = CarriersUtils.getCarrierVehicle(carrier, vehicleId);
-				Gbl.assertNotNull(vehicle);
-				if(!employedVehicles.contains(vehicle)){
-					employedVehicles.add(vehicle);
-				}
-				double distance = 0.0;
-				if(leg.getRoute() instanceof NetworkRoute){
-					Link startLink = network.getLinks().get(leg.getRoute().getStartLinkId());
-					distance += startLink.getLength();
-					for(Id<Link> linkId : ((NetworkRoute) leg.getRoute()).getLinkIds()){
-						distance += network.getLinks().get(linkId).getLength();
+        @Override
+        public void handleLeg(Leg leg) {
+            if (!(leg.getRoute() instanceof NetworkRoute route)) {
+                // Some event replays deliver arrival directly without a traffic-exit event.
+                if (leg.getRoute() == null || !leg.getDepartureTime().isDefined()) return;
+                for (var current : active.values()) {
+                    if (current.entered != null && current.departure == leg.getDepartureTime().seconds()
+                            && current.entered.equals(leg.getRoute().getEndLinkId())) {
+                        current.replaySeconds = leg.getTravelTime().seconds();
+                        break;
+                    }
+                }
+                return;
+            }
+            double distance = network.getLinks().get(route.getStartLinkId()).getLength();
+            for (Id<Link> link : route.getLinkIds()) {
+                distance += network.getLinks().get(link).getLength();
+            }
+            distance += network.getLinks().get(route.getEndLinkId()).getLength();
+            charge(vehicleFor(route.getVehicleId()), distance, leg.getTravelTime().seconds());
+            if (uTurnPenaltyCost > 0) {
+                int count = countUTurns(route);
+                score -= count * uTurnPenaltyCost;
+                costTracker.uTurnCount += count;
+            }
+        }
 
-					}
-					distance += network.getLinks().get(leg.getRoute().getEndLinkId()).getLength();
-
-				}
-
-				double distanceCosts = distance*getDistanceParameter(vehicle);
-				if (!(distanceCosts >= 0.0)) throw new AssertionError("distanceCosts must be positive");
-				score += (-1) * distanceCosts;
-				costTracker.distanceCosts += distanceCosts;
-				costTracker.totalDistanceMeters += distance;
-
-				double timeCosts = leg.getTravelTime().seconds() *getTimeParameter(vehicle);
-				if (!(timeCosts >= 0.0)) throw new AssertionError("timeCosts must be positive");
-				score += (-1) * timeCosts;
-				costTracker.timeCosts += timeCosts;
-				costTracker.totalTravelTimeSeconds += leg.getTravelTime().seconds();
-
-				// U-turn penalty: check consecutive links for reverse-link pairs
-				if (uTurnPenaltyCost > 0.0 && leg.getRoute() instanceof NetworkRoute) {
-					int uTurnCount = countUTurns(nRoute);
-					if (uTurnCount > 0) {
-						score += (-1) * uTurnCount * uTurnPenaltyCost;
-						costTracker.uTurnCount += uTurnCount;
-					}
-				}
-
-			}
-		}
+        private void charge(CarrierVehicle vehicle, double distance, double seconds) {
+            double distanceCosts = distance * vehicle.getType().getCostInformation().getCostsPerMeter();
+            double timeCosts = seconds * vehicle.getType().getCostInformation().getCostsPerSecond();
+            if (!(distanceCosts >= 0 && timeCosts >= 0)) {
+                throw new IllegalStateException("Invalid leg costs for " + vehicle.getId());
+            }
+            score -= distanceCosts + timeCosts;
+            costTracker.distanceCosts += distanceCosts;
+            costTracker.totalDistanceMeters += distance;
+            costTracker.timeCosts += timeCosts;
+            costTracker.totalTravelTimeSeconds += seconds;
+        }
 
 		/**
 		 * Counts reverse-link U-turns along a network route.

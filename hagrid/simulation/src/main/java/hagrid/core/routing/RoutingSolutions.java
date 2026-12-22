@@ -11,8 +11,11 @@ import org.matsim.api.core.v01.Id;
 import org.matsim.freight.carriers.Carrier;
 import org.matsim.freight.carriers.CarrierPlan;
 import org.matsim.freight.carriers.CarrierShipment;
+import org.matsim.freight.carriers.CarriersUtils;
 import org.matsim.freight.carriers.Tour;
 import org.matsim.freight.carriers.jsprit.MatsimJspritFactory;
+import org.matsim.freight.carriers.jsprit.NetworkRouter;
+import org.matsim.freight.carriers.jsprit.VRPTransportCosts;
 
 /** Checks the actual MATSim tours before a carrier plan can be published or replaced. */
 public final class RoutingSolutions {
@@ -20,8 +23,18 @@ public final class RoutingSolutions {
 
   public static CarrierPlan completePlan(
       Carrier carrier, Collection<VehicleRoutingProblemSolution> solutions) {
-    var candidates = solutions.stream()
-        .sorted(Comparator.comparingDouble(VehicleRoutingProblemSolution::getCost)).toList();
+    return completePlan(carrier, solutions, null);
+  }
+
+  /** Route candidates in cost order. The network times may differ from jsprit's time slices. */
+  public static CarrierPlan completePlan(
+      Carrier carrier,
+      Collection<VehicleRoutingProblemSolution> solutions,
+      VRPTransportCosts costs) {
+    var candidates =
+        solutions.stream()
+            .sorted(Comparator.comparingDouble(VehicleRoutingProblemSolution::getCost))
+            .toList();
     String failure = "no candidates";
     for (var candidate : candidates) {
       if (!candidate.getUnassignedJobs().isEmpty()) {
@@ -30,16 +43,66 @@ public final class RoutingSolutions {
       }
       var plan = MatsimJspritFactory.createPlan(candidate);
       failure = coverageError(carrier, plan);
+      if (failure == null && costs != null) {
+        NetworkRouter.routePlan(plan, costs);
+        failure = scheduleError(plan);
+      }
       if (failure == null) {
         HAGRIDRouterUtils.recordUnassignedJobs(carrier, List.of());
         return plan;
       }
     }
     if (!candidates.isEmpty()) {
-      HAGRIDRouterUtils.recordUnassignedJobs(carrier,
-          candidates.getFirst().getUnassignedJobs().stream().map(Job::getId).toList());
+      HAGRIDRouterUtils.recordUnassignedJobs(
+          carrier, candidates.getFirst().getUnassignedJobs().stream().map(Job::getId).toList());
     }
-    throw new IncompletePlanException("Carrier " + carrier.getId() + " has no complete plan: " + failure);
+    throw new IncompletePlanException(
+        "Carrier " + carrier.getId() + " has no complete plan: " + failure);
+  }
+
+  /** Recheck a previous candidate with the current network before using it as a fallback. */
+  public static boolean rerouteIfComplete(
+      Carrier carrier, CarrierPlan plan, VRPTransportCosts costs) {
+    if (!coversAllJobs(carrier, plan)) return false;
+    NetworkRouter.routePlan(plan, costs);
+    return scheduleError(plan) == null;
+  }
+
+  private static String scheduleError(CarrierPlan plan) {
+    for (var scheduled : plan.getScheduledTours()) {
+      var vehicle = scheduled.getVehicle();
+      double departure = scheduled.getDeparture();
+      if (!Double.isFinite(departure) || departure < vehicle.getEarliestStartTime()) {
+        return "invalid departure for " + vehicle.getId() + " at " + departure;
+      }
+      double time = departure;
+      for (var element : scheduled.getTour().getTourElements()) {
+        if (element instanceof Tour.Leg leg) {
+          double travel = leg.getExpectedTransportTime();
+          if (!Double.isFinite(travel) || travel < 0)
+            return "invalid travel time for " + vehicle.getId();
+          time += travel;
+        } else if (element instanceof Tour.TourActivity activity) {
+          var window = activity.getTimeWindow();
+          time = Math.max(time, window.getStart());
+          if (time > window.getEnd() + 1e-6) {
+            return "arrival at "
+                + activity.getLocation()
+                + " at "
+                + time
+                + " after "
+                + window.getEnd();
+          }
+          time += activity.getDuration();
+        }
+      }
+      double deadline =
+          Math.min(vehicle.getLatestEndTime(), departure + HAGRIDRouterUtils.MAXROUTEDURATION);
+      if (!Double.isFinite(time) || time > deadline + 1e-6) {
+        return "return of " + vehicle.getId() + " at " + time + " exceeds deadline " + deadline;
+      }
+    }
+    return null;
   }
 
   public static boolean coversAllJobs(Carrier carrier, CarrierPlan plan) {
@@ -63,6 +126,15 @@ public final class RoutingSolutions {
           if (service.getCapacityDemand() != requested.getCapacityDemand()) {
             return "changed parcel count for " + id;
           }
+          if (requested != service
+              && (requested.getServiceDuration() != service.getServiceDuration()
+                  || !requested
+                      .getServiceStartTimeWindow()
+                      .equals(service.getServiceStartTimeWindow())
+                  || !CarriersUtils.getSkills(requested)
+                      .equals(CarriersUtils.getSkills(service)))) {
+            return "changed service requirements for " + id;
+          }
         } else if (element instanceof Tour.ShipmentBasedActivity activity) {
           var shipment = activity.getShipment();
           var id = shipment.getId();
@@ -72,8 +144,22 @@ public final class RoutingSolutions {
           } else if (!onBoard.remove(id)) {
             return "delivery without matching pickup " + id;
           }
-          if (shipment.getCapacityDemand() != carrier.getShipments().get(id).getCapacityDemand()) {
-            return "changed shipment size for " + id;
+          var requested = carrier.getShipments().get(id);
+          if (shipment != requested
+              && (shipment.getCapacityDemand() != requested.getCapacityDemand()
+                  || !shipment.getPickupLinkId().equals(requested.getPickupLinkId())
+                  || !shipment.getDeliveryLinkId().equals(requested.getDeliveryLinkId())
+                  || shipment.getPickupServiceTime() != requested.getPickupServiceTime()
+                  || shipment.getDeliveryServiceTime() != requested.getDeliveryServiceTime()
+                  || !shipment
+                      .getPickupStartingTimeWindow()
+                      .equals(requested.getPickupStartingTimeWindow())
+                  || !shipment
+                      .getDeliveryStartingTimeWindow()
+                      .equals(requested.getDeliveryStartingTimeWindow())
+                  || !CarriersUtils.getSkills(requested)
+                      .equals(CarriersUtils.getSkills(shipment)))) {
+            return "changed shipment requirements for " + id;
           }
         }
       }

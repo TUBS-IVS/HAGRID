@@ -276,21 +276,14 @@ public final class PipelineExecutor {
 	 * @param threadingType the threading type for parallel processing
 	 */
 	public void runRouter(ThreadingType threadingType) {
-		try {
-			LOGGER.info("Initializing CarrierRouter with threading type: {}...", threadingType);
-			CarrierRouter router = injector.getInstance(CarrierRouter.class);
-
-			if (router == null) {
-				LOGGER.error("CarrierRouter instance is null");
-				return;
-			}
-
-			router.setThreadingType(threadingType);
-			LOGGER.info("Starting routing process for delivery and supply carriers...");
-			router.run();
-			LOGGER.info("Routing process for delivery and supply carriers completed.");
-		} catch (Exception e) {
-			LOGGER.error("Error initializing or running CarrierRouter", e);
+		LOGGER.info("Initializing CarrierRouter with threading type: {}...", threadingType);
+		CarrierRouter router = injector.getInstance(CarrierRouter.class);
+		if (router == null) {
+			throw new IllegalStateException("CarrierRouter instance is null");
 		}
+		router.setThreadingType(threadingType);
+		LOGGER.info("Starting routing process for delivery and supply carriers...");
+		router.run();
+		LOGGER.info("Routing process for delivery and supply carriers completed.");
 	}
 }

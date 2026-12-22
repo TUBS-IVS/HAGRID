@@ -9,7 +9,6 @@ import org.matsim.api.core.v01.network.Network;
 import org.matsim.freight.carriers.Carrier;
 import org.matsim.freight.carriers.CarrierPlan;
 import org.matsim.freight.carriers.jsprit.NetworkBasedTransportCosts;
-import org.matsim.freight.carriers.jsprit.NetworkRouter;
 import org.matsim.freight.carriers.jsprit.VRPTransportCosts;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -69,10 +68,9 @@ public class JspritCarrierTask implements PrioritizedRunnable {
         VehicleRoutingAlgorithm algorithm = HAGRIDRouterUtils.configureAlgorithm(
                 vrp, serviceCount, 1, network, uTurnPenaltyCost);
 
-        CarrierPlan newPlan = RoutingSolutions.completePlan(carrier, algorithm.searchSolutions());
+        CarrierPlan newPlan = RoutingSolutions.completePlan(carrier, algorithm.searchSolutions(), netBasedCosts);
 
         LOGGER.info("Routing plan for carrier {}", carrier.getId());
-        NetworkRouter.routePlan(newPlan, netBasedCosts);
         carrier.addPlan(newPlan);
         carrier.setSelectedPlan(newPlan);
         HAGRIDRouterUtils.recordUTurnPenalty(carrier, uTurnPenaltyCost);
