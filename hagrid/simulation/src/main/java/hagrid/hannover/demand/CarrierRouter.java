@@ -10,6 +10,7 @@ import org.apache.logging.log4j.Logger;
  
 import org.matsim.api.core.v01.Scenario;
 import org.matsim.api.core.v01.network.Network;
+import org.matsim.core.router.speedy.SpeedyALTFactory;
  
 import org.matsim.freight.carriers.CarrierPlanWriter;
 import org.matsim.freight.carriers.CarrierVehicleTypes;
@@ -23,7 +24,6 @@ import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
 import hagrid.core.util.HAGRIDUtils;
 import hagrid.core.routing.ThreadingType;
-import hagrid.core.routing.ZoneBasedTransportCosts;
 import hagrid.core.routing.CarrierRoutingMetrics;
 import hagrid.core.routing.CarrierRoutingStatusLogger;
 import java.util.Collection;
@@ -43,8 +43,6 @@ public class CarrierRouter implements Runnable {
 
     private static final Logger LOGGER = LogManager.getLogger(CarrierRouter.class);
 
-    // Shared, lazily-initialized ZoneBasedTransportCosts to avoid rebuilding per run
-    private static volatile ZoneBasedTransportCosts SHARED_ZONE_COSTS;
 
     @Inject
     private Scenario scenario;
@@ -82,38 +80,16 @@ public class CarrierRouter implements Runnable {
             CarrierVehicleTypes vehicleTypes = HAGRIDUtils.getScenarioElementAs("carrierVehicleTypes", scenario);
             LOGGER.info("Retrieved {} carrier vehicles types.", vehicleTypes.getVehicleTypes().size());
 
-            // Set up routing costs
-
-            LOGGER.info("Set up routing costs: NetworkBasedTransportCosts and ZoneBasedTransportCosts.");
-            // Routing
-            NetworkBasedTransportCosts.Builder netBuilder = NetworkBasedTransportCosts.Builder.newInstance(
-                    carFilteredNetwork,
-                    vehicleTypes.getVehicleTypes().values());
-            netBuilder.setTimeSliceWidth(1800);
-            final NetworkBasedTransportCosts netBasedCosts = netBuilder.build();
-
-            final ZoneBasedTransportCosts zoneBasedCosts = getOrCreateZoneCosts(carFilteredNetwork, vehicleTypes);
+            NetworkBasedTransportCosts netBasedCosts = createNetworkCosts(carFilteredNetwork, vehicleTypes);
 
             // Initialize the router with the specified threading type and live status CSV logger
             Path statusCsv = Path.of(new HannoverPaths(hagridConfig.io()).routingStatus());
             CarrierRoutingStatusLogger statusLogger = new CarrierRoutingStatusLogger(statusCsv);
             Router router = new Router(threadingType, statusLogger, hagridConfig, vehicleTypes);
 
-            // Route delivery carriers
-            // router.routeCarriers(carriers, zoneBasedCosts, carFilteredNetwork, "delivery");
-            router.routeCarriers(carriers, netBasedCosts, carFilteredNetwork, "delivery");
-            // For testing purposes, limit the number of carriers to route
-            // Carriers firstThreeCarriers = new Carriers();
-            // carriers.getCarriers().entrySet().stream()
-            //     .limit(3)
-            //     .forEach(entry -> firstThreeCarriers.getCarriers().put(entry.getKey(), entry.getValue()));
+            router.routeDeliveryAndSupply(carriers, supplyCarriers, netBasedCosts, carFilteredNetwork);
 
-            // router.routeCarriers(firstThreeCarriers, zoneBasedCosts, carFilteredNetwork, "delivery");
-
-            // Route supply carriers
-            router.routeCarriers(supplyCarriers, netBasedCosts, carFilteredNetwork, "supply");
-
-            // // Write the routed plans to XML files
+            // Write the routed plans to XML files.
             Files.createDirectories(hagridConfig.io().carrierDir());
 
             new CarrierPlanWriter(carriers).write(hagridConfig.io().deliveryCarriersRouted());
@@ -130,23 +106,18 @@ public class CarrierRouter implements Runnable {
         }
     }
 
-    private static ZoneBasedTransportCosts getOrCreateZoneCosts(Network network, CarrierVehicleTypes vehicleTypes) {
-        ZoneBasedTransportCosts local = SHARED_ZONE_COSTS;
-        if (local == null) {
-            synchronized (CarrierRouter.class) {
-                local = SHARED_ZONE_COSTS;
-                if (local == null) {
-                    LOGGER.info("[INIT] Building shared ZoneBasedTransportCosts instance (timeSliceWidth=1800)");
-                    ZoneBasedTransportCosts.Builder zoneBuilder = ZoneBasedTransportCosts.Builder.newInstance(
-                            network,
-                            vehicleTypes.getVehicleTypes().values());
-                    zoneBuilder.setTimeSliceWidth(1800);
-                    local = zoneBuilder.build();
-                    SHARED_ZONE_COSTS = local;
-                }
-            }
-        }
-        return local;
+    static NetworkBasedTransportCosts createNetworkCosts(Network network, CarrierVehicleTypes vehicleTypes) {
+        // Share immutable graph and landmarks within this run. Each worker keeps its own search state.
+        SpeedyALTFactory factory = new SpeedyALTFactory();
+        return NetworkBasedTransportCosts.Builder.newInstance(network, vehicleTypes.getVehicleTypes().values())
+                .setTimeSliceWidth(1800)
+                .setThreadSafeLeastCostPathCalculatorFactory((net, disutility, travelTime) -> {
+                    // MATSim 2025 checks and fills the factory caches in separate operations.
+                    synchronized (factory) {
+                        return factory.createPathCalculator(net, disutility, travelTime);
+                    }
+                })
+                .build();
     }
 
     private void writeMetricsCsv(Collection<CarrierRoutingMetrics> metrics, Path csvPath) throws IOException {

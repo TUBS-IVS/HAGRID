@@ -374,10 +374,14 @@ public final class CarrierVehicleReRouter {
                 }
 
 
+                if (plansForOptimization.isEmpty()) {
+                    return;
+                }
                 List<CarrierPlan> tempList = plansForOptimization;
                 AtomicInteger globalProgress = new AtomicInteger(0);
 
-                ExecutorService executor = Executors.newFixedThreadPool(Runtime.getRuntime().availableProcessors());
+                int workers = Math.min(tempList.size(), HAGRIDRouterUtils.routingThreads());
+                ExecutorService executor = Executors.newFixedThreadPool(workers);
 
                 List<CompletableFuture<Void>> futures = tempList.stream()
                         .map(carrierPlan -> CompletableFuture.runAsync(() -> {
@@ -446,18 +450,7 @@ public final class CarrierVehicleReRouter {
                         Thread.currentThread().interrupt();
                     }
 
-                    // Optional: CompletableFutures-Referenz nullen
-                    futures.clear(); // clears references from list
-                    // futures = null; // falls final erlaubt
-
-                    // 🔍 Optional: Log Heap Info (nur für Debugging)
-                    Runtime runtime = Runtime.getRuntime();
-                    long usedMemoryMB = (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024);
-                    long maxMemoryMB = runtime.maxMemory() / (1024 * 1024);
-                    log.info("Heap usage after routing: {} MB used of {} MB max", usedMemoryMB, maxMemoryMB);
-
-                    // 
-                    System.gc();
+                    plansForOptimization.clear();
                 }
             }
 

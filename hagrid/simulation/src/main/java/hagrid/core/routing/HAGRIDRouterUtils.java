@@ -71,6 +71,27 @@ public class HAGRIDRouterUtils {
     public static final String JSPRIT_SEED_PROPERTY = "hagrid.jsprit.seed";
 
     /**
+     * Limits concurrent carrier solves without reducing the threads available to MATSim.
+     * With no override, routing uses the processors visible to the JVM.
+     */
+    public static int routingThreads() {
+        int available = Runtime.getRuntime().availableProcessors();
+        String value = System.getProperty("hagrid.routing.threads");
+        if (value == null) {
+            return available;
+        }
+        try {
+            int requested = Integer.parseInt(value.trim());
+            if (requested > 0) {
+                return Math.min(requested, available);
+            }
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid hagrid.routing.threads: " + value, e);
+        }
+        throw new IllegalArgumentException("hagrid.routing.threads must be positive: " + value);
+    }
+
+    /**
      * Configures the routing algorithm with custom iteration count and optional U-turn penalty.
      * The route-duration cap is {@link #MAXROUTEDURATION}.
      *

@@ -19,9 +19,7 @@ import com.graphhopper.jsprit.core.util.Solutions;
 import hagrid.core.routing.HAGRIDRouterUtils;
 import hagrid.core.routing.RoutingSolutions;
 import hagrid.core.routing.CarrierRoutingMetrics;
-import hagrid.core.routing.GatedCarrierTask;
 import hagrid.core.routing.JspritCarrierTask;
-import hagrid.core.routing.JspritTreadPoolExecutor;
 import hagrid.core.routing.ThreadingType;
 import hagrid.core.routing.CarrierRoutingStatusLogger;
 import reactor.core.publisher.Flux;
@@ -284,6 +282,20 @@ public class Router {
         }
     }
 
+    /** MATSim keeps a path calculator per thread. Reuse those threads across both groups. */
+    void routeDeliveryAndSupply(Carriers delivery, Carriers supply, VRPTransportCosts costs, Network network) {
+        int largestGroup = Math.max(delivery.getCarriers().size(), supply.getCarriers().size());
+        try (var workers = workerPool(largestGroup)) {
+            routeCarriers(delivery, costs, network, "delivery", workers);
+            routeCarriers(supply, costs, network, "supply", workers);
+        }
+    }
+
+    private static ExecutorService workerPool(int jobs) {
+        int threads = Math.min(HAGRIDRouterUtils.routingThreads(), Math.max(1, jobs));
+        return Executors.newFixedThreadPool(threads);
+    }
+
     /**
      * Routes the carriers using the specified threading type.
      *
@@ -291,8 +303,15 @@ public class Router {
      * @param netBasedCosts The network-based transport costs.
      * @param network       The network.
      */
-    public void routeCarriers(Carriers carriers, final VRPTransportCosts netBasedCosts, Network network,
+    public void routeCarriers(Carriers carriers, VRPTransportCosts netBasedCosts, Network network,
             String carrierType) {
+        try (var workers = workerPool(carriers.getCarriers().size())) {
+            routeCarriers(carriers, netBasedCosts, network, carrierType, workers);
+        }
+    }
+
+    private void routeCarriers(Carriers carriers, VRPTransportCosts netBasedCosts, Network network,
+            String carrierType, ExecutorService workers) {
         ensureCacheInitialized();
         LOGGER.info("Starting routing of carriers using {}...", threadingType);
 
@@ -349,7 +368,7 @@ public class Router {
                 .sorted(Comparator.comparingInt(c -> c.getServices().size() + c.getShipments().size()))
                 .collect(Collectors.toList());
 
-        final int threads = Runtime.getRuntime().availableProcessors();
+        final int threads = HAGRIDRouterUtils.routingThreads();
         final int smallBatchSize = Math.max(threads - 1, 1);
 
         List<Carrier> largeCarriers = sortedCarriers.stream()
@@ -391,7 +410,6 @@ public class Router {
 
         AtomicInteger progress = new AtomicInteger();
         long startTime = System.currentTimeMillis();
-        List<Long> routedTimes = new ArrayList<>();
 
         // Adaptive gating: allow only 1 LARGE concurrently while SMALLs exist; when
         // SMALLs are done,
@@ -456,39 +474,23 @@ public class Router {
                                                 carrier.getId(), clazzDone, done, sortedCarriers.size(),
                                                 String.format(Locale.ROOT, "%.3f", elapsed),
                                                 smallRemaining.get(), largeRemaining.get());
-                                        routedTimes.add(System.currentTimeMillis());
                                     }
                                 })).get();
                     }
                     break;
                 case MAT_SIM_THREAD_POOL:
-                    // Use MATSim's custom thread pool executor for parallel processing
-                    ThreadPoolExecutor executor = new JspritTreadPoolExecutor(new LinkedBlockingQueue<>(),
-                            threads);
-                    final Semaphore bigGate = new Semaphore(initialLargeConcurrency);
                     List<Future<?>> futures = interleavedSchedule.stream()
                             .map(carrier -> {
                                 JspritCarrierTask task = new JspritCarrierTask(carrier, netBasedCosts, progress,
                                         sortedCarriers.size(), network, getUTurnPenaltyCost());
-                                Runnable gated = new GatedCarrierTask(task, bigGate, BIG_THRESHOLD);
                                 boolean isSmall = carrier.getServices().size() < BIG_THRESHOLD;
                                 return (Runnable) () -> {
                                     long started = System.currentTimeMillis();
                                     try {
-                                        gated.run();
+                                        task.run();
                                     } finally {
                                         if (isSmall) {
-                                            int left = smallRemaining.decrementAndGet();
-                                            if (left == 0 && bumpedLargeConcurrency.compareAndSet(false, true)) {
-                                                int delta = Math.max(0,
-                                                        desiredLargeConcurrency - initialLargeConcurrency);
-                                                if (delta > 0) {
-                                                    bigGate.release(delta);
-                                                    LOGGER.info(
-                                                            "All SMALL carriers done. Increased LARGE concurrency permits by {} -> now {}.",
-                                                            delta, desiredLargeConcurrency);
-                                                }
-                                            }
+                                            smallRemaining.decrementAndGet();
                                         } else {
                                             largeRemaining.decrementAndGet();
                                         }
@@ -503,57 +505,29 @@ public class Router {
                                     }
                                 };
                             })
-                            .map(executor::submit)
+                            .map(workers::submit)
                             .collect(Collectors.toList());
 
                     for (Future<?> future : futures) {
                         future.get();
-                        routedTimes.add(System.currentTimeMillis());
                     }
-                    executor.shutdown();
                     break;
                 case COMPLETABLE_FUTURE:
-                    ExecutorService completableFutureExecutor = Executors.newFixedThreadPool(
-                            Runtime.getRuntime().availableProcessors());
-                    final Semaphore bigGateCf = new Semaphore(initialLargeConcurrency);
-
                     List<CompletableFuture<Void>> completableFutures = interleavedSchedule.stream()
                             .map(carrier -> CompletableFuture.runAsync(() -> {
                                 long start = System.currentTimeMillis();
                                 final int services = carrier.getServices().size();
                                 try {
-                                    boolean acquired = false;
-                                    try {
-                                        if (services >= BIG_THRESHOLD) {
-                                            bigGateCf.acquire();
-                                            acquired = true;
-                                        }
-                                        routeCarrier(carrier, netBasedCosts, network, progress, sortedCarriers.size(), carrierType);
-                                    } finally {
-                                        if (acquired)
-                                            bigGateCf.release();
-                                        if (services < BIG_THRESHOLD) {
-                                            int left = smallRemaining.decrementAndGet();
-                                            if (left == 0 && bumpedLargeConcurrency.compareAndSet(false, true)) {
-                                                int delta = Math.max(0,
-                                                        desiredLargeConcurrency - initialLargeConcurrency);
-                                                if (delta > 0) {
-                                                    bigGateCf.release(delta);
-                                                    LOGGER.info(
-                                                            "All SMALL carriers done. Increased LARGE concurrency permits by {} -> now {}.",
-                                                            delta, desiredLargeConcurrency);
-                                                }
-                                            }
-                                        }
-                                    }
+                                    routeCarrier(carrier, netBasedCosts, network, progress, sortedCarriers.size(), carrierType);
                                 } catch (Exception ex) {
                                     LOGGER.error("Routing failed for carrier {}: {}", carrier.getId(),
                                             ex.getMessage(), ex);
                                 } finally {
-                                    routedTimes.add(System.currentTimeMillis());
                                     int done = finishedCounter.incrementAndGet();
                                     if (services >= BIG_THRESHOLD) {
                                         largeRemaining.decrementAndGet();
+                                    } else {
+                                        smallRemaining.decrementAndGet();
                                     }
                                     double elapsed = (System.currentTimeMillis() - start) / 1000.0;
                                     String clazzDone = (services >= BIG_THRESHOLD) ? "LARGE" : "SMALL";
@@ -563,35 +537,16 @@ public class Router {
                                             String.format(Locale.ROOT, "%.3f", elapsed),
                                             smallRemaining.get(), largeRemaining.get());
                                 }
-                            }, completableFutureExecutor))
+                            }, workers))
                             .collect(Collectors.toList());
 
-                    try {
-                        // Ohne Timeout – einfach warten, bis alle fertig sind
-                        CompletableFuture.allOf(completableFutures.toArray(new CompletableFuture[0]))
-                                .get();
-                    } catch (Exception e) {
-                        LOGGER.error("Error during routing completion", e);
-                    } finally {
-                        completableFutureExecutor.shutdown();
-                        try {
-                            if (!completableFutureExecutor.awaitTermination(60, TimeUnit.SECONDS)) {
-                                LOGGER.warn("Executor did not shut down gracefully – forcing...");
-                                List<Runnable> dropped = completableFutureExecutor.shutdownNow();
-                                LOGGER.warn("{} tasks were forcefully terminated.", dropped.size());
-                            }
-                        } catch (InterruptedException e) {
-                            LOGGER.error("Thread interrupted during executor shutdown", e);
-                            Thread.currentThread().interrupt();
-                        }
-                    }
+                    CompletableFuture.allOf(completableFutures.toArray(new CompletableFuture<?>[0])).get();
                     break;
                 case SINGLE_THREAD:
                     // Use single thread for sequential processing
                     interleavedSchedule.forEach(carrier -> {
                         long started = System.currentTimeMillis();
                         routeCarrier(carrier, netBasedCosts, network, progress, sortedCarriers.size(), carrierType);
-                        routedTimes.add(System.currentTimeMillis());
                         boolean isSmall = carrier.getServices().size() < BIG_THRESHOLD;
                         if (isSmall) {
                             smallRemaining.decrementAndGet();
@@ -612,7 +567,7 @@ public class Router {
                     // Use Reactor for parallel processing
                     final Semaphore bigGateRx = new Semaphore(initialLargeConcurrency);
                     Flux.fromIterable(interleavedSchedule)
-                            .parallel()
+                            .parallel(threads)
                             .runOn(Schedulers.parallel())
                             .doOnNext(carrier -> {
                                 long started = System.currentTimeMillis();
@@ -652,7 +607,6 @@ public class Router {
                                             carrier.getId(), clazzDone, done, sortedCarriers.size(),
                                             String.format(Locale.ROOT, "%.3f", elapsed),
                                             smallRemaining.get(), largeRemaining.get());
-                                    routedTimes.add(System.currentTimeMillis());
                                 }
                             })
                             .sequential()
