@@ -10,6 +10,7 @@ import org.apache.logging.log4j.Logger;
  
 import org.matsim.api.core.v01.Scenario;
 import org.matsim.api.core.v01.network.Network;
+import org.matsim.core.network.TimeDependentNetwork;
 import org.matsim.core.router.DijkstraFactory;
 import org.matsim.core.router.costcalculators.OnlyTimeDependentTravelDisutility;
 import org.matsim.core.router.speedy.SpeedyALTFactory;
@@ -109,11 +110,18 @@ public class CarrierRouter implements Runnable {
         }
     }
 
+    // Step A uses free-flow speeds without tolls. Reuse a single path per direction and
+    // vehicle type only if there are no scheduled speed changes on the planning network.
+    private static int planningTimeSlice(Network network) {
+        return network instanceof TimeDependentNetwork timed && timed.getNetworkChangeEvents().isEmpty()
+                ? Integer.MAX_VALUE : 1800;
+    }
+
     static NetworkBasedTransportCosts createNetworkCosts(Network network, CarrierVehicleTypes vehicleTypes) {
         // Share immutable graph and landmarks within this run. Each worker keeps its own search state.
         SpeedyALTFactory factory = new SpeedyALTFactory();
         return NetworkBasedTransportCosts.Builder.newInstance(network, vehicleTypes.getVehicleTypes().values())
-                .setTimeSliceWidth(1800)
+                .setTimeSliceWidth(planningTimeSlice(network))
                 .setThreadSafeLeastCostPathCalculatorFactory((net, disutility, travelTime) -> {
                     // MATSim 2025 checks and fills the factory caches in separate operations.
                     synchronized (factory) {
@@ -126,7 +134,7 @@ public class CarrierRouter implements Runnable {
     /** Choose the fastest road path for the short morning shift, retaining the fleet's monetary costs. */
     static NetworkBasedTransportCosts createTransferCosts(Network network, CarrierVehicleTypes types) {
         return NetworkBasedTransportCosts.Builder.newInstance(network, types.getVehicleTypes().values())
-                .setTimeSliceWidth(1800)
+                .setTimeSliceWidth(planningTimeSlice(network))
                 .setTravelTime((link, time, person, vehicle) -> {
                     double speed = Math.min(link.getFreespeed(time), vehicle.getType().getMaximumVelocity());
                     // QSim advances vehicles in one-second steps.
