@@ -30,6 +30,10 @@ public class HagridModule extends AbstractModule {
     @Override
     protected void configure() {
         this.config = ConfigUtils.loadConfig(configFilePath);
+        // Step A reads the network in NetworkProcessor. Step B owns the dynamic MATSim inputs.
+        config.network().setInputFile(null);
+        config.network().setChangeEventsInputFile(null);
+        config.network().setTimeVariantNetwork(false);
         this.scenario = ScenarioUtils.loadScenario(config);
         this.hagridConfig = new HagridConfig();
         this.scenario.addScenarioElement("hagridConfig", hagridConfig);

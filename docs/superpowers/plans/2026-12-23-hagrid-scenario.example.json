@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "network": {
+    "reductionEnabled": true,
+    "roadBufferKm": 10,
+    "bikeBufferKm": 3,
+    "preserveSupplyConnections": true,
+    "reuseReducedNetwork": true
+  },
+  "run": {
+    "activeVariants": ["kombiniert"],
+    "date": "2025-05-13",
+    "area": "region_hannover",
+    "comparisonSeed": 42,
+    "planning": {
+      "jspritIterations": 8,
+      "routingCache": false,
+      "mergeServices": true
+    },
+    "simulation": {
+      "maxIterations": 2,
+      "jspritIterations": 1,
+      "zoneCaching": true,
+      "writeDashboard": false
+    }
+  },
+  "variants": {
+    "basis":       { "whiteLabel": false, "activeChains": [] },
+    "white_label": { "whiteLabel": true,  "activeChains": [] },
+    "lastenrad":   { "whiteLabel": false, "activeChains": ["rad_mitte"] },
+    "kombiniert":  { "whiteLabel": true,  "activeChains": ["rad_mitte"] }
+  },
+  "whiteLabel": {
+    "providers": ["dhl", "hermes", "amazon"],
+    "transshipmentHubId": "dhl_hannover_anderten",
+    "costPerParcelEur": 0.125
+  },
+  "vanDelivery": {
+    "vehicleSize": "160_l",
+    "dispatchHours": [7, 14],
+    "customerWindow": ["08:00", "20:00"]
+  },
+  "sites": {
+    "mh_mitte": {
+      "type": "microHub",
+      "location": { "crs": "EPSG:25832", "x": 550000, "y": 5800000 },
+      "access": {
+        "car": { "maxSnapDistanceM": 100 },
+        "cargobike": { "maxSnapDistanceM": 50 }
+      },
+      "openingHours": ["06:00", "18:00"],
+      "maxParcelsPerDay": 60,
+      "handlingSeconds": 900,
+      "handlingCostPerParcelEur": 0.10
+    }
+  },
+  "chains": {
+    "rad_mitte": {
+      "priority": 1,
+      "eligibility": {
+        "providers": ["dhl", "hermes"],
+        "municipalities": ["Hannover"],
+        "segments": ["B2B", "B2C"],
+        "stopTypes": ["home"],
+        "maxParcelKg": 10
+      },
+      "byOperator": {
+        "dhl": {
+          "sourceId": "dhl_hannover_anderten",
+          "vehicleCounts": { "zubringer": 1, "zustellung": 1 }
+        },
+        "hermes": {
+          "sourceId": "hermes_langenhagen",
+          "vehicleCounts": { "zubringer": 1, "zustellung": 1 }
+        },
+        "wl": {
+          "sourceId": "dhl_hannover_anderten",
+          "vehicleCounts": { "zubringer": 2, "zustellung": 2 }
+        }
+      },
+      "stages": [
+        {
+          "id": "zubringer",
+          "type": "feeder",
+          "mode": "car",
+          "vehicleSize": "160_l",
+          "toSite": "mh_mitte",
+          "departAt": "07:45",
+          "unloadBy": "08:15",
+          "returnBy": "09:15"
+        },
+        {
+          "id": "zustellung",
+          "type": "delivery",
+          "mode": "cargobike",
+          "vehicleSize": "bike",
+          "releaseAt": "08:30",
+          "returnBy": "16:00",
+          "maxOneWayM": 3000,
+          "maxTourM": 16000
+        }
+      ],
+      "fallback": "vanDelivery"
+    }
+  }
+}

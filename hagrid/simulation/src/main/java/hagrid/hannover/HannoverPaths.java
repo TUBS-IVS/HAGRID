@@ -59,8 +59,19 @@ public final class HannoverPaths {
     /** Shared network change events (same for all runs). */
     public String sharedNetworkChangeEvents() { return paths.sharedDir().resolve("network_change_events.xml.gz").toString(); }
 
-    /** Network change events — shared across all runs, stored in shared/ directory. */
-    public String networkChangeEvents() { return sharedNetworkChangeEvents(); }
+    /** A reduced run must never fall back to changes for links outside its network. */
+    public String networkChangeEvents() {
+        return paths.getRunId() != null && Files.exists(networkReductionManifest())
+                ? reducedChangeEvents().toString() : sharedNetworkChangeEvents();
+    }
+
+    public Path networkReductionManifest() {
+        return paths.networkOutputDir().resolve("network-reduction.json");
+    }
+
+    public Path reducedChangeEvents() {
+        return paths.networkOutputDir().resolve(p() + "network_change_events.xml.gz");
+    }
 
     // =========================================================================
     // RUN OUTPUTS  (hagrid-output/{RUN_ID}/)

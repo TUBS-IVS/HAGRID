@@ -847,6 +847,9 @@ public class Router {
     // separately so changes to a type with the same ID cannot masquerade as a cache hit.
     private String routingSettings(Carrier carrier) {
         var settings = new java.util.StringJoiner("\0");
+        if (hagridConfigRef != null && !hagridConfigRef.network().getReductionKey().isEmpty()) {
+            settings.add(hagridConfigRef.network().getReductionKey());
+        }
         if (WhiteLabelStage.of(carrier) == WhiteLabelStage.TRANSFER) {
             settings.add("transfer-fastest-v1");
         }

@@ -46,12 +46,13 @@ public class NetworkProcessor implements Runnable {
         try {
             LOGGER.info("Starting network processing...");
 
-            // hagridConfig.addRegion(Region.HANNOVER);
-
-            // Read the network file
-            LOGGER.info("Reading the network file from path: {}", hagridConfig.getNetworkXmlPath());
             Network network = scenario.getNetwork();
-            new MatsimNetworkReader(network).readFile(hagridConfig.getNetworkXmlPath());
+            if (!network.getNodes().isEmpty()) {
+                throw new IllegalStateException("Step A requires an empty network before loading the road file");
+            }
+            String input = RegionalNetwork.input(hagridConfig);
+            LOGGER.info("Reading the network file from path: {}", input);
+            new MatsimNetworkReader(network).readFile(input);
 
             // Adjust link lengths and free speeds
             LOGGER.info("Adjusting link lengths and free speeds...");
@@ -114,8 +115,7 @@ public class NetworkProcessor implements Runnable {
 
 
         } catch (Exception e) {
-            // Log any exceptions that occur during the network processing
-            LOGGER.error("Error processing network", e);
+            throw new IllegalStateException("Cannot prepare road network: " + e.getMessage(), e);
         }
     }
 

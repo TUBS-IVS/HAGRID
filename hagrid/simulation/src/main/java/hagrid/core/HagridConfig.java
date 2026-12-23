@@ -604,6 +604,10 @@ public class HagridConfig {
         private double minLinkLengthMeters = 5.0;
         private double minFreeSpeedMps = 2.777778;   // ~10 km/h
         private double freeSpeedThresholdMps = 17.0; // ~61 km/h
+        private String reductionKey = "";
+
+        public String getReductionKey() { return reductionKey; }
+        public void setReductionKey(String key) { reductionKey = key; }
 
         public double getMinLinkLengthMeters() { return minLinkLengthMeters; }
         public void setMinLinkLengthMeters(double meters) { this.minLinkLengthMeters = meters; }
