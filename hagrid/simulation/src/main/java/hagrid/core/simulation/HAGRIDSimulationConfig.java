@@ -401,7 +401,7 @@ public class HAGRIDSimulationConfig {
         checkFile(getConfigPath(), "Simulation config", missing);
         checkFile(getVehicleTypePath(), "Vehicle types", missing);
         checkFile(getCarNetworkPath(), "Car network", missing);
-        checkFile(getBikeNetworkPath(), "Bike network", missing);
+        // The bike graph is required only when the loaded carriers use cargo bikes.
         checkFile(getNetworkChangeEventPath(), "Network change events", missing);
         checkFile(getFreightZonePath(), "Freight zone shapefile", missing);
         checkFile(getDeliveryCarrierPath(), "Delivery carriers", missing);
