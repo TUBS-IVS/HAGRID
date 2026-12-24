@@ -1,4 +1,9 @@
-# Geprüfter Radnetzausschnitt am Almstadtweg
+# Radnetze für HAGRID
+
+Für die Region Hannover mit allen 21 Gemeinden und 3 km Puffer gilt
+die [Anleitung zum Regionalnetz mit SUMO 1.25.0](region-hannover.md).
+
+## Geprüfter Radnetzausschnitt am Almstadtweg
 
 `almstadtweg.py` erzeugt ein kleines MATSim-Netz für einen Integrationstest in
 Hannover-Linden. Die 13 Knoten verbinden drei Äste entlang des Almstadtwegs,
@@ -11,8 +16,7 @@ ODbL 1.0. Der Stand weicht vom Nachfragetag 13.05.2025 ab. Die Prüfung gilt fü
 diese Momentaufnahme und diese vier Wege. Das Verfahren prüft weder reale
 Standorte noch die Befahrbarkeit für ein bestimmtes Lastenrad vor Ort.
 HAGRID kann ein vorhandenes Radnetz für aktive Standorte mit 3 km Puffer
-[zuschneiden](../cargobike-microhubs.md). Für den Regionallauf fehlt noch die
-geprüfte Netzquelle außerhalb dieses Abschnitts.
+[zuschneiden](../cargobike-microhubs.md).
 
 ## Ausführung
 

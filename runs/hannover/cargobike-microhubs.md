@@ -39,6 +39,13 @@ Nach erfolgreicher Prüfung startet derselbe Befehl ohne `--validate-only` die P
 
 ## Dasselbe Netz in beiden Stufen verwenden
 
+Das [Regionalnetz Hannover mit SUMO 1.25.0](bike/region-hannover.md) liefert die Datei
+`hannover-cargobike.xml.gz` für `-Dhagrid.network.cargobike`. Nach dem Zuschnitt
+verbindet HAGRID abgeschnittene Randstücke und getrennte Bediengebiete über
+vorhandene gerichtete Radlinks. Die Verbindung muss für Hin- und Rückwege möglich
+sein. Fehlt sie schon in der Netzquelle, stoppt die Vorbereitung vor dem Schreiben.
+Diese Verbindungen erweitern die Einsatzgrenzen der Räder nicht.
+
 Bei `network.reductionEnabled=true` schneidet HAGRID das bereitgestellte Radnetz für alle aktiven Standorte zusammen zu. Der Radius je Standort ist `maxOneWayM` plus `bikeBufferKm` in Metern. Mindestens zwei Kundensuchabstände bleiben als Rand erhalten. Auch außerhalb werden Kanten behalten, wenn sie zu einer gerichteten Rundfahrt innerhalb von `maxTourM` gehören können. Der Puffer vergrößert die zulässige Einsatzreichweite nicht. Ohne Reduktion bleiben alle zugelassenen Radlinks erhalten.
 
 Step A schreibt das verwendete Radnetz als `*_cargobike_network.xml.gz` in den Netzordner der Variante. Step B liest zuerst diese Datei. Die Quelldatei bleibt unverändert. Ein fehlender Abschnitt in der Quelle lässt sich durch den Puffer nicht ergänzen. Deshalb die Radnetzabdeckung vor der fachlichen Auswertung prüfen. Ein zu kleiner Ausschnitt kann Pakete zur Van-Reserve verschieben.

@@ -6,7 +6,10 @@ import hagrid.core.routing.ModeNetworks;
 import hagrid.hannover.HannoverPaths;
 import hagrid.hannover.pipeline.ScenarioFileLoader;
 import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import org.apache.logging.log4j.LogManager;
@@ -14,6 +17,7 @@ import org.matsim.api.core.v01.Coord;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.network.Link;
 import org.matsim.api.core.v01.network.Network;
+import org.matsim.api.core.v01.network.Node;
 import org.matsim.core.network.io.NetworkWriter;
 
 /** Preserve directed bike tours for the union of active scenarios and pin the graph for QSim. */
@@ -55,7 +59,7 @@ final class RegionalBikeNetwork {
   static void clip(Network network, List<MicroHubRule> rules, double bufferMetres) {
     if (rules.isEmpty()) throw new IllegalArgumentException("No active bike service areas");
     Set<Id<Link>> keep = new HashSet<>();
-    Set<Area> areas = new HashSet<>();
+    Set<Area> areas = new LinkedHashSet<>();
     for (var rule : rules) {
       var hub = rule.hub();
       var home =
@@ -82,6 +86,11 @@ final class RegionalBikeNetwork {
         }
       }
     }
+    // QSim requires one strongly connected modal network, even at the buffer boundary.
+    // Deleting isolated pieces here could change which customer link is nearest.
+    var anchor = network.getLinks().get(areas.iterator().next().home()).getToNode();
+    reconnect(network, keep, anchor, false);
+    reconnect(network, keep, anchor, true);
     network.getLinks().keySet().stream()
         .filter(id -> !keep.contains(id))
         .toList()
@@ -91,5 +100,62 @@ final class RegionalBikeNetwork {
         .map(node -> node.getId())
         .toList()
         .forEach(network::removeNode);
+  }
+
+  /** Restore paths to every retained endpoint, following existing bike links only. */
+  private static void reconnect(
+      Network network, Set<Id<Link>> keep, Node anchor, boolean reverse) {
+    var reached = new HashSet<Node>();
+    var queue = new ArrayDeque<Node>();
+    var boundary = new ArrayDeque<Node>();
+    reached.add(anchor);
+    queue.add(anchor);
+    while (!queue.isEmpty()) {
+      var node = queue.remove();
+      boolean border = false;
+      var edges = reverse ? node.getInLinks() : node.getOutLinks();
+      for (Link link : edges.values()) {
+        if (!keep.contains(link.getId())) {
+          border = true;
+          continue;
+        }
+        var next = reverse ? link.getFromNode() : link.getToNode();
+        if (reached.add(next)) queue.add(next);
+      }
+      if (border) boundary.add(node);
+    }
+
+    var missing = new HashSet<Node>();
+    for (var id : keep) {
+      var link = network.getLinks().get(id);
+      if (!reached.contains(link.getFromNode())) missing.add(link.getFromNode());
+      if (!reached.contains(link.getToNode())) missing.add(link.getToNode());
+    }
+    // Search from the entire reachable boundary, stopping when every gap is bridged.
+    var parent = new HashMap<Node, Link>();
+    while (!missing.isEmpty() && !boundary.isEmpty()) {
+      var node = boundary.remove();
+      var edges = reverse ? node.getInLinks() : node.getOutLinks();
+      for (Link link : edges.values()) {
+        if (!link.getAllowedModes().contains(ModeNetworks.CARGO_BIKE)) continue;
+        var next = reverse ? link.getFromNode() : link.getToNode();
+        if (!reached.add(next)) continue;
+        parent.put(next, link);
+        boundary.add(next);
+        if (missing.remove(next)) {
+          Link step;
+          while ((step = parent.remove(next)) != null) {
+            keep.add(step.getId());
+            next = reverse ? step.getToNode() : step.getFromNode();
+          }
+        }
+      }
+    }
+    if (!missing.isEmpty()) {
+      throw new IllegalArgumentException(
+          "Missing cargo bike " + (reverse ? "return" : "outbound")
+              + " path between hub node " + anchor.getId() + " and node "
+              + missing.iterator().next().getId() + " in the source network");
+    }
   }
 }

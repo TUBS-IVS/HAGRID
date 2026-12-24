@@ -1,0 +1,225 @@
+{
+  "sumo": "Eclipse SUMO netconvert 1.25.0",
+  "source": {
+    "timestamp": "2026-01-01T21:21:30Z",
+    "source": "niedersachsen-260101.osm.pbf",
+    "attribution": "© OpenStreetMap contributors, ODbL 1.0",
+    "buffer_m": 3000,
+    "crs": "EPSG:25832",
+    "municipalities": [
+      "Barsinghausen",
+      "Burgdorf",
+      "Burgwedel",
+      "Garbsen",
+      "Gehrden",
+      "Hannover",
+      "Hemmingen",
+      "Isernhagen",
+      "Laatzen",
+      "Langenhagen",
+      "Lehrte",
+      "Neustadt",
+      "Pattensen",
+      "Ronnenberg",
+      "Seelze",
+      "Sehnde",
+      "Springe",
+      "Uetze",
+      "Wedemark",
+      "Wennigsen",
+      "Wunstorf"
+    ],
+    "ways": 177102,
+    "highways": {
+      "motorway": 653,
+      "motorway_link": 658,
+      "residential": 22432,
+      "secondary": 4629,
+      "primary": 1832,
+      "path": 21327,
+      "tertiary": 5993,
+      "unclassified": 2005,
+      "trunk_link": 543,
+      "trunk": 863,
+      "living_street": 2894,
+      "pedestrian": 726,
+      "footway": 35174,
+      "service": 50141,
+      "track": 21415,
+      "construction": 170,
+      "primary_link": 143,
+      "secondary_link": 116,
+      "cycleway": 1127,
+      "steps": 3534,
+      "tertiary_link": 137,
+      "planned": 2,
+      "bridleway": 58,
+      "busway": 7,
+      "services": 11,
+      "rest_area": 18,
+      "bus_stop": 40,
+      "corridor": 76,
+      "elevator": 18,
+      "proposed": 36,
+      "platform": 313,
+      "raceway": 4,
+      "1": 1,
+      "emergency_bay": 4,
+      "road": 1,
+      "driveway": 1
+    },
+    "degenerate_source_ways": 0,
+    "restrictions": 1304,
+    "sha256": {
+      "niedersachsen-260101.osm.pbf": "1aa9041d182b5ac5bf4a52a2eb15ad725fffd322223147ea1ef1c418d580b118",
+      "highways.osm.pbf": "c0e9052c8cfdfc138a3bd266a34ec941020a5a512163345edc6e53dbe93c408a",
+      "restrictions.json": "d972e887f343c2b0073ed91505453dd57719c50ede8a5c2ac6c34d874bd702ed",
+      "Region Hannover.shp": "5b8c2541fef4860300890a5f224044aa8bfd1a979f5a94bdfb3f366270957987",
+      "Region Hannover.shx": "6f6a2b06ff74808dba71ed10c1fa622b9835245b5b02c253c6b89d3dc8939095",
+      "Region Hannover.prj": "4fc76a27b9143924f3de5fb5f6e25be1d94eda2f4dd3278bb33ff943c2ea61f6",
+      "Region Hannover.dbf": "42d7859364a820f86f7705836968b98cd7181951c726ec5fe2ed89db9585b24e"
+    },
+    "seconds": 113.87
+  },
+  "turns": {
+    "accepted": 1043451,
+    "rejected_sumo_extras": 0,
+    "missing_in_sumo": 0
+  },
+  "links": 362864,
+  "nodes": 153752,
+  "original_sumo_links": 388567,
+  "distinct_sumo_links": 362415,
+  "outside_component": 26152,
+  "directed_km": 35933.663,
+  "municipalities": {
+    "Barsinghausen": {
+      "nodes": 4259,
+      "sample": "cb_197937861",
+      "from_linden_m": 19551.78,
+      "to_linden_m": 19571.07
+    },
+    "Burgdorf": {
+      "nodes": 4628,
+      "sample": "cb_393481538",
+      "from_linden_m": 27012.66,
+      "to_linden_m": 26343.72
+    },
+    "Burgwedel": {
+      "nodes": 3698,
+      "sample": "cb_2278765434",
+      "from_linden_m": 27304.1,
+      "to_linden_m": 26756.62
+    },
+    "Garbsen": {
+      "nodes": 6817,
+      "sample": "cb_12673806084",
+      "from_linden_m": 14234.13,
+      "to_linden_m": 14564.86
+    },
+    "Gehrden": {
+      "nodes": 2141,
+      "sample": "cb_224530996",
+      "from_linden_m": 12903.33,
+      "to_linden_m": 12889.74
+    },
+    "Hannover": {
+      "nodes": 39894,
+      "sample": "cb_272736725",
+      "from_linden_m": 5835.47,
+      "to_linden_m": 5394.6
+    },
+    "Hemmingen": {
+      "nodes": 2338,
+      "sample": "cb_2100083944",
+      "from_linden_m": 10009.08,
+      "to_linden_m": 11664.6
+    },
+    "Isernhagen": {
+      "nodes": 3268,
+      "sample": "cb_255746333",
+      "from_linden_m": 16667.71,
+      "to_linden_m": 15930.08
+    },
+    "Laatzen": {
+      "nodes": 3898,
+      "sample": "cb_267551090",
+      "from_linden_m": 14778.0,
+      "to_linden_m": 15115.74
+    },
+    "Langenhagen": {
+      "nodes": 7021,
+      "sample": "cb_9047253865",
+      "from_linden_m": 14024.58,
+      "to_linden_m": 14482.33
+    },
+    "Lehrte": {
+      "nodes": 5263,
+      "sample": "cb_310544155",
+      "from_linden_m": 24942.69,
+      "to_linden_m": 24451.1
+    },
+    "Neustadt": {
+      "nodes": 10061,
+      "sample": "cb_1859942351",
+      "from_linden_m": 31409.72,
+      "to_linden_m": 31314.09
+    },
+    "Pattensen": {
+      "nodes": 2032,
+      "sample": "cb_2074641110",
+      "from_linden_m": 18675.87,
+      "to_linden_m": 20331.39
+    },
+    "Ronnenberg": {
+      "nodes": 2679,
+      "sample": "cb_293904757",
+      "from_linden_m": 10184.97,
+      "to_linden_m": 10134.37
+    },
+    "Seelze": {
+      "nodes": 3596,
+      "sample": "cb_288815008",
+      "from_linden_m": 10009.77,
+      "to_linden_m": 10042.04
+    },
+    "Sehnde": {
+      "nodes": 3702,
+      "sample": "cb_433067547",
+      "from_linden_m": 22350.55,
+      "to_linden_m": 22101.69
+    },
+    "Springe": {
+      "nodes": 4646,
+      "sample": "cb_8236510378",
+      "from_linden_m": 28677.72,
+      "to_linden_m": 28590.04
+    },
+    "Uetze": {
+      "nodes": 4160,
+      "sample": "cb_12156366456",
+      "from_linden_m": 40153.56,
+      "to_linden_m": 39370.66
+    },
+    "Wedemark": {
+      "nodes": 5379,
+      "sample": "cb_11163277876",
+      "from_linden_m": 24537.05,
+      "to_linden_m": 25245.66
+    },
+    "Wennigsen": {
+      "nodes": 2068,
+      "sample": "cb_8233952888",
+      "from_linden_m": 18263.1,
+      "to_linden_m": 18212.5
+    },
+    "Wunstorf": {
+      "nodes": 5885,
+      "sample": "cb_8158710859",
+      "from_linden_m": 23012.06,
+      "to_linden_m": 23044.3
+    }
+  },
+  "sha256": "e73e7cbe7ff9e5f5a3bdd203461cd5d6eff98d3f7bc26ba5ef75c774559d0a51",
+  "seconds": 54.6
+}
