@@ -2,6 +2,51 @@
 
 Messung vom 23.12.2026 für den 13.05.2025. [Versuchsplan und Aufrufe](2026-12-23-hagrid-cargobike-microhubs.md) · [Netzparameter](2026-12-23-hagrid-scenario.example.json) · [Teststarter](../../../runs/hannover/RegionRun.java) · [Auswertung](../../../runs/hannover/compare_networks.py)
 
+## Nachprüfung mit jsprit 1.8 am 23.12.2026
+
+**Die vollständige Planung der Region Hannover dauert mit vorbereitetem Netz 16 min 34 s.** Die 439 ausgewählten Pläne stimmen einschließlich Fahrzeugen, Bedienreihenfolge, Links, Zeiten und jsprit-Scores mit Versuch C überein. Alle 201.725 Pakete sind eingeplant.
+
+| Messgröße | C vor den Korrekturen | E nach den Korrekturen |
+|---|---:|---:|
+| Step A ab Prozessstart | 2.832,81 s | 993,65 s (−64,9 %) |
+| Maximaler Windows-Arbeitssatz | 6.291,5 MiB | 5.150,1 MiB (−18,1 %) |
+| Höchster belegter Heap nach einer Young GC | 2.892 MiB | 1.734 MiB |
+| Zustellung | 390 Carrier, 1.556 Touren | 390 Carrier, 1.556 Touren |
+| Versorgung | 49 Carrier, 130 Touren | 49 Carrier, 130 Touren |
+| Zustellung / Versorgung | 84.851,192 / 8.755,317 km | 84.851,192 / 8.755,317 km |
+
+Je ein Lauf mit demselben vorbereiteten Regionalnetz, JDK 21, 12 GiB Heap-Limit, acht Routing-Threads, zehn sichtbaren Prozessoren, Seed 42 und acht jsprit-Iterationen. Fertige Touren wurden nicht wiederverwendet. Der [XML-Abgleich](../../../runs/hannover/compare_networks.py) bestätigte gleiche Aufträge, vollständige Abdeckung, ausgeglichene Mengen an 21 Hubs und keine zu frühen Abfahrten, verspäteten Bedienungen oder verspäteten Rückkehrzeiten. Die ausgewählten Plan-Elemente wurden zusätzlich je Carrier verglichen. Alle Zustelltouren lagen innerhalb von sieben Stunden. Die Prozentwerte gelten für diesen Tag und diese beiden Messungen.
+
+Ein Zwischenlauf D mit frischer Netzaufbereitung und vor der letzten Korrektur der Fehlmengen brauchte 20 min 21 s und maximal 6,92 GiB. Für einen ersten Start sollte daher mehr RAM eingeplant werden. Der frühere Durchlauf C nutzte bereits ein vorbereitetes Netz.
+
+### Einzelversuch mit DPD 30539
+
+Je eine frische JVM, 165 Aufträge, 137.289 Links, 8 Iterationen, Seed 42. Die Messung enthält Einlesen, instrumentierte Suche, Netzrouting und Planexport. Die vier Plan-XML-Dateien waren bytegleich, jeweils mit zwei Touren und Score −423,29258261368255.
+
+| Aufeinanderfolgende Änderungen | Zeit | Spitzen-RAM | Wegsuchen | Vorwärtsanfragen mit Fahrzeug |
+|---|---:|---:|---:|---:|
+| Ausgangsstand | 27,50 s | 480,1 MiB | 53.956 | 29.838.697 |
+| Doppelte Einfügeprüfung entfernt | 26,83 s | 460,4 MiB | 53.956 | 27.623.200 |
+| Schichtbeginn und Abfahrt korrigiert | 26,88 s | 465,9 MiB | 53.956 | 27.540.867 |
+| Statische Nachbarschaft nutzt Fahrzeugwege | 22,69 s | 460,4 MiB | 27.060 | 27.540.867 |
+
+Die [Kostenabfrage](../../../hagrid/simulation/src/main/java/hagrid/core/routing/PlanningTransportCosts.java) nutzt bei einer einheitlichen Flotte und rein entfernungsabhängigen positiven Kosten den Fahrzeugweg für die Nachbarschaft. Sie gibt dabei Meter zurück. Die Geschwindigkeitsgrenze des Vans bleibt für seine Fahrzeit wirksam. Zeitabhängige Netze, schnellste Transferwege und gemischte Flotten behalten getrennte Profile. Zeit, Kosten und Strecke beziehen den Ziel-Link ein und lassen den Start-Link aus.
+
+### Paketdaten und Auswertung
+
+- Im alten XML standen 14.208 Fehlversuche. Die alte Python-Auswertung machte daraus 39.684, weil bei einem Treffer alle Pakete des Stopps zählten. Die korrigierte Auswertung reproduziert die 14.208 der alten Datei.
+- Die Prüfung der einzelnen Zufallsziehungen fand einen zusätzlichen Fehler. Beim Wechsel von Hermes 30521 zu 30539 fehlte ein Fehlversuch des Auftrags `service_B2C_hermes_30521_0`. Nach der Zusammenlegung werden die Fehlschläge aus den tatsächlich zugeordneten Aufträgen gezählt. Im neuen Lauf stimmen XML und Auswertung für alle 390 Carrier überein, insgesamt 14.209 Fehlversuche (7,04 %). Das sind modellierte Fehlschläge bei eingeplanten Paketen.
+- Alle 117.822 ursprünglichen Aufträge behalten ihre Gewichte in Reihenfolge. Die 201.725 Pakete ergeben 201.725 Gewichtseinträge, vorher 202.116. Für alte geteilte Stopps rekonstruiert Python die Aufteilung nach Paketart und Segmentreihenfolge. Ohne gespeicherte Paketpositionen bleibt die Zuordnung einzelner Fehlversuche zu Vans unsicher.
+- Ein Quadrat von 1.000 mal 1.000 Metern ergibt in Hannover 1,000 km² statt 2,678 km². Die Flächenberechnung verwendet direkt EPSG:25832.
+
+### Ereignisse und Neuplanung
+
+Die separate White-Label-Probe mit einer QSim-Iteration lief ohne Fahrradnetzdatei. Alle 72 Touren endeten und alle 73 Bedienungen wurden abgeschlossen. Die eingefahrenen Links ergeben 4.246,427 km, genauso viel wie die gespeicherten Carrier-Distanzen. Die alte Dashboard-Summe lag um 19,709 km höher. MATSim protokollierte wie im früheren Lauf, dass es eine endliche Endzeit der letzten Aktivität auf unendlich setzt. Es gab keine steckengebliebenen Agenten in der geprüften Ereignisdatei.
+
+Für dynamische Kosten bleiben die konkreten Links auch bei alten Szenarien mit `zoneCaching=true` maßgeblich. Die bisherige räumliche Näherung entfällt, der Schwellenwert hat keine Wirkung mehr. Zwei Ziele derselben Zone ergaben in beiden Abfragereihenfolgen 205 und 505 Sekunden. Vier parallele Erstanfragen für denselben Schlüssel lösten eine Wegsuche aus. Die Schichtprüfung lehnt im Zeitwechseltest 25.310 s ab und erlaubt 25.040 s. Laufzeit und RAM einer regionalen QSim sind mit den vorhandenen Daten weiterhin offen.
+
+## Ursprünglicher Netzvergleich
+
 **Ergebnis.** Mit vorbereitetem Regionalnetz und gemeinsam verwendeten statischen Wegen schloss HAGRID die Planung aller 201.725 Pakete in **47 min 13 s bei 6,14 GiB maximalem Prozessspeicher** ab. Die Erstaufbereitung des Netzes dauerte in einem eigenen Prozess 6 min 39 s bei maximal 1,87 GiB. Rechnerisch ergibt das 53 min 52 s für den ersten Einsatz. Die beiden Läufe mit der alten Berechnung erreichten während der Zustellplanung die festgelegte Speichergrenze.
 
 **Empfehlung.** Die gemeinsame Wegberechnung für die statische Planung beibehalten. Den Netzzuschnitt weiterhin ausdrücklich über die Szenariodatei aktivieren. Vor einem Konzeptvergleich den Gleichstand bei mehreren gleich nahen Zustelllinks einheitlich auflösen und anschließend beide Netze mit derselben optimierten Wegberechnung vergleichen.
