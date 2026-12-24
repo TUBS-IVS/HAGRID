@@ -5,6 +5,7 @@ import csv
 import gzip
 import hashlib
 import json
+import math
 import re
 from collections import Counter
 from datetime import datetime
@@ -71,6 +72,10 @@ def audit(run, stage, links, balance):
             selected = carrier.findall(".//plan[@selected='true']")
             if len(selected) != 1 or cid in schedules or not services:
                 raise ValueError(f"{cid}: invalid carrier or selection")
+            score = float(attribute(selected[0], "jspritScore"))
+            if not math.isfinite(score):
+                raise ValueError(f"{cid}: nonfinite jsprit score")
+            stats["jsprit_score"] += score
             plans = []
             visited = Counter()
             stats["carriers"] += 1
@@ -80,6 +85,7 @@ def audit(run, stage, links, balance):
                 previous = origin
                 stops = []
                 route = []
+                times = []
                 actions = tour.findall("act")
                 legs = tour.findall("leg")
                 if (len(actions) != len(legs) + 1 or actions[0].get("type") != "start"
@@ -91,11 +97,15 @@ def audit(run, stage, links, balance):
                 arrival = start
                 for leg, act in zip(legs, actions[1:], strict=True):
                     travel = seconds(leg.attrib["expected_transp_time"])
-                    arrival = seconds(leg.attrib["expected_dep_time"]) + travel
+                    departure = seconds(leg.attrib["expected_dep_time"])
+                    arrival = departure + travel
+                    times.append((departure, travel))
                     stats["drive_s"] += travel
                     dest = origin
                     if act.attrib["type"] == "service":
                         sid = act.attrib["serviceId"]
+                        if sid not in services:
+                            raise ValueError(f"{cid}: unknown service {sid}")
                         service = services[sid]
                         dest = service["to"]
                         stops.append(sid)
@@ -113,10 +123,11 @@ def audit(run, stage, links, balance):
                 stats["late_returns"] += arrival > seconds(vehicle["latestEnd"])
                 stats["tour_s"] += arrival - start
                 stats["tours"] += 1
-                plans.append((tour.attrib["vehicleId"], tuple(stops), tuple(route)))
+                plans.append((tour.attrib["vehicleId"], tuple(stops), tuple(route), start, tuple(times)))
             if visited != Counter(services.keys()):
-                raise ValueError(f"{cid}: service coverage differs from demand")
-            schedules[cid] = sorted(plans)
+                expected = Counter(services.keys())
+                raise ValueError(f"{cid}: missing {expected - visited}, repeated {visited - expected}")
+            schedules[cid] = (score, sorted(plans))
             volume = 0
             for sid, service in services.items():
                 tasks[cid, sid] = tuple(sorted(service.items()))
@@ -294,17 +305,26 @@ def partial_comparison(original, reduced, logs):
     }
 
 
+def equivalent(result):
+    """Require the same jobs and complete selected plans on both sides."""
+    return bool(result) and all(
+        row["identical_services"] and not row["different_carrier_plans"]
+        for row in result.values()
+    )
+
+
 def compare(original, reduced):
-    results = {run: audit_region(run) for run in (original, reduced)}
+    results = {run: audit_region(run) for run in dict.fromkeys((original, reduced))}
     output = {}
     for stage, (stats, tasks, schedules) in results[original].items():
         other, jobs, plans = results[reduced][stage]
         if schedules.keys() != plans.keys():
-            raise ValueError(f"{stage}: carriers differ")
+            raise ValueError(f"{stage}: carriers differ: {sorted(schedules.keys() ^ plans.keys())}")
         output[stage] = {
             "original": stats,
             "reduced": other,
             "identical_services": tasks == jobs,
+            "different_scores": sorted(cid for cid in schedules if schedules[cid][0] != plans[cid][0]),
             "different_carrier_plans": sorted(cid for cid in schedules if schedules[cid] != plans[cid]),
         }
     return output
@@ -325,3 +345,5 @@ if __name__ == "__main__":
     else:
         result = compare(args.original, args.reduced)
     print(json.dumps(result, indent=2))
+    if args.reduced and not args.partial_logs and not equivalent(result):
+        raise SystemExit(1)
