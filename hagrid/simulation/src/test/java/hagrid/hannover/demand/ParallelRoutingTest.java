@@ -7,19 +7,24 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import hagrid.core.HagridConfig;
+import hagrid.core.routing.CarrierRoutingStatusLogger;
 import hagrid.core.routing.HAGRIDRouterUtils;
 import hagrid.core.routing.RoutingSolutions;
 import hagrid.core.routing.ThreadingType;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.api.parallel.Resources;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -116,6 +121,47 @@ class ParallelRoutingTest {
       throws InterruptedException {
     int parallelism = mode == ThreadingType.SINGLE_THREAD ? 1 : HAGRIDRouterUtils.routingThreads();
     checkWorkerCount(mode, Math.min(2, parallelism));
+  }
+
+  @Test
+  @ResourceLock(Resources.SYSTEM_PROPERTIES)
+  void oneStatusClockForAllCarriers(@TempDir Path temp) throws Exception {
+    var file = temp.resolve("status.csv");
+    var status = new CarrierRoutingStatusLogger(file);
+    var router = new Router(ThreadingType.FIXED_THREAD_POOL, status, null, types);
+    var started = new CountDownLatch(Math.min(2, HAGRIDRouterUtils.routingThreads()));
+    var release = new CountDownLatch(1);
+    var costs = NetworkBasedTransportCosts.Builder.newInstance(network, List.of(van))
+        .setThreadSafeLeastCostPathCalculatorFactory((net, disutility, time) -> {
+          started.countDown();
+          try {
+            assertTrue(release.await(60, TimeUnit.SECONDS));
+          } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(ex);
+          }
+          return new SpeedyDijkstraFactory().createPathCalculator(net, disutility, time);
+        }).build();
+    var carriers = group("clock");
+    try (var caller = Executors.newSingleThreadExecutor()) {
+      var job = caller.submit(() -> router.routeCarriers(carriers, costs, network, "delivery"));
+      try {
+        assertTrue(started.await(30, TimeUnit.SECONDS));
+        var threads = Thread.getAllStackTraces().keySet().stream().map(Thread::getName).toList();
+        assertEquals(1, threads.stream().filter("Router-Status"::equals).count());
+        assertEquals(0, threads.stream().filter(n -> n.startsWith("Heartbeat-clock")).count());
+      } finally {
+        release.countDown();
+      }
+      job.get(30, TimeUnit.SECONDS);
+    }
+    assertTrue(Thread.getAllStackTraces().keySet().stream()
+        .noneMatch(thread -> thread.getName().equals("Router-Status")));
+    var rows = Files.readAllLines(file);
+    for (var id : carriers.getCarriers().keySet()) {
+      assertEquals(List.of("START", "DONE"), rows.stream()
+          .filter(row -> row.contains("," + id + ",")).map(row -> row.split(",")[1]).toList());
+    }
   }
 
   @Test

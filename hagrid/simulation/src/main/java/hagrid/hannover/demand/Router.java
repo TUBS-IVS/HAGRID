@@ -205,6 +205,7 @@ public class Router {
         final int deliveries; // total capacity demand (sum of service capacity)
         final String sizeClass;
         final long startMs;
+        long nextHeartbeatMs;
         final String threadName;
 
         ActiveCarrier(String carrierId, String provider, String carrierType, int services,
@@ -216,6 +217,7 @@ public class Router {
             this.deliveries = deliveries;
             this.sizeClass = sizeClass;
             this.startMs = startMs;
+            this.nextHeartbeatMs = startMs + TimeUnit.MINUTES.toMillis(2);
             this.threadName = threadName;
         }
     }
@@ -237,19 +239,36 @@ public class Router {
                 t.setDaemon(true);
                 return t;
             });
+            statusScheduler.scheduleAtFixedRate(this::logHeartbeats, 1, 1, TimeUnit.SECONDS);
             statusScheduler.scheduleAtFixedRate(this::logGlobalStatus, 10, 10, TimeUnit.MINUTES);
         }
     }
 
     private void stopStatusScheduler() {
         if (statusScheduler != null) {
-            statusScheduler.shutdownNow();
+            statusScheduler.close();
             statusScheduler = null;
         }
         statusSchedulerRunning.set(false);
     }
 
-    private void logGlobalStatus() {
+    // The status clock and removal share a lock. A terminal event always follows the last heartbeat.
+    private synchronized void logHeartbeats() {
+        long now = System.currentTimeMillis();
+        for (ActiveCarrier ac : activeCarriers.values()) {
+            if (now < ac.nextHeartbeatMs) continue;
+            ac.nextHeartbeatMs = now + TimeUnit.MINUTES.toMillis(2);
+            double seconds = (now - ac.startMs) / 1000.0;
+            LOGGER.info("[HEARTBEAT] Still routing carrier {} (services={} deliveries={} class={}) elapsed={}s on {}",
+                    ac.carrierId, ac.services, ac.deliveries, ac.sizeClass, seconds, ac.threadName);
+            if (statusLogger != null) {
+                statusLogger.appendHeartbeat(ac.carrierType, ac.carrierId, ac.provider, ac.services,
+                        ac.sizeClass, threadingType.toString(), seconds, ac.threadName);
+            }
+        }
+    }
+
+    private synchronized void logGlobalStatus() {
         try {
             int n = activeCarriers.size();
             if (n == 0) {
@@ -493,8 +512,7 @@ public class Router {
         }
         activeCarriers.put(carrier.getId().toString(), new ActiveCarrier(
                 carrier.getId().toString(), provider, effectiveCarrierType, services, deliveriesTotal, clazz, (long) start, workerThread));
-        Thread heartbeat = startHeartbeat(carrier.getId().toString(), provider, effectiveCarrierType,
-                services, deliveriesTotal, clazz, (long) start, workerThread);
+        Throwable failure = null;
         int serviceCount = services;
         int jspritIterations = getJspritIterations();
         try {
@@ -541,7 +559,6 @@ public class Router {
             CarriersUtils.setJspritComputationTime(carrier, timeForPlanningAndRouting);
             LOGGER.info("[END] {} carrier {} took {}s; services={} deliveries={}",
                     clazz, carrier.getId(), (System.currentTimeMillis() - start) / 1000, serviceCount, deliveriesTotal);
-            if (heartbeat != null) { heartbeat.interrupt(); }
             int shipments = carrier.getShipments().size();
             int totalCapacityDemand = carrier.getServices().values().stream()
                     .mapToInt(CarrierService::getCapacityDemand).sum();
@@ -560,25 +577,30 @@ public class Router {
                     carrier.getId().toString(), provider, services, shipments, totalCapacityDemand,
                     b2b, b2c, clazz, threadingType.toString(), effectiveCarrierType,
                     jspritSeconds, routeSeconds, totalSeconds));
-            if (statusLogger != null) {
-                statusLogger.appendDone(effectiveCarrierType, carrier.getId().toString(), provider,
-                        services, clazz, threadingType.toString(), totalSeconds, workerThread);
-            }
-            activeCarriers.remove(carrier.getId().toString());
             // ---- Persist to cache AFTER successful routing ----
             if (carrierCacheEnabled) {
                 try { persistCarrierToCache(carrier); } catch (Exception e) { LOGGER.warn("Cache persist failed {}: {}", carrier.getId(), e.toString()); }
             }
-        } catch (Exception ex) {
-            LOGGER.error("Routing failed for carrier {}: {} (services={} deliveries={})", carrier.getId(), ex.getMessage(), services, deliveriesTotal, ex);
-            if (heartbeat != null) heartbeat.interrupt();
+        } catch (RuntimeException ex) {
+            failure = ex;
+            throw new IllegalStateException("Routing failed for carrier " + carrier.getId() + ": " + ex.getMessage(), ex);
+        } catch (Error error) {
+            failure = error;
+            throw error;
+        } finally {
+            synchronized (this) {
+                activeCarriers.remove(carrier.getId().toString());
+            }
             if (statusLogger != null) {
                 double elapsed = (System.currentTimeMillis() - start) / 1000.0;
-                statusLogger.appendError(effectiveCarrierType, carrier.getId().toString(), provider,
-                        services, clazz, threadingType.toString(), elapsed, workerThread, ex.toString());
+                if (failure == null) {
+                    statusLogger.appendDone(effectiveCarrierType, carrier.getId().toString(), provider,
+                            services, clazz, threadingType.toString(), elapsed, workerThread);
+                } else {
+                    statusLogger.appendError(effectiveCarrierType, carrier.getId().toString(), provider,
+                            services, clazz, threadingType.toString(), elapsed, workerThread, failure.toString());
+                }
             }
-            activeCarriers.remove(carrier.getId().toString());
-            throw new IllegalStateException("Routing failed for carrier " + carrier.getId() + ": " + ex.getMessage(), ex);
         }
     }
 
@@ -586,44 +608,6 @@ public class Router {
         return solution.getRoutes().stream()
                 .mapToDouble(route -> route.getEnd().getArrTime() - route.getStart().getEndTime())
                 .sum();
-    }
-
-    // Periodic status log while a thread is still routing a carrier (also logs to
-    // status CSV)
-    private Thread startHeartbeat(String carrierId, String provider, String carrierType,
-            int services, int deliveries, String clazz, long startMs, String workerThreadName) {
-        Thread t = new Thread(() -> {
-            try {
-                boolean longWarned = false;
-                while (true) {
-                    Thread.sleep(120_000);
-                    double minutes = (System.currentTimeMillis() - startMs) / 60000.0;
-                    String minStr = String.format(Locale.ROOT, "%.1f", minutes);
-                    if (minutes >= 10.0) {
-                        if (!longWarned) {
-                            longWarned = true;
-                            LOGGER.warn(
-                                    "================= LONG-RUNNING ROUTE (>10m) =================\n[HEARTBEAT] carrier={} services={} deliveries={} class={} elapsed={} min thread={}\n===============================================================",
-                                    carrierId, services, deliveries, clazz, minStr, workerThreadName);
-                        } else {
-                            LOGGER.warn("[HEARTBEAT 10m+] carrier={} services={} deliveries={} class={} elapsed={} min thread={}",
-                                    carrierId, services, deliveries, clazz, minStr, workerThreadName);
-                        }
-                    } else {
-                        LOGGER.info(
-                                "[HEARTBEAT] Still routing carrier {} (services={} deliveries={} class={}) -> elapsed ~{} min on thread {}",
-                                carrierId, services, deliveries, clazz, minStr, workerThreadName);
-                    }
-                    if (statusLogger != null) {
-                        statusLogger.appendHeartbeat(carrierType, carrierId, provider, services, clazz,
-                                threadingType.toString(), minutes * 60.0, workerThreadName);
-                    }
-                }
-            } catch (InterruptedException ie) { }
-        }, "Heartbeat-" + carrierId);
-        t.setDaemon(true);
-        t.start();
-        return t;
     }
 
     // ===== Cache helper methods =====
