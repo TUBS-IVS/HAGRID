@@ -16,6 +16,43 @@ import static org.assertj.core.api.Assertions.*;
 @DisplayName("ScenarioConfig")
 class ScenarioConfigTest {
 
+    @Test
+    @org.junit.jupiter.api.parallel.ResourceLock("java.lang.System.properties")
+    void routingIsScopedToOneRunAndSystemOverridesTakePrecedence() {
+      var defaults = ScenarioConfig.builder().build();
+      assertThat(defaults.cargoBike().enabled()).isFalse();
+      assertThat(defaults.comparisonSeed()).isNull();
+      String threads = System.clearProperty("hagrid.routing.threads");
+      String seed = System.clearProperty("hagrid.jsprit.seed");
+      try {
+        var config = ScenarioConfig.builder().routing(1, 23L).comparisonSeed(42L).build();
+        var target = new hagrid.core.HagridConfig();
+        new ScenarioRunner(config).applyScenarioConfig(target, "basecase", MAY_13, null);
+        assertThat(target.comparisonSeed()).isEqualTo(42L);
+        assertThat(target.routing().getJspritSeed()).isEqualTo(23L);
+        assertThat(target.routing().getThreads()).isEqualTo(1);
+        assertThat(System.getProperty("hagrid.jsprit.seed")).isNull();
+        new ScenarioRunner(defaults).applyScenarioConfig(target, "basecase", MAY_13, null);
+        assertThat(target.routing().getJspritSeed()).isNull();
+        assertThat(target.comparisonSeed()).isNull();
+        System.setProperty("hagrid.jsprit.seed", "-7");
+        System.setProperty("hagrid.routing.threads", "999");
+        new ScenarioRunner(config).applyScenarioConfig(target, "basecase", MAY_13, null);
+        assertThat(target.routing().getJspritSeed()).isEqualTo(-7L);
+        assertThat(target.routing().getThreads()).isEqualTo(Runtime.getRuntime().availableProcessors());
+      } finally {
+        System.clearProperty("hagrid.jsprit.seed");
+        System.clearProperty("hagrid.routing.threads");
+        if (threads != null) {
+          System.setProperty("hagrid.routing.threads", threads);
+        }
+        if (seed != null) {
+          System.setProperty("hagrid.jsprit.seed", seed);
+        }
+      }
+    }
+
+
     private static final LocalDate MAY_13 = LocalDate.of(2025, 5, 13);
     private static final LocalDate MAY_14 = LocalDate.of(2025, 5, 14);
 

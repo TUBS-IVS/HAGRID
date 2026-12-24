@@ -1,19 +1,16 @@
 package hagrid.hannover.demand;
 
 import hagrid.core.WhiteLabelStage;
-import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.Random;
-import java.util.Set;
 
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.TransportMode;
 import org.matsim.api.core.v01.network.Link;
 import org.matsim.freight.carriers.CarrierVehicle;
-import org.matsim.freight.carriers.CarrierVehicleType;
 import org.matsim.freight.carriers.CarrierVehicleTypes;
 import org.matsim.freight.carriers.CarriersUtils;
 import org.matsim.vehicles.CostInformation;
-import org.matsim.vehicles.EngineInformation;
 import org.matsim.vehicles.Vehicle;
 import org.matsim.vehicles.VehicleType;
 import org.matsim.vehicles.VehicleUtils;
@@ -21,7 +18,7 @@ import org.matsim.utils.objectattributes.attributable.AttributesUtils;
 
 public class CarrierVehicleFactory {
 
-    private static CarrierVehicleTypes vehicleTypes;
+    private final CarrierVehicleTypes vehicleTypes;
 
     CarrierVehicleFactory(CarrierVehicleTypes vehicleTypes) {
         this.vehicleTypes = vehicleTypes;
@@ -61,9 +58,10 @@ public class CarrierVehicleFactory {
 
         // Determine vehicle type based on size
         VehicleType vehicleType = getVehicleType(size);
-        vehicleType.setNetworkMode("car");
-        // not nesscary to add skill - but i guess i keep it for now
-        CarriersUtils.addSkill(vehicleType, "conventional");
+        if (!vehicleType.hasNetworkMode()) vehicleType.setNetworkMode(TransportMode.car);
+        if (!"cargobike".equals(vehicleType.getNetworkMode())) {
+            CarriersUtils.addSkill(vehicleType, "conventional");
+        }
 
         // Create vehicle ID based on size and start time suffix
         CarrierVehicle.Builder vBuilder = CarrierVehicle.Builder
@@ -108,7 +106,7 @@ public class CarrierVehicleFactory {
 
         // Get the vehicle type
         VehicleType vehicleType = getVehicleType(vehicleIdSuffix);
-        vehicleType.setNetworkMode("car");
+        if (!vehicleType.hasNetworkMode()) vehicleType.setNetworkMode(TransportMode.car);
 
         // not nesscary to add skill - but i guess i keep it for now
         CarriersUtils.addSkill(vehicleType, "supply");
@@ -167,7 +165,7 @@ public class CarrierVehicleFactory {
      * @return the resolved VehicleType
      * @throws IllegalArgumentException if the size is not recognized
      */
-    private static VehicleType getVehicleType(String size) {
+    VehicleType getVehicleType(String size) {
         if (size == null || size.trim().isEmpty()) {
             throw new IllegalArgumentException("Vehicle size string is null or empty.");
         }
@@ -193,7 +191,7 @@ public class CarrierVehicleFactory {
                 if (typeBike == null) {
                     throw new IllegalStateException("Vehicle type 'ct_cep_bike' not found in vehicleTypes.");
                 }
-                return typeBike;
+                return bikeType(typeBike);
             case "supply_early":
             case "supply_late":
                 return vehicleTypes.getVehicleTypes().get(Id.create("ct_truck_heavy", VehicleType.class));
@@ -243,7 +241,7 @@ public class CarrierVehicleFactory {
      * @param baseAlias the base type alias ("m", "l", or "bike")
      * @return a new VehicleType with the custom capacity and template properties
      */
-    private static VehicleType createCustomCapacityType(int capacity, String baseAlias) {
+    private VehicleType createCustomCapacityType(int capacity, String baseAlias) {
         // Map alias to XML type ID
         String baseTypeId;
         switch (baseAlias.toLowerCase()) {
@@ -272,16 +270,34 @@ public class CarrierVehicleFactory {
         // Check if we already created this type
         VehicleType existingType = vehicleTypes.getVehicleTypes().get(newTypeId);
         if (existingType != null) {
-            return existingType;
+            return baseAlias.equals("bike") ? bikeType(existingType) : existingType;
         }
 
         // Create new type with custom capacity
         VehicleType newType = VehicleUtils.getFactory().createVehicleType(newTypeId);
-        copyVehicleTypeAttributes(baseType, newType);
+        copyVehicleTypeAttributes(baseAlias.equals("bike") ? bikeType(baseType) : baseType, newType);
         newType.getCapacity().setOther((double) capacity);
         vehicleTypes.getVehicleTypes().put(newTypeId, newType);
 
         return newType;
+    }
+
+    /** Normalize legacy XML templates without changing vehicles that already reference them. */
+    private VehicleType bikeType(VehicleType template) {
+        var skills = new LinkedHashSet<>(CarriersUtils.getSkills(template));
+        if (template.hasNetworkMode() && "cargobike".equals(template.getNetworkMode())
+                && skills.contains("cargoBike") && !skills.contains("conventional")) {
+            return template;
+        }
+        VehicleType bike = VehicleUtils.createVehicleType(template.getId());
+        copyVehicleTypeAttributes(template, bike);
+        bike.getCapacity().setOther(template.getCapacity().getOther());
+        bike.setNetworkMode("cargobike");
+        skills.remove("conventional");
+        skills.add("cargoBike");
+        CarriersUtils.setSkills(bike, skills);
+        vehicleTypes.getVehicleTypes().put(bike.getId(), bike);
+        return bike;
     }
 
     private static Integer tryParsePositiveInt(String value) {
@@ -298,7 +314,7 @@ public class CarrierVehicleFactory {
 
     private static void copyVehicleTypeAttributes(VehicleType from, VehicleType to) {
         // Basic properties
-        to.setNetworkMode(from.getNetworkMode() != null ? from.getNetworkMode() : TransportMode.car);
+        to.setNetworkMode(from.hasNetworkMode() ? from.getNetworkMode() : TransportMode.car);
         to.setDescription(from.getDescription());
         to.setMaximumVelocity(from.getMaximumVelocity());
 

@@ -80,7 +80,8 @@ public class DashboardGenerator {
         this.runId = runId;
         this.network = network;
         this.eventHandler = eventHandler;
-        this.carriers = carriers;
+        this.carriers = normalizedPlans(carriers);
+        eventHandler.applyPlans(this.carriers);
         this.vehicleTypeCapacities = vehicleTypeCapacities != null ? vehicleTypeCapacities : Map.of();
         this.vehicleTypeFixedCosts = vehicleTypeFixedCosts != null ? vehicleTypeFixedCosts : Map.of();
         this.vehicleTypeCostsPerKm = vehicleTypeCostsPerKm != null ? vehicleTypeCostsPerKm : Map.of();
@@ -450,7 +451,7 @@ public class DashboardGenerator {
                   "totalVehicles":%d,"deliveryCarriers":%d,"supplyCarriers":%d,
                   "totalServices":%d,"totalParcels":%d,"totalDemand":%d,
                   "totalStops":%d,
-                  "vanCount":%d,"bikeCount":%d,"truckCount":%d,
+                  "vanCount":%d,"bikeCount":%d,"truckCount":%d,"feederCount":%d,
                   "deliveryVehicleCount":%d,"avgLoadFactor":%.3f,
                   "eventsProcessed":%d,
                   "totalCost":%.0f,"totalDistanceKm":%.1f,"totalDrivingTimeH":%.1f,
@@ -462,7 +463,7 @@ public class DashboardGenerator {
                 totalVehicles, deliveryCarriers, supplyCarriers,
                 totalServices, parcelBase, totalDemand,
                 totalStops,
-                vanCount, bikeCount, truckCount,
+                vanCount, bikeCount, truckCount, eventHandler.feederCount(),
                 totalDeliveryVehicles, avgLoadFactor,
                 eventHandler.getTotalEventsProcessed(),
                 totalCost, totalDistanceKm, totalTravelTSec / 3600.0,
@@ -714,6 +715,7 @@ public class DashboardGenerator {
 
         for (var entry : eventHandler.getServiceEvents().entrySet()) {
             String vehId = entry.getKey();
+            if (eventHandler.isFeeder(vehId)) continue;
             List<ServiceEvent> events = entry.getValue();
             String provider = vehToProvider.getOrDefault(vehId, "other");
 
@@ -944,6 +946,7 @@ public class DashboardGenerator {
             departures[h]++;
         }
         for (var events : eventHandler.getServiceEvents().entrySet()) {
+            if (eventHandler.isFeeder(events.getKey())) continue;
             if (excludedLowUtilVehicles.contains(events.getKey())) continue;
             for (ServiceEvent ev : events.getValue()) {
                 if (ev.isStart()) {
@@ -2020,13 +2023,39 @@ public class DashboardGenerator {
     // Helpers
     // ====================================================================
 
-    private static VehicleType classifyForKpi(String v) {
-        return FreightEventHandler.classifyVehicle(v);
+    static List<ParsedCarrier> normalizedPlans(List<ParsedCarrier> carriers) {
+        List<ParsedCarrier> result = new ArrayList<>();
+        for (var carrier : carriers) {
+            var attrs = carrier.carrierAttributes();
+            boolean feeder = "microhub_feeder".equals(attrs.get("supplyStage"));
+            boolean bike = "cargobike".equals(attrs.get("carrierMode"))
+                    || carrier.vehicleTypeMap().containsValue("ct_cep_50_bike");
+            if (!feeder && !bike) {
+                result.add(carrier);
+                continue;
+            }
+            // MATSim CarrierAgent numbers drivers from one in selected-plan order.
+            var tours = new ArrayList<ParsedTour>();
+            for (var tour : carrier.tours()) {
+                tours.add(new ParsedTour(tour.vehicleId(), carrier.carrierId(),
+                        Integer.toString(tours.size() + 1), tour.legs(), tour.acts()));
+            }
+            result.add(new ParsedCarrier(carrier.carrierId(), feeder ? "supply" : "delivery",
+                    carrier.provider(), carrier.numServices(), carrier.numHandled(), carrier.numMissed(),
+                    carrier.numberOfParcels(), carrier.missedDeliveries(), carrier.services(), tours,
+                    carrier.totalDemand(), attrs, carrier.vehicleTypeMap(), carrier.vehicleTimeWindows()));
+        }
+        return result;
+    }
+
+    private VehicleType classifyForKpi(String v) {
+        return eventHandler.vehicleType(v);
     }
 
     /** Rough vehicle capacity estimate from vehicle ID naming convention. */
     private static int estimateCapacity(String vehicleId) {
         String lower = vehicleId.toLowerCase();
+        if (lower.contains("ct_cep_50_bike")) return 50;
         if (lower.contains("cargobike") || lower.contains("cargo_bike")) return 30;
         // size_s/m/l vans (ct_cep_size_* types of the Hannover vehicle-types file; fallback only; lookupCapacity reads the real capacity from the type first).
         if (lower.contains("size_m"))  return 165;
@@ -2862,6 +2891,7 @@ var showStopsOnTours=true;
     {v:KPI.vanCount,l:'CEP Vans',t:'Vehicles classified as CEP delivery vans (ct_cep_size_s, ct_cep_size_m, ct_cep_size_l)'},
     {v:KPI.bikeCount,l:'Cargobikes',t:'Vehicles classified as cargo bikes for last-mile delivery'},
     {v:KPI.truckCount,l:'Trucks/Supply',t:'Heavy trucks, light trucks, and supply vehicles'},
+    ...(KPI.feederCount ? [{v:KPI.feederCount,l:'Microhub feeders',t:'Supply vehicles bringing parcels to microhubs'}] : []),
     {v:KPI.totalParcels,l:'Total Parcels',t:'Total parcel demand (sum of capacityDemand from all scheduled services of non-excluded delivery vehicles)'},
     {v:KPI.totalStops,l:'Total Stops',t:'Total service-start events observed in the MATSim event stream'},
     {v:KPI.deliveryVehicleCount,l:'Delivery Vehicles',t:'Vehicles in delivery carriers with at least one parcel assigned'},

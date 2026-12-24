@@ -49,7 +49,21 @@ public final class HannoverPaths {
     // SHARED SIMULATION INPUTS  (hagrid-output/shared/)
     // =========================================================================
 
-    public String cargobikeNetworkFile() { return paths.sharedDir().resolve("cargobike_network.xml.gz").toString(); }
+    public Path runBikeNetwork() {
+        return paths.networkOutputDir().resolve(p() + "cargobike_network.xml.gz");
+    }
+
+    /** Prefer the exact graph used by Step A. Older runs can use their external or shared input. */
+    public String cargobikeNetworkFile() {
+        if (paths.getRunId() != null && Files.isRegularFile(runBikeNetwork())) {
+            return runBikeNetwork().toString();
+        }
+        String override = System.getProperty("hagrid.network.cargobike");
+        if (override != null) return override;
+        Path input = paths.networkInputDir().resolve("cargobike_network_zones_MH_V3_clean.xml.gz");
+        return Files.isRegularFile(input)
+                ? input.toString() : paths.sharedDir().resolve("cargobike_network.xml.gz").toString();
+    }
     public String zoneShapefile() { return sharedZonesDir().resolve("RH_useful__zone.shp").toString(); }
     public String matsimConfigFile() { return paths.sharedDir().resolve("sim-config.xml").toString(); }
 
@@ -148,7 +162,6 @@ public final class HannoverPaths {
      * between scenarios or dates:</p>
      * <ul>
      *   <li>{@code sim-config.xml} — MATSim base configuration (from input/&lt;area&gt;/config/)</li>
-     *   <li>{@code cargobike_network.xml.gz} — Cargobike routing network (from input/&lt;area&gt;/network/)</li>
      *   <li>{@code network_change_events.xml.gz} — Time-dependent link speed changes (from input/&lt;area&gt;/network/)</li>
      *   <li>{@code zones/RH_useful__zone.*} — Freight zone shapefile (from input/&lt;area&gt;/network/)</li>
      * </ul>
@@ -167,15 +180,11 @@ public final class HannoverPaths {
         copyIfMissing(configInputDir.resolve("sim-config.xml"),
                       sharedDir.resolve("sim-config.xml"), "sim-config.xml");
 
-        // 2) Cargobike network
-        copyIfMissing(networkInputDir.resolve("cargobike_network_zones_MH_V3_clean.xml.gz"),
-                      sharedDir.resolve("cargobike_network.xml.gz"), "cargobike network");
-
-        // 3) Network change events
+        // 2) Network change events
         copyIfMissing(networkInputDir.resolve("car_network_filtered_V2_change_events.xml.gz"),
                       sharedDir.resolve("network_change_events.xml.gz"), "network change events");
 
-        // 4) Zone shapefile (all parts: .shp, .dbf, .shx, .prj, .cpg, .ctf)
+        // 3) Zone shapefile (all parts: .shp, .dbf, .shx, .prj, .cpg, .ctf)
         //    Sources on disk may be upper-case; destinations use lower-case.
         String[][] zonePairs = {
             { ".SHP", ".shp" }, { ".DBF", ".dbf" }, { ".SHX", ".shx" },

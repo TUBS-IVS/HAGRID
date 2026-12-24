@@ -43,6 +43,48 @@ public final class PipelineStatistics {
 
     // ── Demand by provider (provider → parcels) ─────────────────────────────
     private final Map<String, ProviderStats> providerStats;
+    private final Map<MicroHubGroup, MicroHubStats> microHubs;
+
+    record MicroHubGroup(String source, String hub, String operator, String wave) {}
+
+    record MicroHubStats(int parcels, int b2b, int b2c, int bikes, int feeders) {
+        MicroHubStats plus(MicroHubStats other) {
+            return new MicroHubStats(parcels + other.parcels, b2b + other.b2b, b2c + other.b2c,
+                    bikes + other.bikes, feeders + other.feeders);
+        }
+    }
+
+    Map<MicroHubGroup, MicroHubStats> microHubs() {
+        return microHubs;
+    }
+
+    private static void collectMicroHubs(
+            Map<MicroHubGroup, MicroHubStats> groups, Carriers carriers, boolean supply) {
+        if (carriers == null) return;
+        for (var carrier : carriers.getCarriers().values()) {
+            var attrs = carrier.getAttributes();
+            if (supply ? !"microhub_feeder".equals(attrs.getAttribute("supplyStage"))
+                    : !"cargobike".equals(attrs.getAttribute("carrierMode"))
+                            || attrs.getAttribute("destinationHub") == null) {
+                continue;
+            }
+            var key = new MicroHubGroup((String) attrs.getAttribute("sourceId"),
+                    (String) attrs.getAttribute("destinationHub"), (String) attrs.getAttribute("operator"),
+                    (String) attrs.getAttribute("waveId"));
+            int tours = carrier.getSelectedPlan() == null ? 0
+                    : carrier.getSelectedPlan().getScheduledTours().size();
+            int parcels = 0;
+            int business = 0;
+            if (!supply) {
+                for (var service : carrier.getServices().values()) {
+                    parcels += service.getCapacityDemand();
+                    business += (Integer) service.getAttributes().getAttribute("b2b");
+                }
+            }
+            groups.merge(key, new MicroHubStats(parcels, business, parcels - business,
+                    supply ? 0 : tours, supply ? tours : 0), MicroHubStats::plus);
+        }
+    }
 
     // ── Carrier splitting (KMeans) ──────────────────────────────────────────
     private final int carrierKeysBeforeSplit;
@@ -165,7 +207,13 @@ public final class PipelineStatistics {
             LOGGER.warn("Could not read PipelineTiming from scenario: {}", e.getMessage());
         }
 
-        return new PipelineStatistics(summary, carriers, carrierDemand, mergeLog, routingStats, timing);
+        var groups = new LinkedHashMap<MicroHubGroup, MicroHubStats>();
+        collectMicroHubs(groups, carriers, false);
+        if (scenario.getScenarioElement("supply") instanceof Carriers supply) {
+            collectMicroHubs(groups, supply, true);
+        }
+        return new PipelineStatistics(summary, carriers, carrierDemand, mergeLog, routingStats, timing,
+                Collections.unmodifiableMap(groups));
     }
 
     // =====================================================================
@@ -174,7 +222,9 @@ public final class PipelineStatistics {
 
     private PipelineStatistics(HAGRIDSummary summary, Carriers carriers,
                                Map<String, ?> carrierDemand, CarrierMergeLog mergeLog,
-                               RoutingStatistics routingStats, PipelineTiming timing) {
+                               RoutingStatistics routingStats, PipelineTiming timing,
+                               Map<MicroHubGroup, MicroHubStats> microHubs) {
+        this.microHubs = microHubs;
 
         // ── Demand overview from HAGRIDSummary ───────────────────────────
         if (summary != null) {

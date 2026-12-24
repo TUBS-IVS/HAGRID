@@ -1,6 +1,7 @@
 package hagrid.hannover.util;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -52,7 +53,7 @@ public final class SimulationBatGenerator {
 	 */
 	public static void generate(ScenarioConfig[] scenarios, SimulationSettings settings) {
 		List<String> scenarioArgs = buildScenarioArgs(scenarios, settings);
-		String batContent = buildBatContent(scenarioArgs);
+		String batContent = buildBatContent(scenarioArgs, scenarios);
 		writeBatFile(batContent, scenarioArgs);
 	}
 
@@ -79,7 +80,10 @@ public final class SimulationBatGenerator {
 					sb.append(",maxIter=").append(s.maxIter());
 					sb.append(",jspritIter=").append(s.jspritIter());
 
-					if (s.zoneCaching()) {
+					if (sc.comparisonSeed() != null) {
+            sb.append(",seed=").append(sc.comparisonSeed());
+          }
+          if (s.zoneCaching()) {
 						sb.append(",zoneCaching=true");
 						sb.append(",zoneThreshold=").append(s.zoneThreshold());
 					}
@@ -103,10 +107,10 @@ public final class SimulationBatGenerator {
 	// BAT FILE CONTENT
 	// =========================================================================
 
-	private static String buildBatContent(List<String> scenarioArgs) {
+	private static String buildBatContent(List<String> scenarioArgs, ScenarioConfig[] scenarios) {
 		StringBuilder bat = new StringBuilder();
 		bat.append("@echo off\r\n");
-		bat.append("setlocal\r\n");
+		bat.append("setlocal DisableDelayedExpansion\r\n");
 		bat.append("\r\n");
 		bat.append("cd /d \"%~dp0\"\r\n");
 		bat.append("\r\n");
@@ -164,14 +168,35 @@ public final class SimulationBatGenerator {
 		bat.append("\r\n");
 
 		// One execution block per scenario
-		for (int i = 0; i < scenarioArgs.size(); i++) {
+		List<String> overrides = new ArrayList<>();
+    for (var scenario : scenarios) {
+      String options = "";
+      if (scenario.scenarioFile() != null) {
+        options = " -Dhagrid.routing.threads=" + scenario.routing().getThreads();
+        if (scenario.routing().getJspritSeed() != null) {
+          options += " -Dhagrid.jsprit.seed=" + scenario.routing().getJspritSeed();
+        }
+      }
+      String bikePath = System.getProperty("hagrid.network.cargobike");
+      if (scenario.cargoBike().enabled() && bikePath != null && !bikePath.isBlank()) {
+        // Step B starts in a different process and can have a different working directory.
+        String absolute = Path.of(bikePath).toAbsolutePath().normalize().toString();
+        if (absolute.contains("\"") || absolute.contains("\r") || absolute.contains("\n")) {
+          throw new IllegalArgumentException("Invalid bike path in Windows launch script");
+        }
+        options += " \"-Dhagrid.network.cargobike=" + absolute.replace("%", "%%") + "\"";
+      }
+      int count = scenario.getDates().size() * scenario.getConcepts().size();
+      overrides.addAll(java.util.Collections.nCopies(count, options));
+    }
+    for (int i = 0; i < scenarioArgs.size(); i++) {
 			String arg = scenarioArgs.get(i);
 			bat.append(String.format("rem ─── Scenario %d/%d ───\r\n", i + 1, scenarioArgs.size()));
 			bat.append(String.format("set \"SCENARIO_%d=%s\"\r\n", i + 1, arg));
 			bat.append("echo.\r\n");
 			bat.append(String.format("echo Running scenario %d/%d: %%SCENARIO_%d%%\r\n", i + 1, scenarioArgs.size(), i + 1));
-			bat.append(String.format("\"%sJAVA_EXE%s\" @vmargs.txt -Dhagrid.pipeline.root=. -jar \"%sJAR%s\" %%SCENARIO_%d%%\r\n",
-					"%", "%", "%", "%", i + 1));
+			bat.append(String.format("\"%sJAVA_EXE%s\" @vmargs.txt -Dhagrid.pipeline.root=.%s -jar \"%sJAR%s\" %%SCENARIO_%d%%\r\n",
+					"%", "%", overrides.get(i), "%", "%", i + 1));
 			bat.append(String.format("if %%ERRORLEVEL%% neq 0 (\r\n"));
 			bat.append(String.format("  echo FAILED scenario %d with exit code %%ERRORLEVEL%%\r\n", i + 1));
 			bat.append(String.format("  set \"FAILURES=%%FAILURES%% %d\"\r\n", i + 1));
@@ -210,7 +235,7 @@ public final class SimulationBatGenerator {
 				LOGGER.info("    [{}] {}", i + 1, scenarioArgs.get(i));
 			}
 		} catch (IOException e) {
-			LOGGER.warn("Could not write simulation bat file: {}", e.getMessage());
+			throw new UncheckedIOException("Could not write " + batFile, e);
 		}
 	}
 }

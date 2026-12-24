@@ -14,6 +14,7 @@ import org.matsim.core.network.algorithms.TransportModeNetworkFilter;
 import org.matsim.core.network.io.MatsimNetworkReader;
 import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
+import hagrid.core.routing.ModeNetworks;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -112,7 +113,12 @@ public class NetworkProcessor implements Runnable {
             // Add the networks to the scenario
             scenario.addScenarioElement("carFilteredNetwork", carFilteredNetwork);
             scenario.addScenarioElement("parcelServiceNetwork", parcelServiceNetwork);
-
+            ModeNetworks.planningOnNetworks(
+                    scenario,
+                    carFilteredNetwork,
+                    parcelServiceNetwork,
+                    hagridConfig.cargoBike().enabled() ? RegionalBikeNetwork.prepare(hagridConfig) : null,
+                    CarrierRouter::createNetworkCosts);
 
         } catch (Exception e) {
             throw new IllegalStateException("Cannot prepare road network: " + e.getMessage(), e);

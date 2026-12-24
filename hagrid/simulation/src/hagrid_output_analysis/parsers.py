@@ -26,14 +26,26 @@ import pandas as pd
 
 from hagrid_output_analysis.config import DAYEND
 from hagrid_output_analysis.models import Carrier, Plan, Service, Vehicle
+from hagrid_output_analysis.utils import PlannedVehicle, classify_vehicle, is_supply_vehicle
 
 
 # ====================================================================
 # Event parsing (SINGLE PASS)
 # ====================================================================
 
-def _classify_vehicle(vehicle: str) -> str | None:
+def _classify_vehicle(vehicle: str, fleet: dict[str, PlannedVehicle] | None = None) -> str | None:
     """Return the count-column key, or *None* if not freight."""
+    if fleet and vehicle in fleet:
+        plan = fleet[vehicle]
+        if plan.stage != "delivery":
+            if plan.type_id.startswith(("ct_cep_", "microhub_feeder_")) or "light_van" in plan.type_id:
+                return "supply_van"
+            return "truck_light_count" if "light" in plan.type_id else "truck_count"
+        kind = classify_vehicle(vehicle, fleet)
+        if kind in ("bike", "van"):
+            return kind + "_count"
+    if "ct_cep_50_bike" in vehicle:
+        return "bike_count"
     if "_Supply_Vehicle_" in vehicle or "_veh_supply_" in vehicle:
         if "supply_light_van" in vehicle:
             return "supply_van"
@@ -63,6 +75,8 @@ _FREIGHT_KEYWORDS: tuple[str, ...] = (
 def parse_events(
     event_file: str,
     dayend: int = DAYEND,
+    *,
+    fleet: dict[str, PlannedVehicle] | None = None,
 ) -> dict[str, Any]:
     """**Single-pass** event parser.
 
@@ -108,7 +122,7 @@ def parse_events(
             vehicle = ev["vehicle"]
             link = ev["link"]
             time = ev["time"]
-            vtype = _classify_vehicle(vehicle)
+            vtype = _classify_vehicle(vehicle, fleet)
             if vtype is None:
                 continue
 
@@ -128,18 +142,25 @@ def parse_events(
                 tour_end_events.append(ev)
 
             elif act == "service":
-                if "_supply_" not in person:
+                if not is_supply_vehicle(person, fleet):
                     service_start_events.append(ev)
-                service_events[person].append(ev["link"])
+                    service_events[person].append(ev["link"])
+                elif not fleet or person not in fleet or fleet[person].stage != "microhub_feeder":
+                    service_events[person].append(ev["link"])
 
         elif etype == "actend":
             person = ev.get("person", "")
             act = ev.get("actType", "")
 
-            if act == "start" and "_supply_" not in person:
-                tour_start_events.append(ev)
+            if act == "start":
+                if not is_supply_vehicle(person, fleet):
+                    tour_start_events.append(ev)
+                if fleet and person in fleet and (
+                    fleet[person].stage == "microhub_feeder" or classify_vehicle(person, fleet) == "bike"
+                ):
+                    vehicle_tour.setdefault(person, [])
 
-            elif act == "service" and "_supply_" not in person:
+            elif act == "service" and not is_supply_vehicle(person, fleet):
                 service_end_events.append(ev)
 
     # Build link-counts DataFrame
@@ -161,6 +182,10 @@ def parse_events(
 
     return {
         "vehicle_tour": dict(vehicle_tour),
+        "microhub_feeders": sum(
+            1 for v in vehicle_tour if fleet and v in fleet and fleet[v].stage == "microhub_feeder"
+        ),
+        "cargo_bikes": sum(classify_vehicle(v, fleet) == "bike" for v in vehicle_tour),
         "service_events": dict(service_events),
         "link_counts": df,
         "nr_events": nr_events,
@@ -320,6 +345,8 @@ def _restore_legacy_splits(carrier: Carrier) -> None:
 
 def parse_carriers_from_xml(
     source: str | ET.Element,
+    *,
+    fleet: dict[str, PlannedVehicle] | None = None,
 ) -> list[Carrier]:
     """Parse carriers from a gzipped XML or an already-parsed root element.
 
@@ -345,7 +372,21 @@ def parse_carriers_from_xml(
 
     for carrier_xml in root.findall("m:carrier", ns):
         carrier_id = carrier_xml.attrib.get("id", "")
-        if "supply" in carrier_id:
+        attrs = {a.get("name"): a.text for a in carrier_xml.findall("m:attributes/m:attribute", ns)}
+        types = {v.get("id"): v.get("typeId", "") for v in carrier_xml.findall(".//m:vehicle", ns)}
+        mode = attrs.get("carrierMode", "")
+        stage = attrs.get("supplyStage") or attrs.get("carrierType")
+        if not stage:
+            bike = mode == "cargobike" or "ct_cep_50_bike" in types.values()
+            stage = "supply" if not bike and "supply" in carrier_id else "delivery"
+        if fleet is not None:
+            for plan_xml in carrier_xml.findall(".//m:plan[@selected='true']", ns):
+                for index, tour in enumerate(plan_xml.findall(".//m:tour", ns), 1):
+                    vehicle_id = tour.get("vehicleId", "")
+                    # MATSim numbers drivers in plan order, independently of tour IDs.
+                    event_id = f"freight_{carrier_id}_veh_{vehicle_id}_{index}"
+                    fleet[event_id] = PlannedVehicle(types.get(vehicle_id, ""), stage, mode)
+        if stage != "delivery":
             continue
 
         carrier = Carrier(carrier_id)
@@ -406,7 +447,7 @@ def parse_carriers_from_xml(
                 continue
             for tour_idx, tour_xml in enumerate(plan_xml.findall(".//m:tour", ns), 1):
                 veh_id = f"{tour_xml.attrib.get('vehicleId', '')}_{tour_idx}"
-                vehicle = Vehicle(veh_id, "cep")
+                vehicle = Vehicle(veh_id, types.get(tour_xml.get("vehicleId"), "cep"))
 
                 activities: dict[str, Any] = {}
                 legs: dict[str, Any] = {}
@@ -539,6 +580,8 @@ def resolve_vehicle_type(vehicle_id: str, vtypes: dict[str, dict]) -> dict | Non
 
     Falls back to substring matching against all known type IDs.
     """
+    if vehicle_id in vtypes:
+        return vtypes[vehicle_id]
     # freight_dpd_30419_veh_cep_size_m_8_1 → extract "cep_size_m_8_1"
     parts = vehicle_id.split("_veh_", 1)
     if len(parts) < 2:

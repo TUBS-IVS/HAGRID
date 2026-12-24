@@ -74,7 +74,7 @@ from hagrid_output_analysis.parsers import (
 )
 from hagrid_output_analysis.reference import ReferenceData
 from hagrid_output_analysis.run_discovery import build_vehicle_size_mapping_from_xml
-from hagrid_output_analysis.utils import format_runtime
+from hagrid_output_analysis.utils import format_runtime, is_supply_vehicle
 
 logger = logging.getLogger(__name__)
 
@@ -197,7 +197,9 @@ def process_single_run(
     _step_start = time.time()
     print(f"\n▸ [1/9]  Parsing events …")
     print(f"         {os.path.basename(event_file)}")
-    ev = parse_events(event_file)
+    fleet = {}
+    carriers = parse_carriers_from_xml(carrier_file, fleet=fleet)
+    ev = parse_events(event_file, fleet=fleet)
     vehicle_tour = ev["vehicle_tour"]
     service_events = ev["service_events"]
     link_counts = ev["link_counts"]
@@ -215,14 +217,14 @@ def process_single_run(
     # ── 3) Vehicle statistics ────────────────────────────────────
     _step_start = time.time()
     print(f"\n▸ [3/9]  Computing vehicle statistics …")
-    veh_df = vehicle_stats(vehicle_tour, service_events, ref.link_length, ref.link_raumtyp)
+    veh_df = vehicle_stats(vehicle_tour, service_events, ref.link_length, ref.link_raumtyp, fleet=fleet)
     veh_df = process_vehicle_data(veh_df)
     print(f"    ✓  {len(veh_df):,} vehicles enriched  ({format_runtime(time.time() - _step_start)})")
 
     # ── 4) Build plot data ───────────────────────────────────────
     _step_start = time.time()
     print(f"\n▸ [4/9]  Building timing data …")
-    vehicles = [v for v in vehicle_tour if "_supply_" not in v]
+    vehicles = [v for v in vehicle_tour if not is_supply_vehicle(v, fleet)]
     plot_data, startG, endG = build_plot_data(
         vehicles,
         ev["tour_start_events"],
@@ -240,12 +242,14 @@ def process_single_run(
     # ── 6) Carriers, vehicle types, demand, costs ────────────────
     print(f"\n▸ [6/9]  Parsing carriers & demand …")
     print(f"         {os.path.basename(carrier_file)}")
-    carriers = parse_carriers_from_xml(carrier_file)
 
     vtypes: dict | None = None
     if _vtf:
         vtypes = parse_vehicle_types(_vtf)
         print(f"         {len(vtypes)} vehicle types from {os.path.basename(_vtf)}")
+        for vehicle_id, plan in fleet.items():
+            if plan.type_id in vtypes:
+                vtypes[vehicle_id] = vtypes[plan.type_id]
 
         # Auto-build vehicle-size mapping from XML if not manually set
         if cfg.vehicle_size_mapping is None:
@@ -369,6 +373,8 @@ def process_single_run(
 
     return {
         "emissions_result": result,
+        "microhub_feeders": ev["microhub_feeders"],
+        "cargo_bikes": ev["cargo_bikes"],
         "emissions_grid": grid,
         "emissions_wide_total": wide_total,
         "emissions_wide_drive": wide_drive,

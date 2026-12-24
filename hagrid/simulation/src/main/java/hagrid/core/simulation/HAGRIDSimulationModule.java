@@ -68,7 +68,9 @@ public class HAGRIDSimulationModule extends AbstractModule {
 		ScoringFunctions scoringFunctionFactory = new ScoringFunctions(scenario.getNetwork(), uTurnPenaltyCost);		
 
 		bind(Carriers.class).toProvider(new CarrierProvider()).asEagerSingleton();
-		bind(CarrierStrategyManager.class).toProvider(replanningStrategies());
+		var strategies = replanningStrategies();
+		bind(CarrierStrategyManager.class).toProvider(strategies).in(Singleton.class);
+		addControlerListenerBinding().toInstance(strategies);
 
 		bind(CarrierScoringFunctionFactory.class).toInstance(scoringFunctionFactory);
 		
@@ -80,6 +82,12 @@ public class HAGRIDSimulationModule extends AbstractModule {
 		if (timing.isActive()) {
 			addEventHandlerBinding().toInstance(timing);
 			addControlerListenerBinding().toInstance(timing);
+		}
+
+		var microHubs = new MicroHubTiming(carriers);
+		if (microHubs.isActive()) {
+			addEventHandlerBinding().toInstance(microHubs);
+			addControlerListenerBinding().toInstance(microHubs);
 		}
 
 		final CarrierScoreStats scores = new CarrierScoreStats(carriers,

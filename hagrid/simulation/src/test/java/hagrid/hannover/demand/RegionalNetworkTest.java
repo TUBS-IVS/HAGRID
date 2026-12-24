@@ -56,6 +56,15 @@ class RegionalNetworkTest {
     assertThat(RegionalNetwork.settings(file).roadBufferKm()).isEqualTo(10);
   }
 
+  @Test
+  void rejectsMisspelledRoutingEvenWithValidNetwork() throws Exception {
+    Path file = temp.resolve("scenario.json");
+    Files.writeString(file, example().replace("{\"schemaVersion", "{\"routing\":{\"thread\":2},\"schemaVersion"));
+    assertThatThrownBy(() -> RegionalNetwork.settings(file))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("thread");
+  }
+
   private static String example() {
     return """
         {"schemaVersion":1, "network":{"roadBufferKm": 10, "bikeBufferKm":3,

@@ -18,6 +18,10 @@
 
 package hagrid.hannover;
 
+import hagrid.hannover.pipeline.ScenarioFileLoader;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
 import java.time.LocalDate;
 
 import hagrid.hannover.pipeline.ScenarioConfig;
@@ -33,6 +37,32 @@ import hagrid.hannover.util.SimulationBatGenerator.SimulationSettings;
  * on the simulation server without manual argument editing.</p>
  */
 public final class HAGRID2MATSimPipelineRunner {
+  private static void runFromFile(String[] args) {
+    Path file = null;
+    boolean validateOnly = false;
+    for (int i = 0; i < args.length; i++) {
+      if (args[i].equals("--scenario") && file == null && i+1<args.length
+          && !args[i+1].isBlank() && !args[i+1].startsWith("--")) {
+        file = Path.of(args[++i]).toAbsolutePath().normalize();
+      } else if (args[i].equals("--validate-only") && !validateOnly) {
+        validateOnly = true;
+      } else {
+        throw new IllegalArgumentException("Expected --scenario FILE [--validate-only], got " + args[i]);
+      }
+    }
+    if (file == null) throw new IllegalArgumentException("--validate-only requires --scenario FILE");
+    try {
+      var experiment = ScenarioFileLoader.resolve(ScenarioFileLoader.read(file));
+      ScenarioFileLoader.validateInputs(experiment);
+      if (validateOnly) return;
+      var scenarios = experiment.scenarios().toArray(ScenarioConfig[]::new);
+      HAGRID.run(scenarios);
+      SimulationBatGenerator.generate(scenarios, experiment.simulation());
+    } catch (IOException e) {
+      throw new UncheckedIOException("Cannot load scenario " + file + " " + e.getMessage(), e);
+    }
+  }
+
 
 	// =========================================================================
 	// PIPELINE SETTINGS  (demand generation + routing)
@@ -161,6 +191,10 @@ public final class HAGRID2MATSimPipelineRunner {
 	// =========================================================================
 
 	public static void main(String[] args) {
+    if (args.length > 0) {
+      runFromFile(args);
+      return;
+    }
 		// 1) Run the demand-generation + routing pipeline
 		HAGRID.run(SCENARIOS);
 

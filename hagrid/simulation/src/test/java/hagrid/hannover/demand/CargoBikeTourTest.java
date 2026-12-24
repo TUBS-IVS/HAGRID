@@ -1,0 +1,426 @@
+package hagrid.hannover.demand;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.inject.Guice;
+import hagrid.core.CargoBikeConfig;
+import hagrid.core.HagridConfig;
+import hagrid.core.MicroHub;
+import hagrid.core.MicroHubRule;
+import hagrid.core.routing.ModeNetworks;
+import hagrid.core.routing.RoutingSolutions;
+import hagrid.core.routing.ThreadingType;
+import hagrid.core.simulation.ConceptQSim;
+import hagrid.core.util.Delivery;
+import hagrid.core.util.HAGRIDSummary;
+import hagrid.core.util.Hub;
+import hagrid.hannover.HannoverPaths;
+import hagrid.hannover.pipeline.ScenarioExample;
+import hagrid.hannover.pipeline.ScenarioFileLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.matsim.api.core.v01.Coord;
+import org.matsim.api.core.v01.Id;
+import org.matsim.api.core.v01.Scenario;
+import org.matsim.api.core.v01.network.Network;
+import org.matsim.core.config.ConfigUtils;
+import org.matsim.core.network.NetworkUtils;
+import org.matsim.core.network.io.NetworkWriter;
+import org.matsim.core.scenario.ScenarioUtils;
+import org.matsim.freight.carriers.CarrierPlanWriter;
+import org.matsim.freight.carriers.CarrierPlanXmlReader;
+import org.matsim.freight.carriers.CarrierVehicleTypes;
+import org.matsim.freight.carriers.Carriers;
+import org.matsim.vehicles.VehicleType;
+import org.matsim.vehicles.VehicleUtils;
+
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
+class CargoBikeTourTest {
+  @TempDir Path temp;
+  private final Scenario scenario = ScenarioUtils.createScenario(ConfigUtils.createConfig());
+  private final CarrierVehicleTypes types = new CarrierVehicleTypes();
+  private final Map<Id<Hub>, Hub> hubs = new LinkedHashMap<>();
+  private final Map<String, ArrayList<Delivery>> deliveries = new LinkedHashMap<>();
+  private HagridConfig config;
+  private com.google.inject.Injector injector;
+
+  @BeforeEach
+  void setup() throws Exception {
+    String oldRoot = System.setProperty("hagrid.pipeline.root", temp.toString());
+    try {
+      config = new HagridConfig();
+    } finally {
+      if (oldRoot == null) System.clearProperty("hagrid.pipeline.root");
+      else System.setProperty("hagrid.pipeline.root", oldRoot);
+    }
+    config.setConcept("basecase");
+    config.setSimulationDate(LocalDate.of(2025, 5, 13));
+    config.setComparisonSeed(42L);
+    config.setCepVehicleSizes(List.of("2_l"));
+    config.setProviderVehicleSizes("dhl", List.of("2_l"));
+    config.setProviderDispatchHours("dhl", List.of(9));
+    new HannoverPaths(config.io()).createOutputDirectories();
+    type("ct_truck_heavy", 2000, "car");
+    type("ct_cep_size_l", 160, "car");
+    type("ct_cep_bike", 2, "cargobike");
+    ring(scenario.getNetwork(), "car");
+    var roads = NetworkUtils.createNetwork();
+    ring(roads, "car");
+    for (String direction : config.getSupplyLinkDirections().keySet()) {
+      config.supply().setLinkDirection(direction, "car_2");
+    }
+    var hub = new Hub(Id.create("dhl_hannover_anderten", Hub.class), "dhl", new Coord(50, 0));
+    hub.setLink(Id.createLinkId("car_0"));
+    hubs.put(hub.getId(), hub);
+    scenario.addScenarioElement("carrierVehicleTypes", types);
+    scenario.addScenarioElement("carFilteredNetwork", roads);
+    scenario.addScenarioElement("parcelServiceNetwork", roads);
+    scenario.addScenarioElement("hubList", hubs);
+    scenario.addScenarioElement("deliveries", deliveries);
+    scenario.addScenarioElement(
+        "summary", HAGRIDSummary.builder().totalDeliveries(1).totalParcels(3).build());
+    var parcels =
+        List.of(
+            new Delivery.Parcel("a", "dhl", 1.0),
+            new Delivery.Parcel("b", "dhl", 2.0),
+            new Delivery.Parcel("c", "dhl", 12.0));
+    var stop =
+        Delivery.builder()
+            .id("test")
+            .postalCode("30159")
+            .provider("dhl")
+            .parcelType(Delivery.ParcelType.B2C)
+            .stopType("home")
+            .municipality("Hannover")
+            .deliveryMode(Delivery.DeliveryMode.HOME)
+            .coordinate(new Coord(50, 100))
+            .build()
+            .withParcels(parcels);
+    deliveries.put("dhl_30159", new ArrayList<>(List.of(stop)));
+    injector =
+        Guice.createInjector(
+            binder -> {
+              binder.bind(Scenario.class).toInstance(scenario);
+              binder.bind(HagridConfig.class).toInstance(config);
+            });
+  }
+
+  private void type(String id, int capacity, String mode) {
+    var type = VehicleUtils.createVehicleType(Id.create(id, VehicleType.class));
+    type.getCapacity().setOther(capacity);
+    type.setNetworkMode(mode);
+    type.setMaximumVelocity(5);
+    type.getCostInformation().setCostsPerMeter(0.01).setCostsPerSecond(0.01).setFixedCost(10.0);
+    types.getVehicleTypes().put(type.getId(), type);
+  }
+
+  private static void ring(Network network, String mode) {
+    var factory = network.getFactory();
+    var points =
+        List.of(new Coord(0, 0), new Coord(100, 0), new Coord(100, 100), new Coord(0, 100));
+    for (int i = 0; i < 4; i++) {
+      network.addNode(factory.createNode(Id.createNodeId(mode + i), points.get(i)));
+    }
+    for (int i = 0; i < 4; i++) {
+      var link =
+          factory.createLink(
+              Id.createLinkId(mode + "_" + i),
+              network.getNodes().get(Id.createNodeId(mode + i)),
+              network.getNodes().get(Id.createNodeId(mode + (i + 1) % 4)));
+      link.setFreespeed(10);
+      link.setLength(100);
+      link.setCapacity(1000);
+      link.setAllowedModes(Set.of(mode));
+      network.addLink(link);
+    }
+  }
+
+  @Test
+  void splittingVanStopsPreservesTheParcelIndicesAndBusinessSegment() throws Exception {
+    injector.getInstance(CarrierGenerator.class).run();
+    var vans = (Carriers) scenario.getScenarioElement("carriers");
+    var ids = new ArrayList<String>();
+    for (var service : vans.getCarriers().values().iterator().next().getServices().values()) {
+      var data = service.getAttributes();
+      assertThat(data.getAttribute("b2c")).isEqualTo(service.getCapacityDemand());
+      assertThat(data.getAttribute("b2b")).isEqualTo(0);
+      ids.addAll(
+          List.of(
+              new ObjectMapper()
+                  .readValue(data.getAttribute("parcelIds").toString(), String[].class)));
+    }
+    assertThat(ids).containsExactlyInAnyOrder("a", "b", "c");
+  }
+
+  @Test
+  void smallCarriersNeverMergeAcrossHubs() {
+    var other = new Hub(Id.create("dhl_local", Hub.class), "dhl", new Coord(50, 100));
+    other.setLink(Id.createLinkId("car_3"));
+    hubs.put(other.getId(), other);
+    var first = deliveries.remove("dhl_30159").getFirst();
+    var parcels = first.getParcels();
+    var second = first.withParcels(parcels.subList(1, 3));
+    first = first.withParcels(List.of(parcels.getFirst()));
+    first.setCoordinate(new Coord(50, 0));
+    deliveries.put("dhl_30159", new ArrayList<>(List.of(first)));
+    deliveries.put("dhl_30161", new ArrayList<>(List.of(second)));
+    ((HAGRIDSummary) scenario.getScenarioElement("summary")).setTotalDeliveries(2);
+    injector.getInstance(CarrierGenerator.class).run();
+    var carriers = (Carriers) scenario.getScenarioElement("carriers");
+    assertThat(carriers.getCarriers().values())
+        .extracting(c -> c.getAttributes().getAttribute("hubId"))
+        .containsExactlyInAnyOrder("dhl_hannover_anderten", "dhl_local");
+  }
+
+  private void enableBikes(String roadLink) {
+    enableBikes(roadLink, 57600);
+  }
+
+  private void enableBikes(String roadLink, int returnBy) {
+    var hub =
+        new MicroHub(
+            "mitte",
+            50,
+            0,
+            new MicroHub.Access(roadLink, null),
+            new MicroHub.Access(null, 5.0),
+            21600,
+            64800,
+            10,
+            900,
+            0.1);
+    var rule =
+        new MicroHubRule(
+            "wave",
+            1,
+            hub,
+            config.isWhiteLabel() ? "wl" : "dhl",
+            "dhl_hannover_anderten",
+            Set.of("dhl"),
+            Set.of("Hannover"),
+            Set.of("B2C"),
+            Set.of("home"),
+            10,
+            50,
+            "160_l",
+            1,
+            1,
+            27900,
+            29700,
+            33300,
+            30600,
+            returnBy,
+            200,
+            400);
+    config.setCargoBike(new CargoBikeConfig(List.of(rule)));
+    loadBikeNetwork();
+  }
+
+  private void loadBikeNetwork() {
+    var bikes = NetworkUtils.createNetwork();
+    ring(bikes, "cargobike");
+    Path path = temp.resolve("bikes.xml");
+    new NetworkWriter(bikes).write(path.toString());
+    var roads = (Network) scenario.getScenarioElement("carFilteredNetwork");
+    ModeNetworks.planning(scenario, roads, roads, path, CarrierRouter::createNetworkCosts);
+  }
+
+  @Test
+  void wrongRoadLinkFailsBeforeFleetOrSupplyGeneration() {
+    enableBikes("cargobike_0");
+    var planning = injector.getInstance(MicroHubPlanning.class);
+    assertThatThrownBy(() -> planning.prepare(true, true))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("mitte");
+    assertThat(scenario.getScenarioElement("microHubAllocation")).isNull();
+  }
+
+  @Test
+  void infeasibleWaveReturnsAllParcelsToTheVanWithoutAFeeder() {
+    // One parcel can make the round trip, but the two-parcel service exceeds the shift.
+    enableBikes("car_1", 30600 + 80 + config.getDurationPerParcel() * 60 + 1);
+    var planning = injector.getInstance(MicroHubPlanning.class);
+    planning.prepare(true, true);
+    var plan = (AllocationPlan) scenario.getScenarioElement("microHubAllocation");
+    assertThat(plan.bikeCount()).isZero();
+    assertThat(plan.reserveCount()).isEqualTo(3);
+    assertThat(plan.bikeParcelsBySource()).isEmpty();
+    assertThat(plan.reserve())
+        .extracting(AllocationPlan.Reserve::reason)
+        .containsExactlyInAnyOrder(
+            AllocationPlan.Reason.BIKE_PLAN_INFEASIBLE, AllocationPlan.Reason.PARCEL_WEIGHT);
+    injector.getInstance(CarrierGenerator.class).run();
+    injector.getInstance(SupplyCarrierGenerator.class).run();
+    planning.finish();
+    var supply = (Carriers) scenario.getScenarioElement("supply");
+    assertThat(supply.getCarriers().values())
+        .noneMatch(c -> "microhub_feeder".equals(c.getAttributes().getAttribute("supplyStage")));
+  }
+
+  @Test
+  void completeBikeRoundTripSurvivesTheFinalJointRoutingAndXml() throws Exception {
+    enableBikes("car_1");
+    var planning = injector.getInstance(MicroHubPlanning.class);
+    planning.prepare(true, true);
+    var plan = (AllocationPlan) scenario.getScenarioElement("microHubAllocation");
+    assertThat(plan.bikeCount()).isEqualTo(2);
+    assertThat(plan.reserveCount()).isEqualTo(1);
+    assertThat(plan.reserve().getFirst().reason()).isEqualTo(AllocationPlan.Reason.PARCEL_WEIGHT);
+    injector.getInstance(CarrierGenerator.class).run();
+    injector.getInstance(SupplyCarrierGenerator.class).run();
+    planning.finish();
+    var vansAndBikes = (Carriers) scenario.getScenarioElement("carriers");
+    var supply = (Carriers) scenario.getScenarioElement("supply");
+    var networks = ModeNetworks.from(scenario);
+    new Router(ThreadingType.FIXED_THREAD_POOL, null, config, types)
+        .routeDeliveryAndSupply(vansAndBikes, supply, networks);
+    var file = temp.resolve("with-bikes.xml").toString();
+    new CarrierPlanWriter(vansAndBikes).write(file);
+    var parsed = new Carriers();
+    new CarrierPlanXmlReader(parsed, types).readFile(file);
+    assertThat(parsed.getCarriers()).hasSize(2);
+    for (var carrier : parsed.getCarriers().values()) {
+      var mode = ModeNetworks.modeOf(carrier);
+      networks.forMode(mode).validate(carrier);
+      assertThat(RoutingSolutions.coversAllJobs(carrier, carrier.getSelectedPlan())).isTrue();
+      if ("cargobike".equals(mode)) {
+        var tour = carrier.getSelectedPlan().getScheduledTours().iterator().next();
+        assertThat(tour.getDeparture()).isGreaterThanOrEqualTo(30600);
+        assertThat(tour.getVehicle().getLinkId().toString()).isEqualTo("cargobike_0");
+        assertThat(carrier.getServices().values().iterator().next().getLocationLinkId().toString())
+            .isEqualTo("cargobike_2");
+      }
+    }
+    ParcelFlowBalance.verify(parsed, supply, plan);
+    assertThat(Files.readString(config.io().summaryDir().resolve("microhub-allocation.json")))
+        .contains("PARCEL_WEIGHT", "cargobike", "mitte");
+  }
+
+  private void checkUnroutedInputs() throws Exception {
+    var files = new HannoverPaths(config.io());
+    for (String file : List.of(files.deliveryCarriersUnrouted(), files.deliveryCarriersMerged())) {
+      var input = new Carriers();
+      new CarrierPlanXmlReader(input, types).readFile(file);
+      var ids = new ArrayList<String>();
+      for (var carrier : input.getCarriers().values()) {
+        assertThat(carrier.getPlans()).isEmpty();
+        for (var service : carrier.getServices().values()) {
+          ids.addAll(
+              List.of(
+                  new ObjectMapper()
+                      .readValue(
+                          service.getAttributes().getAttribute("parcelIds").toString(),
+                          String[].class)));
+        }
+      }
+      assertThat(ids).as(file).containsExactlyInAnyOrder("a", "b", "c");
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"false,false", "true,false", "false,true", "true,true"})
+  void sameParcelsAcrossFourConcepts(boolean pooled, boolean bikes) throws Exception {
+    var json = new ObjectMapper().readTree(ScenarioExample.read());
+    var active = (ArrayNode) json.at("/run/activeVariants");
+    active.removeAll().add("basis").add("white_label").add("lastenrad").add("kombiniert");
+    var site = json.at("/sites/mh_mitte");
+    var location = (ObjectNode) site.get("location");
+    location.put("x", 50).put("y", 0);
+    var roadAccess = (ObjectNode) site.at("/access/car");
+    roadAccess.removeAll().put("linkId", "car_1");
+    var file = Files.writeString(temp.resolve("scenario.json"), json.toString());
+    var variants = ScenarioFileLoader.resolve(ScenarioFileLoader.read(file)).scenarios();
+    var variant = variants.get((pooled ? 1 : 0) + (bikes ? 2 : 0));
+    var concept = variant.getConcepts().getFirst();
+    config.setConcept(concept);
+    config.setWhiteLabel(variant.getWhiteLabel(concept));
+    config.setComparisonSeed(variant.comparisonSeed());
+    config.setCargoBike(variant.cargoBike());
+    config.setTag(variant.getTag());
+    config.setSimulationDate(variant.getDates().getFirst());
+    config.routing().setJspritIterations(variant.getPipelineSettings().getJspritIterations());
+    new HannoverPaths(config.io()).createOutputDirectories();
+    assertThat(config.cargoBike().enabled()).isEqualTo(bikes);
+    assertThat(config.isWhiteLabel()).isEqualTo(pooled);
+    var stop = deliveries.remove("dhl_30159").getFirst();
+    var all = new ArrayList<>(stop.getParcels());
+    all.set(2, new Delivery.Parcel("c", "hermes", 12));
+    var second =
+        new Hub(
+            Id.create("hermes_langenhagen", Hub.class),
+            pooled ? "wl" : "hermes",
+            new Coord(50, 100));
+    second.setLink(Id.createLinkId("car_3"));
+    hubs.put(second.getId(), second);
+    if (pooled) {
+      hubs.get(Id.create("dhl_hannover_anderten", Hub.class)).setProvider("wl");
+      stop.setProvider("wl");
+      deliveries.put("wl_30159", new ArrayList<>(List.of(stop.withParcels(all))));
+    } else {
+      deliveries.put("dhl_30159", new ArrayList<>(List.of(stop.withParcels(all.subList(0, 2)))));
+      var hermes = stop.withParcels(List.of(all.getLast()));
+      hermes.setProvider("hermes");
+      hermes.setId("hermes");
+      deliveries.put("hermes_30159", new ArrayList<>(List.of(hermes)));
+      ((HAGRIDSummary) scenario.getScenarioElement("summary")).setTotalDeliveries(2);
+    }
+    for (String provider : List.of("wl", "dhl", "hermes")) {
+      config.setProviderVehicleSizes(provider, List.of("2_l"));
+      config.setProviderDispatchHours(provider, List.of(9));
+    }
+    if (bikes) loadBikeNetwork();
+    var planning = injector.getInstance(MicroHubPlanning.class);
+    planning.prepare(true, true);
+    injector.getInstance(CarrierGenerator.class).run();
+    injector.getInstance(SupplyCarrierGenerator.class).run();
+    var merger = injector.getInstance(CarrierServiceMerger.class);
+    merger.setFullMerge(true);
+    merger.run();
+    checkUnroutedInputs();
+    if (bikes) {
+      var plan = (AllocationPlan) scenario.getScenarioElement("microHubAllocation");
+      assertThat(plan.bikeCount()).isEqualTo(2);
+      assertThat(plan.reserveCount()).isOne();
+      assertThat(plan.reserve().getFirst().reason()).isEqualTo(AllocationPlan.Reason.PARCEL_WEIGHT);
+    }
+    planning.finish();
+    injector.getInstance(CarrierRouter.class).run();
+    var carriers = (Carriers) scenario.getScenarioElement("carriers");
+    var ids = new ArrayList<String>();
+    int onBikes = 0;
+    for (var carrier : carriers.getCarriers().values()) {
+      assertThat(RoutingSolutions.coversAllJobs(carrier, carrier.getSelectedPlan())).isTrue();
+      for (var service : carrier.getServices().values()) {
+        ids.addAll(
+            List.of(
+                new ObjectMapper()
+                    .readValue(
+                        service.getAttributes().getAttribute("parcelIds").toString(),
+                        String[].class)));
+        if ("cargobike".equals(ModeNetworks.modeOf(carrier)))
+          onBikes += service.getCapacityDemand();
+      }
+    }
+    assertThat(ids).containsExactlyInAnyOrder("a", "b", "c");
+    assertThat(onBikes).isEqualTo(bikes ? 2 : 0);
+    var road = (Network) scenario.getScenarioElement("carFilteredNetwork");
+    ConceptQSim.run(config, temp, types, road, bikes ? temp.resolve("bikes.xml") : null);
+  }
+}

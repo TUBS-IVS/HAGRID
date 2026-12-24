@@ -8,6 +8,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import org.matsim.api.core.v01.Id;
+import org.matsim.api.core.v01.network.Network;
+import org.matsim.core.population.routes.NetworkRoute;
 import org.matsim.freight.carriers.Carrier;
 import org.matsim.freight.carriers.CarrierPlan;
 import org.matsim.freight.carriers.CarrierShipment;
@@ -45,7 +47,7 @@ public final class RoutingSolutions {
       failure = coverageError(carrier, plan);
       if (failure == null && costs != null) {
         NetworkRouter.routePlan(plan, costs);
-        failure = scheduleError(plan);
+        failure = scheduleError(carrier, plan, costs);
       }
       if (failure == null) {
         HAGRIDRouterUtils.recordUnassignedJobs(carrier, List.of());
@@ -65,12 +67,22 @@ public final class RoutingSolutions {
       Carrier carrier, CarrierPlan plan, VRPTransportCosts costs) {
     if (!coversAllJobs(carrier, plan)) return false;
     NetworkRouter.routePlan(plan, costs);
-    return scheduleError(plan) == null;
+    return scheduleError(carrier, plan, costs) == null;
   }
 
-  private static String scheduleError(CarrierPlan plan) {
+  private static String scheduleError(Carrier carrier, CarrierPlan plan, VRPTransportCosts costs) {
+    Object limit = carrier.getAttributes().getAttribute("maxTourM");
+    boolean finiteWave = limit != null
+        || "microhub_feeder".equals(carrier.getAttributes().getAttribute("supplyStage"));
+    var used = finiteWave ? new HashSet<String>() : null;
     for (var scheduled : plan.getScheduledTours()) {
       var vehicle = scheduled.getVehicle();
+      if (finiteWave && (!carrier.getCarrierCapabilities().getCarrierVehicles().containsKey(vehicle.getId())
+          || !used.add(vehicle.getId().toString()))) {
+        return "missing or reused vehicle " + vehicle.getId();
+      }
+      double distance = 0;
+      int parcels = 0;
       double departure = scheduled.getDeparture();
       if (!Double.isFinite(departure) || departure < vehicle.getEarliestStartTime()) {
         return "invalid departure for " + vehicle.getId() + " at " + departure;
@@ -82,7 +94,13 @@ public final class RoutingSolutions {
           if (!Double.isFinite(travel) || travel < 0)
             return "invalid travel time for " + vehicle.getId();
           time += travel;
+          if (limit != null) {
+            distance += legDistance(leg, costs.getNetwork());
+          }
         } else if (element instanceof Tour.TourActivity activity) {
+          if (finiteWave && activity instanceof Tour.ServiceActivity service) {
+            parcels += service.getService().getCapacityDemand();
+          }
           var window = activity.getTimeWindow();
           time = Math.max(time, window.getStart());
           if (time > window.getEnd() + 1e-6) {
@@ -96,6 +114,12 @@ public final class RoutingSolutions {
           time += activity.getDuration();
         }
       }
+      if (limit instanceof Number max && distance > max.doubleValue() + 1e-6) {
+        return "tour length " + distance + " m exceeds " + max + " m for " + vehicle.getId();
+      }
+      if (finiteWave && parcels > vehicle.getType().getCapacity().getOther()) {
+        return "parcel capacity exceeded for " + vehicle.getId();
+      }
       double deadline =
           Math.min(vehicle.getLatestEndTime(), departure + HAGRIDRouterUtils.MAXROUTEDURATION);
       if (!Double.isFinite(time) || time > deadline + 1e-6) {
@@ -103,6 +127,22 @@ public final class RoutingSolutions {
       }
     }
     return null;
+  }
+
+  // MATSim Freight omits the distance on nonempty network routes. Count the destination
+  // once and exclude the origin, exactly as for travel time, including the final depot leg.
+  private static double legDistance(Tour.Leg leg, Network network) {
+    if (!(leg.getRoute() instanceof NetworkRoute route)) {
+      throw new IllegalStateException("A range-limited vehicle requires a network route");
+    }
+    if (route.getLinkIds().isEmpty() && route.getStartLinkId().equals(route.getEndLinkId())) {
+      return 0;
+    }
+    double distance = network.getLinks().get(route.getEndLinkId()).getLength();
+    for (var id : route.getLinkIds()) {
+      distance += network.getLinks().get(id).getLength();
+    }
+    return distance;
   }
 
   public static boolean coversAllJobs(Carrier carrier, CarrierPlan plan) {
@@ -131,8 +171,7 @@ public final class RoutingSolutions {
                   || !requested
                       .getServiceStartTimeWindow()
                       .equals(service.getServiceStartTimeWindow())
-                  || !CarriersUtils.getSkills(requested)
-                      .equals(CarriersUtils.getSkills(service)))) {
+                  || !sameSkills(CarriersUtils.getSkills(requested), CarriersUtils.getSkills(service)))) {
             return "changed service requirements for " + id;
           }
         } else if (element instanceof Tour.ShipmentBasedActivity activity) {
@@ -157,8 +196,7 @@ public final class RoutingSolutions {
                   || !shipment
                       .getDeliveryStartingTimeWindow()
                       .equals(requested.getDeliveryStartingTimeWindow())
-                  || !CarriersUtils.getSkills(requested)
-                      .equals(CarriersUtils.getSkills(shipment)))) {
+                  || !sameSkills(CarriersUtils.getSkills(requested), CarriersUtils.getSkills(shipment)))) {
             return "changed shipment requirements for " + id;
           }
         }
@@ -169,6 +207,18 @@ public final class RoutingSolutions {
       return "missing services " + remaining + ", missing shipments " + shipments;
     }
     return null;
+  }
+
+  // jsprit 1.8 trims and lowercases skills and returns them as an unordered set.
+  private static boolean sameSkills(Collection<String> expected, Collection<String> actual) {
+    if (expected.equals(actual)) return true;
+    return normalizedSkills(expected).equals(normalizedSkills(actual));
+  }
+
+  private static Set<String> normalizedSkills(Collection<String> skills) {
+    var result = new HashSet<String>();
+    for (String skill : skills) result.add(skill.trim().toLowerCase(java.util.Locale.ROOT));
+    return result;
   }
 
   public static final class IncompletePlanException extends IllegalStateException {

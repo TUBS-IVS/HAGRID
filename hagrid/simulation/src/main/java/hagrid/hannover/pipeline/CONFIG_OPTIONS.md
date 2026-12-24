@@ -1,6 +1,8 @@
 # HAGRID Pipeline Configuration Options
 
-This document describes all available configuration options for the HAGRID demand pipeline.
+For Hannover experiments, use the [scenario file guide](../../../../../../../../runs/hannover/cargobike-microhubs.md)
+and the [four-variant example](../../../../../../../../docs/superpowers/plans/2026-12-23-hagrid-scenario.example.json).
+The Java builder below is also available for programmatic runs.
 
 ## Quick Start
 

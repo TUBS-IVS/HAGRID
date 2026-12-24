@@ -240,7 +240,8 @@ public class CarrierServiceMerger implements Runnable {
         LOGGER.info("Starting service merging...");
 
         // Capture pre-merge statistics (number of services, B2B/B2C counts, capacity)
-        CarrierMergeStats preStats = CarrierMergeValidator.capturePreMergeStats(carriers);
+        CarrierMergeStats preStats = CarrierMergeValidator.capturePreMergeStats(
+                MicroHubPlanning.deliveryInputs(scenario, carriers, false));
 
         // Perform the actual service merging logic: services with same link,
         // carrierMode & skills
@@ -254,7 +255,8 @@ public class CarrierServiceMerger implements Runnable {
 
         // Validate post-merge consistency (e.g. no lost parcels or mismatched capacity)
         // and print comparison summary
-        CarrierMergeValidator.validatePostMerge(carriers, preStats, hagridConfig);
+        CarrierMergeValidator.validatePostMerge(
+                MicroHubPlanning.deliveryInputs(scenario, carriers, true), preStats, hagridConfig);
 
         // Final log statement for completed merge step
         LOGGER.info("Service merging completed.");

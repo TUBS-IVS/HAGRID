@@ -4,6 +4,8 @@ import com.graphhopper.jsprit.core.algorithm.VehicleRoutingAlgorithm;
 import com.graphhopper.jsprit.core.algorithm.box.Jsprit;
 import com.graphhopper.jsprit.core.algorithm.listener.VehicleRoutingAlgorithmListeners;
 import com.graphhopper.jsprit.core.algorithm.state.StateManager;
+import com.graphhopper.jsprit.core.algorithm.state.VehicleDependentTraveledDistance;
+import com.graphhopper.jsprit.core.problem.constraint.MaxDistanceConstraint;
 import com.graphhopper.jsprit.core.algorithm.termination.IterationWithoutImprovementTermination;
 import com.graphhopper.jsprit.core.problem.VehicleRoutingProblem;
 import com.graphhopper.jsprit.core.problem.constraint.ConstraintManager;
@@ -105,8 +107,14 @@ public class HAGRIDRouterUtils {
     public static VehicleRoutingAlgorithm configureAlgorithm(VehicleRoutingProblem vrp, int serviceCount,
                                                               int jspritIterations, Network network,
                                                               double uTurnPenaltyCost) {
+        return configureAlgorithm(vrp, serviceCount, jspritIterations, network, uTurnPenaltyCost, null, null);
+    }
+
+    public static VehicleRoutingAlgorithm configureAlgorithm(VehicleRoutingProblem vrp, int serviceCount,
+            int jspritIterations, Network network, double uTurnPenaltyCost, Long seed, Carrier carrier) {
         StateManager stateManager = new StateManager(vrp);
         ConstraintManager constraintManager = createConstraints(vrp, stateManager, MAXROUTEDURATION);
+        addRangeLimit(carrier, vrp, stateManager, constraintManager);
 
         // Soft U-turn penalty: discourages reverse-link maneuvers in route solutions
         if (network != null && uTurnPenaltyCost > 0.0) {
@@ -165,7 +173,11 @@ public class HAGRIDRouterUtils {
         // Must be set on the builder, not via RandomNumberGeneration.setSeed(): Jsprit.Builder
         // takes its RNG from RandomNumberGeneration.newInstance(), which always uses the fixed
         // DEFAULT_SEED and therefore ignores setSeed() entirely.
-        applySeedOverride(builder);
+        if (seed == null) {
+            applySeedOverride(builder);
+        } else {
+            builder.setRandom(new Random(seed));
+        }
 
         VehicleRoutingAlgorithm algorithm = builder.buildAlgorithm();
 
@@ -179,6 +191,25 @@ public class HAGRIDRouterUtils {
   
 
         return algorithm;
+    }
+
+    /** Let jsprit try a different vehicle or insertion before falling back to vans. */
+    public static void addRangeLimit(Carrier carrier, VehicleRoutingProblem vrp,
+            StateManager states, ConstraintManager constraints) {
+        if (carrier == null) return;
+        var limit = carrier.getAttributes().getAttribute("maxTourM");
+        if (limit == null) return;
+        if (!(limit instanceof Number metres) || !Double.isFinite(metres.doubleValue())
+                || metres.doubleValue() <= 0) {
+            throw new IllegalArgumentException("Invalid maxTourM on " + carrier.getId());
+        }
+        var distances = states.createStateId("hagridTourDistance");
+        var costs = vrp.getTransportCosts();
+        states.addStateUpdater(new VehicleDependentTraveledDistance(
+                costs, states, distances, vrp.getVehicles()));
+        var limits = vrp.getVehicles().stream().collect(java.util.stream.Collectors.toMap(
+                vehicle -> vehicle, vehicle -> metres.doubleValue()));
+        constraints.addConstraint(new MaxDistanceConstraint(states, distances, costs, limits), Priority.HIGH);
     }
 
     /** Register HAGRID rules only. Jsprit.Builder adds the standard constraints and state updaters. */
@@ -207,7 +238,7 @@ public class HAGRIDRouterUtils {
      * silently falling back: a seed sweep whose seed was ignored would produce identical runs
      * and read as "no search noise", the exact opposite of the truth.
      */
-    static void applySeedOverride(Jsprit.Builder builder) {
+    public static void applySeedOverride(Jsprit.Builder builder) {
         String raw = System.getProperty(JSPRIT_SEED_PROPERTY);
         if (raw == null || raw.isBlank()) {
             return;

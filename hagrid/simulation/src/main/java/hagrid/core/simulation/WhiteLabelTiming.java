@@ -25,7 +25,8 @@ final class WhiteLabelTiming implements CarrierTourStartEventHandler, CarrierTou
 
     WhiteLabelTiming(Carriers carriers) {
         for (Carrier carrier : carriers.getCarriers().values()) {
-            if (WhiteLabelStage.of(carrier) != null) {
+            if (!"microhub_feeder".equals(carrier.getAttributes().getAttribute("supplyStage"))
+                    && WhiteLabelStage.of(carrier) != null) {
                 monitored.put(carrier.getId(), carrier);
             }
         }

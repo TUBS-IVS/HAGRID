@@ -18,7 +18,13 @@
 
 package hagrid.hannover.pipeline;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Objects;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDate;
@@ -63,6 +69,68 @@ import hagrid.hannover.pipeline.ScenarioConfig.VehicleSchedule;
  * @author HAGRID Team
  */
 public final class ScenarioRunner {
+  /** Bind a run directory (including its routing cache) to the resolved inputs before writing logs. */
+  static void reserveOutput(Path folder, ScenarioConfig scenario) {
+    var json = new ObjectMapper();
+    var run = json.createObjectNode();
+    String concept = scenario.getConcepts().getFirst();
+    LocalDate date = scenario.getDates().getFirst();
+    var config = new HagridConfig();
+    config.setConcept(concept);
+    config.setSimulationDate(date);
+    var planning = scenario.getPipelineSettings();
+    run.put("schemaVersion",1);
+    run.put("runId",scenario.createRunId(concept,date));
+    run.put("date",date.toString());
+    run.put("area",scenario.getFilterRegions());
+    run.put("comparisonSeed",scenario.comparisonSeed());
+    run.put("threads",scenario.routing().getThreads());
+    run.put("jspritSeed",Objects.requireNonNullElse(scenario.routing().getJspritSeed(),4711L));
+    run.put("jspritIterations",planning.getJspritIterations());
+    run.put("routingCache",planning.isCachingEnabled());
+    run.put("mergeServices",planning.isApplyServiceSimplifier());
+    run.putPOJO("network",scenario.experiment().network());
+    run.putPOJO("simulation",scenario.experiment().simulation());
+    run.putPOJO("vanSizes",scenario.getVehicleConfig().getDefaultVehicleSizes());
+    run.putPOJO("dispatchHours",scenario.getVehicleConfig().getCustomDispatchHours("default"));
+    run.putPOJO("customerWindowHours",List.of(scenario.getDeliveryTimeWindowStartHour(),
+        scenario.getDeliveryTimeWindowEndHour()));
+    run.putPOJO("whiteLabel",scenario.getWhiteLabel(concept));
+    run.putPOJO("cargoBike",scenario.cargoBike());
+    var inputs = run.putObject("inputs");
+    Path manifest = folder.resolve("scenario.json");
+    try {
+      var files = new ArrayList<>(List.of(Path.of(config.getHubDataPath()), Path.of(config.getVehicleTypePath()),
+          Path.of(config.getNetworkXmlPath()), Path.of(config.getFreightDemandPath())));
+      if (scenario.cargoBike().enabled()) files.add(config.cargoBikeNetwork());
+      for (Path path : files) {
+        String key = path.toAbsolutePath().normalize().toString();
+        if (Files.isRegularFile(path)) {
+          inputs.put(key,com.google.common.io.Files.asByteSource(path.toFile())
+              .hash(com.google.common.hash.Hashing.sha256()).toString());
+        } else {
+          inputs.putNull(key);
+        }
+      }
+      String resolved = json.writerWithDefaultPrettyPrinter().writeValueAsString(run);
+      if (Files.exists(manifest)) {
+        if (!Files.readString(manifest).equals(resolved)) {
+          throw new IllegalStateException("Different scenario already exists in " + folder);
+        }
+        return;
+      }
+      Files.createDirectories(folder);
+      try (var entries=Files.list(folder)) {
+        if (entries.findAny().isPresent()) {
+          throw new IllegalStateException("Existing run without scenario metadata in " + folder);
+        }
+      }
+      Files.writeString(manifest,resolved,StandardOpenOption.CREATE_NEW);
+    } catch (IOException e) {
+      throw new UncheckedIOException("Cannot reserve scenario output " + folder,e);
+    }
+  }
+
 
 	private static final Logger LOGGER = LogManager.getLogger(ScenarioRunner.class);
 
@@ -127,7 +195,12 @@ public final class ScenarioRunner {
 		LOGGER.info("--------------------------------------------------");
 
 		// Setup per-run logging
-		PipelineLogger runLogger = setupLogging(runId, startedAt);
+		if (scenarioConfig.scenarioFile() != null) {
+      var paths = new HagridPaths(pipelineRoot);
+      paths.initializeRun(runId);
+      reserveOutput(paths.runDir(), scenarioConfig);
+    }
+    PipelineLogger runLogger = setupLogging(runId, startedAt);
 
 		try {
 			// Setup cache configuration
@@ -211,17 +284,24 @@ public final class ScenarioRunner {
 		try {
 			new HannoverPaths(hagridConfig.io()).createOutputDirectories();
 		} catch (Exception e) {
-			LOGGER.warn("Could not create output directories: {}", e.getMessage());
+			if (scenarioConfig.scenarioFile() != null) {
+        throw new IllegalStateException("Cannot create scenario output", e);
+      }
+      LOGGER.warn("Could not create output directories: {}", e.getMessage());
 		}
 
 		return injector;
 	}
 
-	private void applyScenarioConfig(HagridConfig hagridConfig, String concept, 
+	void applyScenarioConfig(HagridConfig hagridConfig, String concept,
 			LocalDate date, CacheConfig cacheConfig) {
 		
 		// Basic scenario settings
 		hagridConfig.setConcept(concept);
+    hagridConfig.setCargoBike(scenarioConfig.cargoBike());
+    hagridConfig.setComparisonSeed(scenarioConfig.comparisonSeed());
+    hagridConfig.routing().setOptions(scenarioConfig.routing());
+    hagridConfig.network().setScenarioFile(scenarioConfig.scenarioFile());
 		hagridConfig.setWhiteLabel(scenarioConfig.getWhiteLabel(concept));
 		hagridConfig.setTag(scenarioConfig.getTag());
 		hagridConfig.setSimulationDate(date);

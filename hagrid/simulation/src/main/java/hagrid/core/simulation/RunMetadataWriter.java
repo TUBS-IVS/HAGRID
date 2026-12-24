@@ -2,6 +2,7 @@ package hagrid.core.simulation;
 
 import hagrid.core.HagridPaths;
 import hagrid.core.util.JarFingerprint;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -26,6 +27,22 @@ import java.util.concurrent.TimeUnit;
 public final class RunMetadataWriter {
 
     public static final String FILE_NAME = "run_metadata.json";
+    static final String TIMING_FILE = "microhub-timing.json";
+
+    static void writeTiming(
+            Path output, int iteration, java.util.List<MicroHubTiming.Result> groups, String reason) {
+        var report = new LinkedHashMap<String, Object>();
+        report.put("iteration", iteration);
+        report.put("status", reason == null ? "verified" : "invalid");
+        report.put("reason", reason);
+        report.put("groups", groups);
+        try {
+            new ObjectMapper().writerWithDefaultPrettyPrinter()
+                    .writeValue(output.resolve(TIMING_FILE).toFile(), report);
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException("Cannot record microhub timing", e);
+        }
+    }
 
     /** Every key the file has, in file order. */
     public static final java.util.List<String> KEYS = java.util.List.of(
@@ -44,6 +61,16 @@ public final class RunMetadataWriter {
      */
     public static Path write(HAGRIDSimulationConfig cfg, Path targetDir, LocalDateTime startedAt) throws IOException {
         Map<String, Object> m = new LinkedHashMap<>();
+        Path timing = targetDir.resolve(TIMING_FILE);
+        if (Files.exists(timing)) {
+            var report = new ObjectMapper().readTree(timing.toFile());
+            if (!"verified".equals(report.path("status").asText())
+                    || report.path("iteration").asInt(-1) != cfg.getMaxIterations()) {
+                throw new IllegalStateException("Missing final microhub verification in " + timing);
+            }
+            m.put("microhub_timing", TIMING_FILE);
+            m.put("status", "completed");
+        }
         m.put("run_id", cfg.getRunId());
         m.put("run_dir_name", targetDir.getFileName().toString());
         m.put("scenario", cfg.getConcept().toUpperCase());

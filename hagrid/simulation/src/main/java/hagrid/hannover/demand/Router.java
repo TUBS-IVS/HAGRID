@@ -16,6 +16,9 @@ import com.graphhopper.jsprit.core.problem.solution.VehicleRoutingProblemSolutio
 import com.graphhopper.jsprit.core.util.Solutions;
 
 import hagrid.core.routing.HAGRIDRouterUtils;
+import org.matsim.api.core.v01.Id;
+import hagrid.core.routing.ModeNetworks;
+import hagrid.core.routing.ModeRoutingContext;
 import hagrid.core.routing.RoutingSolutions;
 import hagrid.core.routing.CarrierRoutingMetrics;
 import hagrid.core.routing.ThreadingType;
@@ -36,6 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.Optional;
+import java.util.Objects;
 import org.matsim.freight.carriers.CarrierService;
 import java.util.Locale;
 import java.nio.charset.StandardCharsets;
@@ -108,7 +112,7 @@ public class Router {
         this.threadingType = threadingType == ThreadingType.SINGLE_THREAD
                 ? ThreadingType.SINGLE_THREAD : ThreadingType.FIXED_THREAD_POOL;
         this.routingThreads = this.threadingType == ThreadingType.SINGLE_THREAD
-                ? 1 : HAGRIDRouterUtils.routingThreads();
+                ? 1 : hagridConfig == null ? HAGRIDRouterUtils.routingThreads() : hagridConfig.routing().getThreads();
         this.statusLogger = statusLogger;
         this.hagridConfigRef = hagridConfig;
         this.sharedVehicleTypes = vehicleTypes;
@@ -316,6 +320,45 @@ public class Router {
         }
     }
 
+    /** Keep one pool, but never mix modes in a cost table. */
+    void routeDeliveryAndSupply(Carriers delivery, Carriers supply, ModeNetworks networks) {
+        try (var workers = workerPool(Math.max(delivery.getCarriers().size(), supply.getCarriers().size()))) {
+            routeByMode(delivery, networks, "delivery", workers);
+            routeByMode(supply, networks, "supply", workers);
+        }
+    }
+
+    private void routeByMode(Carriers carriers, ModeNetworks networks, String stage, ExecutorService workers) {
+        var groups = new java.util.LinkedHashMap<String, Carriers>();
+        for (var carrier : carriers.getCarriers().values()) {
+            groups.computeIfAbsent(ModeNetworks.modeOf(carrier), ignored -> new Carriers()).addCarrier(carrier);
+        }
+        groups.forEach((mode, group) -> {
+            var context = networks.forMode(mode);
+            group.getCarriers().values().forEach(c -> validateInputs(context, c));
+            routeCarriers(group, context.costs(), context.network(), stage, workers);
+            group.getCarriers().values().forEach(context::validate);
+        });
+    }
+
+    private void validateInputs(ModeRoutingContext context, Carrier carrier) {
+        context.validate(carrier);
+        if (carrierCacheEnabled) {
+            carrier.getAttributes().putAttribute("routingNetworkId", context.networkId());
+        }
+    }
+
+    /** Solve independent waves before committing their feeder demand. */
+    java.util.Set<Id<Carrier>> planBikeWaves(Carriers waves, ModeRoutingContext context) {
+        var rejected = new java.util.HashSet<Id<Carrier>>();
+        waves.getCarriers().values().forEach(c -> validateInputs(context, c));
+        try (var workers = workerPool(waves.getCarriers().size())) {
+            routeGroup(waves, context.costs(), context.network(), "delivery", workers, rejected);
+        }
+        waves.getCarriers().values().forEach(context::validate);
+        return rejected;
+    }
+
     private ExecutorService workerPool(int jobs) {
         int threads = Math.min(routingThreads, Math.max(1, jobs));
         return Executors.newFixedThreadPool(threads);
@@ -358,6 +401,11 @@ public class Router {
 
     private void routeGroup(Carriers carriers, VRPTransportCosts netBasedCosts, Network network,
             String carrierType, ExecutorService workers) {
+        routeGroup(carriers, netBasedCosts, network, carrierType, workers, null);
+    }
+
+    private void routeGroup(Carriers carriers, VRPTransportCosts netBasedCosts, Network network,
+            String carrierType, ExecutorService workers, java.util.Set<Id<Carrier>> rejected) {
         ensureCacheInitialized();
         LOGGER.info("Starting routing of carriers using {}...", threadingType);
 
@@ -466,8 +514,17 @@ public class Router {
                             smallRemaining.get(), largeRemaining.get());
                 }));
             }
-            for (Future<?> future : futures) {
-                future.get();
+            for (int i = 0; i < futures.size(); i++) {
+                try {
+                    futures.get(i).get();
+                } catch (ExecutionException e) {
+                    if (rejected == null || !(e.getCause() instanceof RoutingSolutions.IncompletePlanException)) {
+                        throw e;
+                    }
+                    var carrier = interleavedSchedule.get(i);
+                    rejected.add(carrier.getId());
+                    LOGGER.warn("Returning wave {} to vans: {}", carrier.getId(), e.getCause().getMessage());
+                }
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -518,7 +575,7 @@ public class Router {
         try {
             VehicleRoutingProblem vrp = HAGRIDRouterUtils.createRoutingProblem(carrier, network, netBasedCosts);
             VehicleRoutingAlgorithm algorithm = HAGRIDRouterUtils.configureAlgorithm(
-                    vrp, serviceCount, jspritIterations, network, getUTurnPenaltyCost());
+                    vrp, serviceCount, jspritIterations, network, getUTurnPenaltyCost(), searchSeed(), carrier);
             AtomicInteger iterationCounter = new AtomicInteger(0);
             algorithm.addListener(
                     (IterationEndsListener) (iteration, problem, solutions) -> iterationCounter.incrementAndGet());
@@ -583,6 +640,7 @@ public class Router {
             }
         } catch (RuntimeException ex) {
             failure = ex;
+            if (ex instanceof RoutingSolutions.IncompletePlanException) throw ex;
             throw new IllegalStateException("Routing failed for carrier " + carrier.getId() + ": " + ex.getMessage(), ex);
         } catch (Error error) {
             failure = error;
@@ -650,6 +708,10 @@ public class Router {
         }
     }
 
+    private Long searchSeed() {
+        return hagridConfigRef == null ? null : hagridConfigRef.routing().getJspritSeed();
+    }
+
     // The XML reader resolves vehicle types from the current run. Store the original parameters
     // separately so changes to a type with the same ID cannot masquerade as a cache hit.
     private String routingSettings(Carrier carrier) {
@@ -660,10 +722,15 @@ public class Router {
         if (WhiteLabelStage.of(carrier) == WhiteLabelStage.TRANSFER) {
             settings.add("transfer-fastest-v1");
         }
+        for (String name : List.of("routingNetworkId", "sourceId", "destinationHub", "waveId", "operator",
+                "maxTourM", "releaseAt", "unloadBy", "returnBy", "handlingSeconds", "supplyStage")) {
+            Object value = carrier.getAttributes().getAttribute(name);
+            if (value != null) settings.add(name).add(value.toString());
+        }
         var fleet = carrier.getCarrierCapabilities();
         settings.add(CarriersUtils.getCarrierMode(carrier)).add(fleet.getFleetSize().name())
                 .add(Integer.toString(getJspritIterations())).add(Double.toString(getUTurnPenaltyCost()))
-                .add(System.getProperty(HAGRIDRouterUtils.JSPRIT_SEED_PROPERTY, ""));
+                .add(Objects.toString(searchSeed(), System.getProperty(HAGRIDRouterUtils.JSPRIT_SEED_PROPERTY, "")));
         fleet.getCarrierVehicles().values().stream().sorted(Comparator.comparing(v -> v.getId().toString()))
                 .forEach(vehicle -> {
                     var type = vehicle.getType();

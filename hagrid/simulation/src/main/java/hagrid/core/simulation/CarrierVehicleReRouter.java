@@ -1,18 +1,5 @@
 package hagrid.core.simulation;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Collectors;
-
 import com.graphhopper.jsprit.analysis.toolbox.StopWatch;
 import com.graphhopper.jsprit.core.algorithm.VehicleRoutingAlgorithm;
 import com.graphhopper.jsprit.core.algorithm.box.Jsprit;
@@ -21,7 +8,6 @@ import com.graphhopper.jsprit.core.algorithm.listener.VehicleRoutingAlgorithmLis
 import com.graphhopper.jsprit.core.algorithm.state.StateManager;
 import com.graphhopper.jsprit.core.algorithm.termination.IterationWithoutImprovementTermination;
 import com.graphhopper.jsprit.core.problem.VehicleRoutingProblem;
-import hagrid.core.routing.UTurnSoftConstraint;
 import com.graphhopper.jsprit.core.problem.constraint.ConstraintManager;
 import com.graphhopper.jsprit.core.problem.cost.VehicleRoutingActivityCosts;
 import com.graphhopper.jsprit.core.problem.driver.Driver;
@@ -30,16 +16,28 @@ import com.graphhopper.jsprit.core.problem.vehicle.Vehicle;
 // import com.graphhopper.jsprit.io.algorithm.AlgorithmConfig;
 // import com.graphhopper.jsprit.io.algorithm.AlgorithmConfigXmlReader;
 // import com.graphhopper.jsprit.io.algorithm.VehicleRoutingAlgorithms;
-
 import hagrid.core.routing.DepartureTimeReScheduler;
 import hagrid.core.routing.HAGRIDRouterUtils;
+import hagrid.core.routing.ModeNetworks;
+import hagrid.core.routing.ModeRoutingContext;
 import hagrid.core.routing.RoutingSolutions;
+import hagrid.core.routing.UTurnSoftConstraint;
 import hagrid.core.routing.ZoneBasedTransportCosts;
-
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.matsim.api.core.v01.Id;
-import org.matsim.api.core.v01.network.Network;
+import org.matsim.api.core.v01.TransportMode;
 import org.matsim.api.core.v01.network.Link;
-
+import org.matsim.api.core.v01.network.Network;
+import org.matsim.api.core.v01.population.HasPlansAndId;
 import org.matsim.core.replanning.GenericPlanStrategy;
 import org.matsim.core.replanning.GenericPlanStrategyImpl;
 import org.matsim.core.replanning.ReplanningContext;
@@ -54,488 +52,470 @@ import org.matsim.freight.carriers.ScheduledTour;
 import org.matsim.freight.carriers.jsprit.MatsimJspritFactory;
 import org.matsim.freight.carriers.jsprit.VRPTransportCosts;
 
-public final class CarrierVehicleReRouter {
+public final class CarrierVehicleReRouter implements AutoCloseable {
 
-    private static final org.apache.logging.log4j.Logger log = org.apache.logging.log4j.LogManager.getLogger(CarrierVehicleReRouter.class);
+  private static final org.apache.logging.log4j.Logger log =
+      org.apache.logging.log4j.LogManager.getLogger(CarrierVehicleReRouter.class);
 
-    private final Network carNetwork;
+  private final Map<String, ModeRoutingContext> contexts = new HashMap<>();
 
-    private final CarrierVehicleTypes vehicleTypes;
+  private static final int MAXROUTEDURATION = HAGRIDRouterUtils.MAXROUTEDURATION;
 
-    private final TravelTime travelTimes;
+  private static final int STARTOPTIMIZATION = 25;
+  private static final int STOPOPTIMIZATION = 100;
 
-    private static final int MAXROUTEDURATION = HAGRIDRouterUtils.MAXROUTEDURATION;
+  private static final int MAXREPLANNINGSIZE = 16;
 
-    private static final int STARTOPTIMIZATION = 25;
-    private static final int STOPOPTIMIZATION = 100;
+  private final ExecutorService executor =
+      Executors.newFixedThreadPool(
+          Math.min(MAXREPLANNINGSIZE, HAGRIDRouterUtils.routingThreads()),
+          Thread.ofPlatform().name("carrier-replanning-", 0).daemon(true).factory());
 
-    private static final int MAXREPLANNINGSIZE = 16;
+  @Override
+  public void close() {
+    executor.close();
+  }
 
-    private final VehicleRoutingActivityCosts activityCosts;
+  private final VehicleRoutingActivityCosts activityCosts;
 
-    private final Boolean isUsingZones;
+  private final Boolean isUsingZones;
 
-    private final Map<String, VRPTransportCosts> byModeVRPTransportCosts;
+  private final int jspritIterations;
 
-    private final Network bikeNetwork;
+  private final double uTurnPenaltyCost;
 
-    private int jspritIterations;
-
-    private final double uTurnPenaltyCost;
-
-    public CarrierVehicleReRouter(Network carNetwork, Network bikeNetwork, CarrierVehicleTypes vehicleTypes,
-            TravelTime travelTimes,
-            Boolean isUsingZones, Map<String, VRPTransportCosts> byModeVRPTransportCosts, int jspritIterations,
-            double uTurnPenaltyCost) {
-        super();
-        this.carNetwork = carNetwork;
-        this.bikeNetwork = bikeNetwork;
-        this.vehicleTypes = vehicleTypes;
-        this.travelTimes = travelTimes;
-        this.isUsingZones = isUsingZones;
-        this.byModeVRPTransportCosts = byModeVRPTransportCosts;
-        this.jspritIterations = jspritIterations;
-        this.uTurnPenaltyCost = uTurnPenaltyCost;
-
-        this.activityCosts = createVehicleRoutingActivityCosts();
-
+  public CarrierVehicleReRouter(
+      Network carNetwork,
+      Network bikeNetwork,
+      CarrierVehicleTypes vehicleTypes,
+      TravelTime travelTimes,
+      Boolean isUsingZones,
+      Map<String, VRPTransportCosts> byModeVRPTransportCosts,
+      int jspritIterations,
+      double uTurnPenaltyCost) {
+    this.isUsingZones = isUsingZones;
+    byModeVRPTransportCosts.forEach(
+        (mode, costs) -> {
+          Network network = ModeNetworks.CARGO_BIKE.equals(mode) ? bikeNetwork : carNetwork;
+          if (network != null) {
+            contexts.put(
+                mode, new ModeRoutingContext(mode, network, network.getLinks(), () -> costs));
+          }
+        });
+    // The standalone car-only entry point also accepts raw network travel times.
+    if (!isUsingZones
+        && byModeVRPTransportCosts.isEmpty()
+        && carNetwork != null
+        && travelTimes != null) {
+      contexts.put(
+          TransportMode.car,
+          new ModeRoutingContext(
+              TransportMode.car,
+              carNetwork,
+              carNetwork.getLinks(),
+              () ->
+                  ZoneBasedTransportCosts.Builder.newInstance(
+                          carNetwork, vehicleTypes.getVehicleTypes().values())
+                      .setTravelTime(travelTimes)
+                      .setTimeSliceWidth(1800)
+                      .build()));
     }
+    this.jspritIterations = jspritIterations;
+    this.uTurnPenaltyCost = uTurnPenaltyCost;
 
-    /** The U-turn penalty this re-router hands to its jsprit constraints (wiring tests). */
-    double uTurnPenaltyCost() {
-        return uTurnPenaltyCost;
+    this.activityCosts = createVehicleRoutingActivityCosts();
+  }
+
+  VRPTransportCosts costsFor(Carrier carrier) {
+    String mode = ModeNetworks.modeOf(carrier);
+    var context = contexts.get(mode);
+    if (context == null) {
+      throw new IllegalStateException(
+          "No routing costs for mode " + mode + " of carrier " + carrier.getId());
     }
+    context.validate(carrier);
+    return context.costs();
+  }
 
-    /**
-     * Test hook (final review I1): sees every constraint manager the solve loop builds, so a test
-     * can prove the loop goes through {@link #constraintManagerFor} with this re-router's penalty.
-     * No-op in production; it observes, never changes, the manager.
-     */
-    volatile java.util.function.Consumer<ConstraintManager> constraintManagerObserver = cm -> { };
+  /** The U-turn penalty this re-router hands to its jsprit constraints (wiring tests). */
+  double uTurnPenaltyCost() {
+    return uTurnPenaltyCost;
+  }
 
-    /** Constraints of the solve loop, built from THIS re-router's own penalty. */
-    ConstraintManager constraintManagerFor(VehicleRoutingProblem vrp, StateManager stateManager, Network network) {
-        ConstraintManager cm = buildConstraintManager(vrp, stateManager, network, uTurnPenaltyCost);
-        constraintManagerObserver.accept(cm);
-        return cm;
+  /**
+   * Test hook (final review I1): sees every constraint manager the solve loop builds, so a test can
+   * prove the loop goes through {@link #constraintManagerFor} with this re-router's penalty. No-op
+   * in production; it observes, never changes, the manager.
+   */
+  volatile java.util.function.Consumer<ConstraintManager> constraintManagerObserver = cm -> {};
+
+  /** Constraints of the solve loop, built from THIS re-router's own penalty. */
+  ConstraintManager constraintManagerFor(
+      VehicleRoutingProblem vrp, StateManager stateManager, Network network) {
+    ConstraintManager cm = buildConstraintManager(vrp, stateManager, network, uTurnPenaltyCost);
+    constraintManagerObserver.accept(cm);
+    return cm;
+  }
+
+  /**
+   * Constraints of the in-loop re-router. The U-turn soft constraint follows the same rule as
+   * {@code HAGRIDRouterUtils.configureAlgorithm}: only with a network and a positive penalty.
+   */
+  static ConstraintManager buildConstraintManager(
+      VehicleRoutingProblem vrp,
+      StateManager stateManager,
+      Network network,
+      double uTurnPenaltyCost) {
+    ConstraintManager constraintManager =
+        HAGRIDRouterUtils.createConstraints(vrp, stateManager, MAXROUTEDURATION);
+
+    if (network != null && uTurnPenaltyCost > 0.0) {
+      constraintManager.addConstraint(new UTurnSoftConstraint(network, uTurnPenaltyCost));
     }
+    return constraintManager;
+  }
 
-    /**
-     * Constraints of the in-loop re-router. The U-turn soft constraint follows the same rule as
-     * {@code HAGRIDRouterUtils.configureAlgorithm}: only with a network and a positive penalty.
-     */
-    static ConstraintManager buildConstraintManager(VehicleRoutingProblem vrp, StateManager stateManager,
-            Network network, double uTurnPenaltyCost) {
-        ConstraintManager constraintManager =
-                HAGRIDRouterUtils.createConstraints(vrp, stateManager, MAXROUTEDURATION);
+  static VehicleRoutingActivityCosts createVehicleRoutingActivityCosts() {
+    // Activity costs
+    VehicleRoutingActivityCosts activityCosts =
+        new VehicleRoutingActivityCosts() {
 
-        if (network != null && uTurnPenaltyCost > 0.0) {
-            constraintManager.addConstraint(new UTurnSoftConstraint(network, uTurnPenaltyCost));
-        }
-        return constraintManager;
-    }
+          private final double penalty4missedTws = 5.0;
 
-    static VehicleRoutingActivityCosts createVehicleRoutingActivityCosts() {
-        // Activity costs
-        VehicleRoutingActivityCosts activityCosts = new VehicleRoutingActivityCosts() {
+          @Override
+          public double getActivityCost(
+              TourActivity act, double arrivalTime, Driver arg2, Vehicle vehicle) {
+            double tooLate =
+                Math.max(0, arrivalTime - act.getTheoreticalLatestOperationStartTime());
+            double waiting =
+                Math.max(0, act.getTheoreticalEarliestOperationStartTime() - arrivalTime);
+            double service =
+                act.getOperationTime()
+                    * vehicle.getType().getVehicleCostParams().perServiceTimeUnit;
+            return penalty4missedTws * tooLate
+                + vehicle.getType().getVehicleCostParams().perWaitingTimeUnit * waiting
+                + service;
+          }
 
-            private final double penalty4missedTws = 5.0;
-
-            @Override
-            public double getActivityCost(TourActivity act, double arrivalTime, Driver arg2, Vehicle vehicle) {
-                double tooLate = Math.max(0, arrivalTime - act.getTheoreticalLatestOperationStartTime());
-                double waiting = Math.max(0, act.getTheoreticalEarliestOperationStartTime() - arrivalTime);
-                double service = act.getOperationTime() * vehicle.getType().getVehicleCostParams().perServiceTimeUnit;
-                return penalty4missedTws * tooLate
-                        + vehicle.getType().getVehicleCostParams().perWaitingTimeUnit * waiting + service;
-
-            }
-
-            @Override
-            public double getActivityDuration(TourActivity act, double arrivalTime, Driver driver, Vehicle vehicle) {
-                return act.getOperationTime();
-            }
+          @Override
+          public double getActivityDuration(
+              TourActivity act, double arrivalTime, Driver driver, Vehicle vehicle) {
+            return act.getOperationTime();
+          }
         };
-        return activityCosts;
-    }
+    return activityCosts;
+  }
 
-    public GenericPlanStrategy<CarrierPlan, Carrier> createStrategy() {
+  public GenericPlanStrategy<CarrierPlan, Carrier> createStrategy() {
 
-        GenericPlanStrategyImpl<CarrierPlan, Carrier> replanningStrat = new GenericPlanStrategyImpl<CarrierPlan, Carrier>(
-                new BestPlanSelector<CarrierPlan, Carrier>());
-        replanningStrat.addStrategyModule(createModule());
-        return replanningStrat;
-    }
+    // MATSim selects a copy before handlePlan. Remember the selection before the selector runs.
+    Map<HasPlansAndId<CarrierPlan, Carrier>, CarrierPlan> previous = new HashMap<>();
+    var strategy =
+        new GenericPlanStrategyImpl<CarrierPlan, Carrier>(new BestPlanSelector<>()) {
+          @Override
+          public void run(HasPlansAndId<CarrierPlan, Carrier> agent) {
+            previous.put(agent, agent.getSelectedPlan());
+            super.run(agent);
+          }
 
-    /** The re-routing strategy module (package-private so a test can drive the real solve loop). */
-    GenericPlanStrategyModule<CarrierPlan> createModule() {
-        GenericPlanStrategyModule<CarrierPlan> vraModule = new GenericPlanStrategyModule<CarrierPlan>() {
-
-            private boolean startCarrierReplanning = false;
-
-            // private ForkJoinPool forkJoinPool = null;
-
-            private List<CarrierPlan> plansForOptimization = null;
-            private List<CarrierPlan> plansForReOptimization = null;
-
-            private VRPTransportCosts netBasedTransportCosts = null;
-
-            private final AtomicInteger zoneBasedRoutingCount = new AtomicInteger();
-            private final AtomicInteger networkRoutingCount = new AtomicInteger();
-
-            record RoutingRunResult(boolean usedZoneRouting, int visitedZones) {}
-
-            @Override
-            public void handlePlan(CarrierPlan carrierPlan) {
-                Carrier carrier = carrierPlan.getCarrier();
-
-                if (startCarrierReplanning) {
-                    if (carrier.getAttributes().getAttribute("hadFirstReplanning") == null) {
-                        if (plansForOptimization.size() < MAXREPLANNINGSIZE) {
-                            log.info("First Replanning for Carrier " + carrier.getId());
-
-                            plansForOptimization.add(carrierPlan);
-                            carrier.getAttributes().putAttribute("hadFirstReplanning", true);
-                        }
-
-                    } else {
-                        // Random r = new Random();
-                        // int result = r.nextInt(100 - 1) + 1;
-
-                        // if (result <= 5) {
-                        //     log.info("Simulation Replanning for Carrier " + carrier.getId());
-                        //     plansForReOptimization.add(carrierPlan);
-
-                        // }
-
-                    }
-                }
-
+          @Override
+          public void finish() {
+            try {
+              super.finish();
+            } finally {
+              previous.clear();
             }
+          }
+        };
+    strategy.addStrategyModule(createModule(previous));
+    return ReplanningStrategies.excludeFeeders(strategy);
+  }
 
-            private RoutingRunResult createAndSolveRoutingProblem(CarrierPlan carrierPlan, double iterations, double termination) {
+  GenericPlanStrategyModule<CarrierPlan> createModule() {
+    return createModule(Map.of());
+  }
 
-                Carrier carrier = carrierPlan.getCarrier();
-                int serviceCount = carrier.getServices().size();
-                // Iterationen counter
+  private GenericPlanStrategyModule<CarrierPlan> createModule(
+      Map<HasPlansAndId<CarrierPlan, Carrier>, CarrierPlan> previous) {
+    return new GenericPlanStrategyModule<>() {
+      private boolean startCarrierReplanning;
+      private final List<CarrierPlan> plansForOptimization = new ArrayList<>();
 
-                if (carrier.getAttributes().getAttribute("algoRunTime") != null) {
-                    // Placeholder for potential future adaptive iteration configuration using previous runtime
-                }
+      private final AtomicInteger zoneBasedRoutingCount = new AtomicInteger();
+      private final AtomicInteger networkRoutingCount = new AtomicInteger();
 
-                VehicleRoutingProblem.Builder vrpBuilder = null;
-                VRPTransportCosts transportCosts;
-                Network vrpNetwork;
-                boolean usingZoneBasedRouting = false;
+      record RoutingRunResult(boolean usedZoneRouting, int visitedZones) {}
 
-                if (isUsingZones) {
-                    String mode = CarriersUtils.getCarrierMode(carrier);
-                    transportCosts = mode == null ? null : byModeVRPTransportCosts.get(mode);
-                    if (transportCosts == null) {
-                        throw new IllegalStateException("No routing costs for mode " + mode
-                                + " of carrier " + carrier.getId());
-                    }
-                    vrpNetwork = mode.contains("cargobike") ? bikeNetwork : carNetwork;
-                    vrpBuilder = MatsimJspritFactory.createRoutingProblemBuilder(carrier, vrpNetwork);
-                    usingZoneBasedRouting = transportCosts instanceof ZoneBasedTransportCosts;
-                } else {
-                    vrpNetwork = carNetwork;
-                    vrpBuilder = MatsimJspritFactory.createRoutingProblemBuilder(carrier, vrpNetwork);
-                    transportCosts = netBasedTransportCosts;
-                }
+      @Override
+      public void handlePlan(CarrierPlan carrierPlan) {
+        Carrier carrier = carrierPlan.getCarrier();
 
-                vrpBuilder.setRoutingCost(transportCosts);
-                vrpBuilder.setActivityCosts(activityCosts);
+        if (startCarrierReplanning
+            && !MicroHubTiming.isFeeder(carrier)
+            && carrier.getAttributes().getAttribute("hadFirstReplanning") == null
+            && plansForOptimization.size() < MAXREPLANNINGSIZE
+            && plansForOptimization.stream().noneMatch(p -> p.getCarrier() == carrier)) {
+          plansForOptimization.add(carrierPlan);
+        }
+      }
 
-                // build the problem
-                VehicleRoutingProblem vrp = vrpBuilder.build();
+      private RoutingRunResult createAndSolveRoutingProblem(
+          CarrierPlan carrierPlan, int iterations, int termination) {
 
-                StateManager stateManager = new StateManager(vrp);
+        Carrier carrier = carrierPlan.getCarrier();
+        VRPTransportCosts transportCosts = costsFor(carrier);
+        Network vrpNetwork = transportCosts.getNetwork();
+        boolean usingZoneBasedRouting =
+            isUsingZones
+                && !ModeNetworks.CARGO_BIKE.equals(CarriersUtils.getCarrierMode(carrier))
+                && transportCosts instanceof ZoneBasedTransportCosts;
+        var vrpBuilder = MatsimJspritFactory.createRoutingProblemBuilder(carrier, vrpNetwork);
+        vrpBuilder.setRoutingCost(transportCosts);
+        vrpBuilder.setActivityCosts(activityCosts);
 
-                ConstraintManager constraintManager = constraintManagerFor(vrp, stateManager, vrpNetwork);
+        // build the problem
+        VehicleRoutingProblem vrp = vrpBuilder.build();
 
-                if (serviceCount > 250) { // if problem is huge, take only half the share for replanning
-                    // Previously adjusted radial/random share when replanning subsets; logic retained for future tuning
-                }
+        StateManager stateManager = new StateManager(vrp);
 
-                // int radialServicesReplanned = Math.max(1, (int) (serviceCount * radialShare));
-                // int randomServicesReplanned = Math.max(1, (int) (serviceCount * randomShare));
+        ConstraintManager constraintManager = constraintManagerFor(vrp, stateManager, vrpNetwork);
 
-                VehicleRoutingAlgorithm algorithm = Jsprit.Builder.newInstance(vrp)
-                        .setStateAndConstraintManager(stateManager, constraintManager)
-                        // .setProperty(Jsprit.Parameter.THREADS, String.valueOf(jspritThreads))
-                        // .setProperty(Jsprit.Parameter.RADIAL_MIN_SHARE, String.valueOf(radialServicesReplanned))
-                        // .setProperty(Jsprit.Parameter.RADIAL_MAX_SHARE, String.valueOf(radialServicesReplanned))
-                        // .setProperty(Jsprit.Parameter.RANDOM_BEST_MIN_SHARE, String.valueOf(randomServicesReplanned))
-                        // .setProperty(Jsprit.Parameter.RANDOM_BEST_MAX_SHARE, String.valueOf(randomServicesReplanned))
-                        .buildAlgorithm();
+        HAGRIDRouterUtils.addRangeLimit(carrier, vrp, stateManager, constraintManager);
+        var builder = Jsprit.Builder.newInstance(vrp)
+            .setStateAndConstraintManager(stateManager, constraintManager);
+        HAGRIDRouterUtils.applySeedOverride(builder);
+        VehicleRoutingAlgorithm algorithm = builder.buildAlgorithm();
 
-                AtomicInteger iterationCounter = new AtomicInteger(0);
-                algorithm.addListener(
-                        (IterationEndsListener) (iteration, problem, solutions) -> iterationCounter.incrementAndGet());
+        AtomicInteger iterationCounter = new AtomicInteger(0);
+        algorithm.addListener(
+            (IterationEndsListener)
+                (iteration, problem, solutions) -> iterationCounter.incrementAndGet());
 
-                // VehicleRoutingAlgorithm algorithm =
-                // VehicleRoutingAlgorithms.readAndCreateAlgorithm(vrp,
-                // ALGORITHM_FILE, stateManager );
-                algorithm.setMaxIterations((int) iterations);
-                algorithm.addTerminationCriterion(new IterationWithoutImprovementTermination((int) termination));
-                algorithm.getAlgorithmListeners().addListener(new StopWatch(),
-                        VehicleRoutingAlgorithmListeners.Priority.HIGH);
+        algorithm.setMaxIterations(iterations);
+        algorithm.addTerminationCriterion(new IterationWithoutImprovementTermination(termination));
+        algorithm
+            .getAlgorithmListeners()
+            .addListener(new StopWatch(), VehicleRoutingAlgorithmListeners.Priority.HIGH);
 
-                algorithm.addListener(new DepartureTimeReScheduler(MAXROUTEDURATION));
+        algorithm.addListener(new DepartureTimeReScheduler(MAXROUTEDURATION));
 
-                // String basePath =
-                // "C:/Users/bienzeisler/HAGRID/HAGRID/phd/sim-output/basecase/jsprit";
-                // File outputDir = createUniqueRunDirectory(basePath);
+        CarrierPlan plan;
+        try {
+          plan =
+              RoutingSolutions.completePlan(carrier, algorithm.searchSolutions(), transportCosts);
+        } catch (RoutingSolutions.IncompletePlanException e) {
+          // Recompute legs on a copy. Invalid alternatives must never mutate the original.
+          var tours =
+              carrierPlan.getScheduledTours().stream()
+                  .map(
+                      t ->
+                          ScheduledTour.newInstance(
+                              t.getTour().duplicate(), t.getVehicle(), t.getDeparture()))
+                  .toList();
+          plan = new CarrierPlan(tours);
+          if (!RoutingSolutions.rerouteIfComplete(carrier, plan, transportCosts)) {
+            throw e;
+          }
+          log.warn("{} Keeping existing stops with updated travel times.", e.getMessage());
+          plan.setJspritScore(carrierPlan.getJspritScore());
+          HAGRIDRouterUtils.recordUnassignedJobs(carrier, List.of());
+        }
+        CarriersUtils.setJspritIterations(carrier, iterationCounter.get());
 
-                // String chartFile = new File(outputDir, carrier.getId() +
-                // ".png").getAbsolutePath();
-                // System.out.println("Generated chart file: " + chartFile);
+        if (transportCosts instanceof ZoneBasedTransportCosts zoneCosts) {
+          String mode = CarriersUtils.getCarrierMode(carrier);
+          zoneCosts.logCacheSummary(
+              String.format("Carrier %s (%s) reroute", carrier.getId(), mode));
+        }
 
-                // algorithm.getAlgorithmListeners().addListener(
-                // new AlgorithmSearchProgressChartListener(chartFile),
-                // VehicleRoutingAlgorithmListeners.Priority.HIGH
-                // );
+        int visitedZones = usingZoneBasedRouting ? countVisitedZones(carrier, vrpNetwork) : -1;
 
-                CarrierPlan plan;
-                try {
-                    plan = RoutingSolutions.completePlan(carrier, algorithm.searchSolutions(), transportCosts);
-                } catch (RoutingSolutions.IncompletePlanException e) {
-                    // Recompute legs on a copy. Invalid alternatives must never mutate the original.
-                    var tours = carrierPlan.getScheduledTours().stream()
-                            .map(t -> ScheduledTour.newInstance(t.getTour().duplicate(), t.getVehicle(), t.getDeparture()))
-                            .toList();
-                    plan = new CarrierPlan(tours);
-                    if (!RoutingSolutions.rerouteIfComplete(carrier, plan, transportCosts)) {
-                        throw e;
-                    }
-                    log.warn("{} Keeping existing stops with updated travel times.", e.getMessage());
-                    plan.setJspritScore(carrierPlan.getJspritScore());
-                    HAGRIDRouterUtils.recordUnassignedJobs(carrier, List.of());
-                }
-                CarriersUtils.setJspritIterations(carrier, iterationCounter.get());
+        carrierPlan.getScheduledTours().clear();
+        carrierPlan.getScheduledTours().addAll(plan.getScheduledTours());
+        carrierPlan.setJspritScore(plan.getJspritScore());
 
-                if (transportCosts instanceof ZoneBasedTransportCosts zoneCosts) {
-                    String mode = CarriersUtils.getCarrierMode(carrier);
-                    zoneCosts.logCacheSummary(String.format("Carrier %s (%s) reroute", carrier.getId(), mode));
-                }
+        return new RoutingRunResult(usingZoneBasedRouting, visitedZones);
+      }
 
-                int visitedZones = usingZoneBasedRouting ? countVisitedZones(carrier, plan) : -1;
+      @Override
+      public void prepareReplanning(ReplanningContext replanningContext) {
 
-                carrierPlan.getScheduledTours().clear();
-                carrierPlan.getScheduledTours().addAll(plan.getScheduledTours());
-                carrierPlan.setJspritScore(plan.getJspritScore());
+        plansForOptimization.clear();
+        // MATSim can update travel times between rounds without changing link IDs.
+        for (var context : contexts.values()) {
+          if (context.costs() instanceof ZoneBasedTransportCosts costs) {
+            costs.clearTravelTimeCache();
+          }
+        }
+        int iteration = replanningContext.getIteration();
+        startCarrierReplanning = iteration >= STARTOPTIMIZATION && iteration <= STOPOPTIMIZATION;
+      }
 
-                vrp = null;
-                algorithm = null;
-                stateManager = null;
-                constraintManager = null;
-                plan = null;
-                return new RoutingRunResult(usingZoneBasedRouting, visitedZones);
-            }
+      @Override
+      public void finishReplanning() {
+        if (plansForOptimization.isEmpty()) {
+          return;
+        }
+        List<CarrierPlan> tempList = plansForOptimization;
+        AtomicInteger globalProgress = new AtomicInteger(0);
 
-            @Override
-            public void prepareReplanning(ReplanningContext replanningContext) {
+        List<CompletableFuture<Void>> futures =
+            tempList.stream()
+                .map(
+                    carrierPlan ->
+                        CompletableFuture.runAsync(
+                            () -> {
+                              int currentNumber = globalProgress.incrementAndGet();
+                              Carrier carrier = carrierPlan.getCarrier();
+                              int serviceCount = carrier.getServices().size();
 
-                // forkJoinPool = new ForkJoinPool(Runtime.getRuntime().availableProcessors());
-                plansForOptimization = new ArrayList<>();
-                plansForReOptimization = new ArrayList<>();
+                              log.info(
+                                  "[Routing {} / {}] START: Carrier {} ({} services)",
+                                  currentNumber,
+                                  tempList.size(),
+                                  carrier.getId(),
+                                  serviceCount);
 
-                if (isUsingZones) {
-                    // MATSim can update travel times between rounds without changing link IDs.
-                    for (VRPTransportCosts costs : byModeVRPTransportCosts.values()) {
-                        if (costs instanceof ZoneBasedTransportCosts zoneCosts) {
-                            zoneCosts.clearTravelTimeCache();
-                        }
-                    }
-                } else {
-                    // Netbased transport costs
-                    ZoneBasedTransportCosts.Builder tpCostsBuilder = ZoneBasedTransportCosts.Builder
-                            .newInstance(carNetwork, vehicleTypes.getVehicleTypes().values());
-                    tpCostsBuilder.setTravelTime(travelTimes);
-                    tpCostsBuilder.setTimeSliceWidth(1800);
-                    netBasedTransportCosts = tpCostsBuilder.build();
-                }
+                              long start = System.currentTimeMillis();
 
-                int iteration = replanningContext.getIteration();
-                startCarrierReplanning = iteration >= STARTOPTIMIZATION && iteration <= STOPOPTIMIZATION;
-            }
+                              int noImprovementThreshold =
+                                  HAGRIDRouterUtils.calculateNoImprovementThreshold(
+                                      jspritIterations);
 
-            @Override
-            public void finishReplanning() {
-                Collections.shuffle(plansForReOptimization);
+                              RoutingRunResult runResult;
+                              try {
+                                runResult =
+                                    createAndSolveRoutingProblem(
+                                        carrierPlan, jspritIterations, noImprovementThreshold);
+                              } catch (RuntimeException | Error failure) {
+                                if (previous.containsKey(carrier)) {
+                                  carrier.setSelectedPlan(previous.get(carrier));
+                                  carrier.removePlan(carrierPlan);
+                                }
+                                throw failure;
+                              }
+                              carrier.getAttributes().putAttribute("hadFirstReplanning", true);
+                              boolean usedZoneRouting = runResult.usedZoneRouting();
+                              int visitedZones = runResult.visitedZones();
 
-                for (CarrierPlan carrierPlan : plansForReOptimization) {
-                    if (plansForOptimization.size() < MAXREPLANNINGSIZE) {
-                        plansForOptimization.add(carrierPlan);
-                    }
-                }
+                              double algoRunTime = (System.currentTimeMillis() - start) / 1000.0;
 
-
-                if (plansForOptimization.isEmpty()) {
-                    return;
-                }
-                List<CarrierPlan> tempList = plansForOptimization;
-                AtomicInteger globalProgress = new AtomicInteger(0);
-
-                int workers = Math.min(tempList.size(), HAGRIDRouterUtils.routingThreads());
-                ExecutorService executor = Executors.newFixedThreadPool(workers);
-
-                List<CompletableFuture<Void>> futures = tempList.stream()
-                        .map(carrierPlan -> CompletableFuture.runAsync(() -> {
-                            int currentNumber = globalProgress.incrementAndGet();
-                            Carrier carrier = carrierPlan.getCarrier();
-                            int serviceCount = carrier.getServices().size();
-
-                            log.info("[Routing {} / {}] START: Carrier {} ({} services)", currentNumber, tempList.size(), carrier.getId(), serviceCount);
-
-                            long start = System.currentTimeMillis();
-
-                            int noImprovementThreshold = HAGRIDRouterUtils.calculateNoImprovementThreshold(jspritIterations);
-
-                            RoutingRunResult runResult = createAndSolveRoutingProblem(carrierPlan, jspritIterations, noImprovementThreshold);
-                            boolean usedZoneRouting = runResult.usedZoneRouting();
-                            int visitedZones = runResult.visitedZones();
-
-                            double algoRunTime = (System.currentTimeMillis() - start) / 1000.0;
-
-                            if (usedZoneRouting) {
+                              if (usedZoneRouting) {
                                 zoneBasedRoutingCount.incrementAndGet();
-                            } else {
+                              } else {
                                 networkRoutingCount.incrementAndGet();
-                            }
+                              }
 
-                String providerLabel = usedZoneRouting
-                    ? String.format("zone-based (zones=%d)", Math.max(0, visitedZones))
-                    : "network-based";
+                              String providerLabel =
+                                  usedZoneRouting
+                                      ? String.format(
+                                          "zone-based (zones=%d)", Math.max(0, visitedZones))
+                                      : "network-based";
 
-                log.info("[Routing {} / {}] DONE: Carrier {} | {} services | {}min (Tour planning + routing) | provider={}",
-                    currentNumber, tempList.size(), carrier.getId(), serviceCount, algoRunTime/60,
-                    providerLabel);
+                              log.info(
+                                  "[Routing {} / {}] DONE: Carrier {} | {} services | {}min (Tour"
+                                      + " planning + routing) | provider={}",
+                                  currentNumber,
+                                  tempList.size(),
+                                  carrier.getId(),
+                                  serviceCount,
+                                  algoRunTime / 60,
+                                  providerLabel);
 
-                            carrier.getAttributes().putAttribute("algoRunTime", algoRunTime);
-                            CarriersUtils.setJspritComputationTime(carrier, algoRunTime);
+                              carrier.getAttributes().putAttribute("algoRunTime", algoRunTime);
+                              CarriersUtils.setJspritComputationTime(carrier, algoRunTime);
+                            },
+                            executor))
+                .toList();
 
-                        }, executor))
-                        .collect(Collectors.toList());
+        try {
+          // Wait for every worker even after a failure or interruption. The next iteration
+          // can then safely clear the shared cost caches.
+          CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
+          if (Thread.currentThread().isInterrupted()) {
+            throw new IllegalStateException("Interrupted while routing carriers");
+          }
+        } catch (CompletionException e) {
+          throw new IllegalStateException("Parallel routing failed: " + e.getCause(), e.getCause());
+        } finally {
 
-                try {
-                    CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).get();
-                } catch (InterruptedException | ExecutionException e) {
-                    log.error("Error during parallel carrier routing", e);
-                    if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-                    throw new IllegalStateException("Parallel routing failed: " + e, e);
-                } finally {
-                    int totalZoneBased = zoneBasedRoutingCount.get();
-                    int totalNetworkBased = networkRoutingCount.get();
-                    if (totalZoneBased + totalNetworkBased > 0) {
-                        log.info("Carrier routing provider usage summary: {} zone-based | {} network-based",
-                                totalZoneBased, totalNetworkBased);
-                    }
-                    zoneBasedRoutingCount.set(0);
-                    networkRoutingCount.set(0);
+          int totalZoneBased = zoneBasedRoutingCount.get();
+          int totalNetworkBased = networkRoutingCount.get();
+          if (totalZoneBased + totalNetworkBased > 0) {
+            log.info(
+                "Carrier routing provider usage summary: {} zone-based | {} network-based",
+                totalZoneBased,
+                totalNetworkBased);
+          }
+          zoneBasedRoutingCount.set(0);
+          networkRoutingCount.set(0);
 
-                    // ✅ Executor ordentlich beenden
-                    executor.shutdown();
-                    try {
-                        if (!executor.awaitTermination(60, TimeUnit.SECONDS)) {
-                            log.warn("Executor did not terminate in 60 seconds. Forcing shutdown...");
-                            List<Runnable> droppedTasks = executor.shutdownNow();
-                            log.warn("{} tasks were forcefully terminated.", droppedTasks.size());
-                        }
-                    } catch (InterruptedException e) {
-                        log.error("Interrupted while waiting for executor termination", e);
-                        executor.shutdownNow();
-                        Thread.currentThread().interrupt();
-                    }
+          plansForOptimization.clear();
+        }
+      }
 
-                    plansForOptimization.clear();
-                }
-            }
+      @SuppressWarnings("deprecation")
+      private int countVisitedZones(Carrier carrier, Network networkForCarrier) {
+        HashSet<Integer> uniqueZones = new HashSet<>();
 
-            @SuppressWarnings("deprecation")
-            private int countVisitedZones(Carrier carrier, CarrierPlan plan) {
-                Network networkForCarrier = resolveNetworkForCarrier(carrier);
-                if (networkForCarrier == null) {
-                    return 0;
-                }
+        carrier
+            .getServices()
+            .values()
+            .forEach(
+                service ->
+                    addZoneFromLinkId(networkForCarrier, uniqueZones, service.getLocationLinkId()));
 
-                HashSet<Integer> uniqueZones = new HashSet<>();
-
-                carrier.getServices().values()
-                        .forEach(service -> addZoneFromLinkId(networkForCarrier, uniqueZones, service.getLocationLinkId()));
-
-                carrier.getShipments().values().forEach(shipment -> {
-                    addZoneFromLinkId(networkForCarrier, uniqueZones, shipment.getPickupLinkId());
-                    addZoneFromLinkId(networkForCarrier, uniqueZones, shipment.getDeliveryLinkId());
+        carrier
+            .getShipments()
+            .values()
+            .forEach(
+                shipment -> {
+                  addZoneFromLinkId(networkForCarrier, uniqueZones, shipment.getPickupLinkId());
+                  addZoneFromLinkId(networkForCarrier, uniqueZones, shipment.getDeliveryLinkId());
                 });
 
-                if (uniqueZones.isEmpty()) {
-                    plan.getScheduledTours().forEach(scheduledTour ->
-                            scheduledTour.getTour().getTourElements().forEach(element -> {
-                                if (element instanceof TourActivity activity && activity.getLocation() != null) {
-                                    String locationId = activity.getLocation().getId();
-                                    if (locationId != null) {
-                                        Link link = networkForCarrier.getLinks().get(Id.createLinkId(locationId));
-                                        addZoneFromLink(networkForCarrier, uniqueZones, link);
-                                    }
-                                }
-                            }));
-                }
+        return uniqueZones.size();
+      }
 
-                return uniqueZones.size();
-            }
+      private void addZoneFromLinkId(Network network, HashSet<Integer> zones, Id<Link> linkId) {
+        if (linkId == null) {
+          return;
+        }
+        Link link = network.getLinks().get(linkId);
+        addZoneFromLink(network, zones, link);
+      }
 
-            private void addZoneFromLinkId(Network network, HashSet<Integer> zones, Id<Link> linkId) {
-                if (linkId == null) {
-                    return;
-                }
-                Link link = network.getLinks().get(linkId);
-                addZoneFromLink(network, zones, link);
-            }
+      private void addZoneFromLink(Network network, HashSet<Integer> zones, Link link) {
+        if (link == null) {
+          return;
+        }
+        Integer zone = extractZoneIdentifier(link);
+        if (zone != null) {
+          zones.add(zone);
+        }
+      }
 
-            private void addZoneFromLink(Network network, HashSet<Integer> zones, Link link) {
-                if (link == null) {
-                    return;
-                }
-                Integer zone = extractZoneIdentifier(link);
-                if (zone != null) {
-                    zones.add(zone);
-                }
-            }
-
-            private Network resolveNetworkForCarrier(Carrier carrier) {
-                String mode = CarriersUtils.getCarrierMode(carrier);
-                if (mode != null && mode.contains("cargobike")) {
-                    return bikeNetwork;
-                }
-                return carNetwork;
-            }
-
-            private Integer extractZoneIdentifier(Link link) {
-                if (link == null) {
-                    return null;
-                }
-                Object zoneAttr = link.getAttributes().getAttribute("zone");
-                if (zoneAttr instanceof Number number) {
-                    return number.intValue();
-                }
-                if (zoneAttr instanceof String stringValue) {
-                    String trimmed = stringValue.trim();
-                    if (trimmed.isEmpty()) {
-                        return null;
-                    }
-                    try {
-                        return Integer.parseInt(trimmed);
-                    } catch (NumberFormatException ignored) {
-                        return null;
-                    }
-                }
-                return null;
-            }
-
-        };
-
-        return vraModule;
-    }
+      private Integer extractZoneIdentifier(Link link) {
+        if (link == null) {
+          return null;
+        }
+        Object zoneAttr = link.getAttributes().getAttribute("zone");
+        if (zoneAttr instanceof Number number) {
+          return number.intValue();
+        }
+        if (zoneAttr instanceof String stringValue) {
+          String trimmed = stringValue.trim();
+          if (trimmed.isEmpty()) {
+            return null;
+          }
+          try {
+            return Integer.parseInt(trimmed);
+          } catch (NumberFormatException ignored) {
+            return null;
+          }
+        }
+        return null;
+      }
+    };
+  }
 }

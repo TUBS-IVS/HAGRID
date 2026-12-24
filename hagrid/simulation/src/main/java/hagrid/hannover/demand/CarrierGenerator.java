@@ -47,7 +47,6 @@ import java.util.stream.Collectors;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
-import java.util.ConcurrentModificationException;
 
 /**
  * The CarrierGenerator class is responsible for converting sorted demand
@@ -57,6 +56,8 @@ import java.util.ConcurrentModificationException;
 public class CarrierGenerator implements Runnable {
 
         private static final Logger LOGGER = LogManager.getLogger(CarrierGenerator.class);
+        private static final com.fasterxml.jackson.databind.ObjectMapper JSON =
+                        new com.fasterxml.jackson.databind.ObjectMapper();
         private static Random random = new Random();
 
         /**
@@ -87,7 +88,8 @@ public class CarrierGenerator implements Runnable {
                 try {
                         // Set deterministic random seed based on runId for full reproducibility
                         String runId = hagridConfig.getRunId();
-                        long seed = (runId != null) ? runId.hashCode() : 42L;
+                        long seed = hagridConfig.comparisonSeed() != null
+                                        ? hagridConfig.comparisonSeed() : (runId != null ? runId.hashCode() : 42L);
                         setGlobalRandomSeed(seed);
                         CarrierVehicleFactory.setGlobalRandomSeed(seed);
 
@@ -95,9 +97,10 @@ public class CarrierGenerator implements Runnable {
 
                         // Get scenario elements
                         LOGGER.info("Getting scenario elements...");
-                        final Map<String, ArrayList<Delivery>> deliveries = HAGRIDUtils.getScenarioElementAs(
-                                        "deliveries",
-                                        scenario);
+                        final Map<String, ArrayList<Delivery>> deliveries =
+                                        scenario.getScenarioElement("microHubAllocation") instanceof AllocationPlan plan
+                                                        ? plan.vanDeliveries()
+                                                        : HAGRIDUtils.getScenarioElementAs("deliveries", scenario);
                         final Network subNetwork = HAGRIDUtils.getScenarioElementAs("parcelServiceNetwork", scenario);
                         final CarrierVehicleTypes vehicleTypes = HAGRIDUtils.getScenarioElementAs("carrierVehicleTypes",
                                         scenario);
@@ -132,7 +135,8 @@ public class CarrierGenerator implements Runnable {
                         LOGGER.info("Carrier generation completed.");
                         
 
-                        new CarrierPlanWriter(carriers).write(new HannoverPaths(hagridConfig.io()).deliveryCarriersUnrouted());
+                        new CarrierPlanWriter(MicroHubPlanning.deliveryInputs(scenario, carriers, false))
+                                        .write(new HannoverPaths(hagridConfig.io()).deliveryCarriersUnrouted());
                         LOGGER.info("Written: {}", new HannoverPaths(hagridConfig.io()).deliveryCarriersUnrouted());
 
                         new CarrierVehicleTypeWriter(vehicleTypes).write(new HannoverPaths(hagridConfig.io()).vehicleTypesOutput());
@@ -153,6 +157,11 @@ public class CarrierGenerator implements Runnable {
          *
          * @return A map containing the delivery rates for each provider.
          */
+        Map<String, Double> dailyRates() {
+                return adjustDeliveryRatesConsideringB2B(initializeDeliveryRate(),
+                                HAGRIDUtils.getScenarioElementAs("deliveries", scenario));
+        }
+
         private Map<String, Double> initializeDeliveryRate() {
                 final Map<String, Double> deliveryRate = new HashMap<>();
 
@@ -184,8 +193,7 @@ public class CarrierGenerator implements Runnable {
                         final Network subNetwork, CarrierVehicleTypes vehicleTypes, Map<Id<Hub>, Hub> hubList,
                         int mergeThreshold, int maxServiceSize) {
                 final Carriers carriers = new Carriers();
-                Map<String, Double> adjustedDeliveryRates = adjustDeliveryRatesConsideringB2B(initializeDeliveryRate(),
-                                deliveries);
+                Map<String, Double> adjustedDeliveryRates = dailyRates();
 
                 deliveries.entrySet().stream().map(entry -> {
                         final String carrierID = entry.getKey();
@@ -209,7 +217,9 @@ public class CarrierGenerator implements Runnable {
                         return carrier;
                 }).forEach(carriers::addCarrier);
 
-                logAndValidateInsufficientCarrier(carriers, mergeThreshold, maxServiceSize);
+                if (!carriers.getCarriers().isEmpty()) {
+                        logAndValidateInsufficientCarrier(carriers, mergeThreshold, maxServiceSize);
+                }
                 if (hagridConfig.isWhiteLabel()) {
                         // Reserve pooled depot capacity for the final routes, after small carriers have moved.
                         carriers.getCarriers().values().forEach(carrier -> addCarrierVehiclesToCarrier(carrier, hubList));
@@ -430,10 +440,10 @@ public class CarrierGenerator implements Runnable {
                                 .map(Carrier::getId)
                                 .collect(Collectors.toList());
 
-                if (!insufficientServiceCarrierIds.isEmpty() && !hagridConfig.isWhiteLabel()) {
-                        throw new RuntimeException("There are carriers with parcel demand below mergeThreshold ("
-                                        + mergeThreshold + "). IDs: "
-                                        + insufficientServiceCarrierIds);
+                // A merge threshold is a preference. A small remainder still needs its own van.
+                if (!insufficientServiceCarrierIds.isEmpty()) {
+                        LOGGER.info("Retaining {} carriers below {} parcels without a compatible target",
+                                        insufficientServiceCarrierIds.size(), mergeThreshold);
                 }
 
                 int remainingSize = carriers.getCarriers().size();
@@ -470,17 +480,17 @@ public class CarrierGenerator implements Runnable {
                                 .mapToLong(CarrierService::getCapacityDemand)
                                 .sum();
 
-                // Tag providers from carrier IDs
-                Map<String, List<Carrier>> carriersByProvider = carrierMap.values().stream()
+                // Only vans have been created here. Keep depots fixed once a source has been assigned.
+                record MergeGroup(String provider, Object hub) {}
+                var carriersByProvider = carrierMap.values().stream()
                                 .peek(c -> c.getAttributes().putAttribute("provider", extractProviderFromId(c.getId())))
                                 .collect(Collectors.groupingBy(
-                                                c -> c.getAttributes().getAttribute("provider").toString()));
+                                                c -> new MergeGroup(c.getAttributes().getAttribute("provider").toString(),
+                                                                c.getAttributes().getAttribute("hubId"))));
 
                 List<Id<Carrier>> carriersToRemove = new ArrayList<>();
 
-                for (Map.Entry<String, List<Carrier>> entry : carriersByProvider.entrySet()) {
-                        String provider = entry.getKey();
-                        List<Carrier> carriers = entry.getValue();
+                for (List<Carrier> carriers : carriersByProvider.values()) {
                         // Use fixed carrier merge threshold (scenario-independent)
                         final int minCap = hagridConfig.getCarrierMergeThreshold();
 
@@ -856,15 +866,9 @@ public class CarrierGenerator implements Runnable {
 
                 int totalServices = 0;
                 int correctionFactor = 0;
-                double totalWeightForCarrier = 0.0;
                 List<CarrierService> createdServices = new ArrayList<>();
 
-                // Determine the standard deviation (sigma) for daily bias by provider
-                double sigmaPercent = "dhl".equals(provider) ? 2.5 : 5.0;
-
-                // Sample a daily bias around zero (in percentage points)
-                double dailyBias = random.nextGaussian() * sigmaPercent; // DHL: ±2.5%, others: ±5%
-                carrier.getAttributes().putAttribute("dailyDeliveryBias", dailyBias);
+                double dailyBias = dailyBias(carrier, provider);
 
                 // Iterate through each delivery associated with the carrier
                 for (final Delivery carrierDelivery : carrierDeliveries) {
@@ -882,47 +886,13 @@ public class CarrierGenerator implements Runnable {
                         final int amount = carrierDelivery.getAmount();
                         // Use minimum vehicle capacity for splitting to ensure each segment fits
                         final int minVehicleCap = hagridConfig.getMinVehicleCapacity(provider);
-                        final int numberOfServices = (int) Math.ceil((double) amount / minVehicleCap);
-                        final int cap = minVehicleCap;
-                        final List<Double> weights = new ArrayList<>(carrierDelivery.getIndividualWeights());
-
-                        // Calculate the total weight of parcels for the carrier
-                        totalWeightForCarrier += weights.stream().mapToDouble(Double::doubleValue).sum();
-                        LOGGER.debug("Processing carrier delivery: " + carrierDelivery);
-                        LOGGER.debug("Initial weights: " + weights);
-
-                        // Find the nearest link in the sub-network for the delivery location
-                        final Id<Link> linkId = NetworkUtils
-                                        .getNearestLinkExactly(subNetwork, carrierDelivery.getCoordinate())
-                                        .getId();
-
-                        // Create and add services for the carrier delivery
-                        for (int j = 0; j < numberOfServices - 1; j++) {
-                                List<Double> serviceWeights = new ArrayList<>(weights.subList(0, cap));
-                                LOGGER.debug("Service " + totalServices + ": Weights for this service: "
-                                                + serviceWeights);
-                                weights.subList(0, cap).clear();
-                                LOGGER.debug("Remaining weights after clearing: " + weights);
-                                CarrierService service = addAndGetCarrierService(carrier, linkId, effectiveRate, cap,
-                                                carrierDelivery,
-                                                totalServices++, serviceWeights);
-                                createdServices.add(service);
-                                correctionFactor++; // Increment correction factor for each split
-                                LOGGER.debug("Incremented correction factor. New value: {}", correctionFactor);
-                        }
-
-                        // Handle the last segment which might be smaller than the cap
-                        final int remainingCapacity = amount - ((numberOfServices - 1) * cap);
-                        if (remainingCapacity > 0) {
-                                List<Double> serviceWeights = new ArrayList<>(weights.subList(0, remainingCapacity));
-                                LOGGER.debug("Service " + totalServices + ": Weights for this service: "
-                                                + serviceWeights);
-                                CarrierService service = addAndGetCarrierService(carrier, linkId, effectiveRate,
-                                                remainingCapacity, carrierDelivery,
-                                                totalServices++, serviceWeights);
-                                createdServices.add(service);
-                        } else {
-                                LOGGER.warn("Remaining capacity is zero for delivery: " + carrierDelivery);
+                        final Id<Link> linkId = NetworkUtils.getNearestLinkExactly(
+                                        subNetwork, carrierDelivery.getCoordinate()).getId();
+                        for (int first = 0; first < amount; first += minVehicleCap) {
+                                int size = Math.min(amount - first, minVehicleCap);
+                                createdServices.add(addAndGetCarrierService(carrier, linkId, effectiveRate, size,
+                                                carrierDelivery, totalServices++, first));
+                                if (first > 0) correctionFactor++;
                         }
                 }
 
@@ -933,37 +903,40 @@ public class CarrierGenerator implements Runnable {
                 final HAGRIDSummary summary = (HAGRIDSummary) HAGRIDUtils.getScenarioElementAs("summary", scenario);
                 summary.setCorrectionFactor(summary.getCorrectionFactor() + correctionFactor);
 
-                LOGGER.debug("Total weight for carrier {}: {}", carrier.getId(), totalWeightForCarrier);
         }
 
-        /**
-         * Adds a single service to a carrier and determines missed parcels based on the
-         * delivery rate.
-         *
-         * This method creates and adds a service to a given carrier, setting various
-         * attributes
-         * and determining missed parcels if the delivery rate is less than 100%. The
-         * service
-         * duration, start time window, and other attributes are configured based on the
-         * provided
-         * parameters and the carrier's delivery information.
-         *
-         * @param carrier         The carrier to which the service is to be added.
-         * @param linkId          The link ID where the service is located.
-         * @param rate            The delivery rate for the service.
-         * @param capacityDemand  The capacity demand of the service.
-         * @param carrierDelivery The delivery information.
-         * @param serviceNumber   The service number for unique identification.
-         * @param weights         The weights of the parcels for this service.
-         * @return The created CarrierService.
-         * @throws ServiceCreationException if the service could not be created.
-         */
-        @SuppressWarnings({ "deprecation" })
+        private double dailyBias(Carrier carrier, String provider) {
+                Random draw = random;
+                Long seed = hagridConfig.comparisonSeed();
+                if (seed != null) {
+                        draw = new Random(Delivery.Parcel.seed(seed,
+                                        hagridConfig.getSimulationDate() + "/" + provider, "dailyBias"));
+                }
+                double bias = draw.nextGaussian() * ("dhl".equals(provider) ? 2.5 : 5.0);
+                carrier.getAttributes().putAttribute("dailyDeliveryBias", bias);
+                return bias;
+        }
+
+        void addBikeStops(Carrier carrier, List<AllocationPlan.BikeStop> stops, Map<String, Double> rates) {
+                String provider = (String) carrier.getAttributes().getAttribute("provider");
+                double rate = Math.clamp(rates.get(provider) + dailyBias(carrier, provider), 0.0, 98.0);
+                int number = 0;
+                for (var stop : stops) {
+                        var delivery = stop.delivery();
+                        try {
+                                addAndGetCarrierService(carrier, stop.customerLink(),
+                                                delivery.getParcelType() == ParcelType.B2B ? 99.0 : rate,
+                                                delivery.getAmount(), delivery, number++, 0);
+                        } catch (ServiceCreationException e) {
+                                throw new IllegalStateException("Cannot create bike service " + delivery.getId(), e);
+                        }
+                }
+                summarizeFinalDemand(carrier);
+        }
+
         private CarrierService addAndGetCarrierService(final Carrier carrier, final Id<Link> linkId, final double rate,
                         final int capacityDemand, final Delivery carrierDelivery,
-                        final int serviceNumber, final List<Double> weights) throws ServiceCreationException {
-
-                List<Double> weightsCopy = null;
+                        final int serviceNumber, final int first) throws ServiceCreationException {
                 try {
                         final double serviceDuration = Math.min(
                                         (hagridConfig.getDurationPerParcel() * 60) * capacityDemand,
@@ -989,60 +962,38 @@ public class CarrierGenerator implements Runnable {
                         service.getAttributes().putAttribute("type", carrierDelivery.getParcelType());
                         service.getAttributes().putAttribute("carrierMode", carrierDelivery.getDeliveryMode());
                         service.getAttributes().putAttribute("postalcode", carrierDelivery.getPostalCode());
-                        // Handle case where weights is null
-                        if (weights == null) {
-                                throw new IllegalArgumentException("Weights list is null");
+                        int endIndex = first + capacityDemand;
+                        var weights = carrierDelivery.getIndividualWeights().subList(first, endIndex);
+                        service.getAttributes().putAttribute("weights", weights.stream()
+                                        .map(String::valueOf).collect(Collectors.joining(";")));
+                        List<Delivery.Parcel> parcels = null;
+                        if (hagridConfig.comparisonSeed() != null || hagridConfig.cargoBike().enabled()) {
+                                parcels = carrierDelivery.getParcels().subList(first, endIndex);
+                                boolean business = carrierDelivery.getParcelType() == ParcelType.B2B;
+                                service.getAttributes().putAttribute("b2b", business ? capacityDemand : 0);
+                                service.getAttributes().putAttribute("b2c", business ? 0 : capacityDemand);
+                                service.getAttributes().putAttribute("parcelIds", JSON.writeValueAsString(
+                                                parcels.stream().map(Delivery.Parcel::id).toList()));
                         }
-
-                        // Create a copy of the weights list to avoid ConcurrentModificationException
-                        weightsCopy = new ArrayList<>(weights);
-
-                        // Convert the list of Doubles to a single String
-                        String weightsString = weightsCopy.stream()
-                                        .map(String::valueOf)
-                                        .collect(Collectors.joining(";"));
-
-                        service.getAttributes().putAttribute("weights", weightsString);
-
-                        if (rate < 100.0) {
-                                determineMissedParcels(service, rate);
-                        }
-
-                        CarriersUtils.addSkill(service, "conventional");
+                        if (rate < 100.0) determineMissedParcels(service, rate, parcels);
+                        CarriersUtils.addSkill(service, "cargobike".equals(CarriersUtils.getCarrierMode(carrier))
+                                        ? "cargoBike" : "conventional");
                         CarriersUtils.addService(carrier, service);
-
                         return service;
-
-                } catch (IllegalArgumentException e) {
-                        // Log all necessary information for debugging
-                        String weightsStr = (weightsCopy != null) ? weightsCopy.toString()
-                                        : ((weights != null) ? weights.toString() : "null");
-                        LOGGER.error("Failed to add service. Carrier: " + carrier.getId() +
-                                        ", LinkId: " + linkId + ", Rate: " + rate +
-                                        ", CapacityDemand: " + capacityDemand +
-                                        ", CarrierDelivery: " + carrierDelivery +
-                                        ", ServiceNumber: " + serviceNumber +
-                                        ", Weights: " + weightsStr, e);
-                        throw new ServiceCreationException("Failed to add service due to illegal argument.", e);
-                } catch (ConcurrentModificationException e) {
-                        // Log and handle concurrent modification
-                        String weightsStr = (weightsCopy != null) ? weightsCopy.toString()
-                                        : ((weights != null) ? weights.toString() : "null");
-                        LOGGER.error("Concurrent modification detected. Carrier: " + carrier.getId() +
-                                        ", LinkId: " + linkId + ", Rate: " + rate +
-                                        ", CapacityDemand: " + capacityDemand +
-                                        ", CarrierDelivery: " + carrierDelivery +
-                                        ", ServiceNumber: " + serviceNumber +
-                                        ", Weights: " + weightsStr, e);
-                        throw new ServiceCreationException("Concurrent modification detected while adding service.", e);
+                } catch (IllegalArgumentException | com.fasterxml.jackson.core.JsonProcessingException e) {
+                        throw new ServiceCreationException("Cannot create service " + serviceNumber
+                                        + " for " + carrier.getId() + " at " + linkId, e);
                 }
         }
 
         /** Store positions in the service's ordered weights before any carrier or stop merges. */
-        private void determineMissedParcels(CarrierService service, double rate) {
+        private void determineMissedParcels(CarrierService service, double rate, List<Delivery.Parcel> parcels) {
+                Long seed = hagridConfig.comparisonSeed();
                 var indices = new StringJoiner(";");
                 for (int i = 0; i < service.getCapacityDemand(); i++) {
-                        if (random.nextDouble() * 100 > rate) {
+                        double draw = seed == null ? random.nextDouble()
+                                        : new java.util.SplittableRandom(parcels.get(i).seed(seed, "attempt")).nextDouble();
+                        if (draw * 100 > rate) {
                                 indices.add(Integer.toString(i));
                         }
                 }
@@ -1149,7 +1100,9 @@ public class CarrierGenerator implements Runnable {
          * @param hubList A map of hub IDs to Hub objects.
          * @return The closest Hub with sufficient capacity.
          */
-        private static Hub getClosestHub(Carrier carrier, Map<Id<Hub>, Hub> hubList) {
+        private Hub getClosestHub(Carrier carrier, Map<Id<Hub>, Hub> hubList) {
+                Map<String, Integer> reserved = scenario.getScenarioElement("microHubAllocation") instanceof AllocationPlan plan
+                                ? plan.bikeParcelsBySource() : Map.of();
 
                 // Create a GeometryFactory for point creation
                 GeometryFactory geometryFactory = new GeometryFactory();
@@ -1172,7 +1125,8 @@ public class CarrierGenerator implements Runnable {
                                                                         serviceCoord.getY()));
                                         return hubList.values().stream()
                                                         .filter(hub -> hub.serves(provider)
-                                                                        && hub.hasCapacity(numberOfParcels))
+                                                                        && hub.hasCapacity(Math.addExact(numberOfParcels,
+                                                                reserved.getOrDefault(hub.getId().toString(), 0))))
                                                         .map(hub -> new Object[] { hub, servicePoint, hub.getCoord() });
                                 })
                                 .min(Comparator.comparingDouble(hubServiceCoord -> NetworkUtils.getEuclideanDistance(
@@ -1206,7 +1160,16 @@ public class CarrierGenerator implements Runnable {
 
                 LOGGER.info("Validating carrier services...");
 
-                final HAGRIDSummary summary = (HAGRIDSummary) HAGRIDUtils.getScenarioElementAs("summary", scenario);
+                HAGRIDSummary summary = HAGRIDUtils.getScenarioElementAs("summary", scenario);
+                if (scenario.getScenarioElement("microHubAllocation") instanceof AllocationPlan plan) {
+                        // This pass validates only the final van portion. The full balance follows supply.
+                        var business = deliveries.values().stream().flatMap(List::stream)
+                                        .filter(d -> d.getParcelType() == ParcelType.B2B).toList();
+                        summary = HAGRIDSummary.builder().correctionFactor(summary.getCorrectionFactor())
+                                        .totalDeliveries(deliveries.values().stream().mapToInt(List::size).sum())
+                                        .totalParcels(plan.vanCount()).totalB2BDeliveries(business.size())
+                                        .totalB2BParcels(business.stream().mapToInt(Delivery::getAmount).sum()).build();
+                }
                 final Map<String, Double> deliveryRates = initializeDeliveryRate(); // Initialize delivery rates
 
                 final int totalServices = carriers.getCarriers().values().stream()

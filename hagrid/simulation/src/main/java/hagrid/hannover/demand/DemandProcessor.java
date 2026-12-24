@@ -55,6 +55,18 @@ import elki.utilities.random.RandomFactory;
  */
 // @Singleton
 public class DemandProcessor implements Runnable {
+  static final String MUNICIPALITY = "hagrid.municipality";
+
+  /** Apply both of the existing regional checks to each municipality used by an active chain. */
+  static void markMunicipalities(
+      Collection<SimpleFeature> stops, Collection<SimpleFeature> boundaries, Set<String> names) {
+    for (String name : names) {
+      Region region = Region.valueOf(name.toUpperCase(Locale.ROOT));
+      for (var stop : RegionFilter.filterFeaturesByRegions(stops, boundaries, Set.of(region))) {
+        stop.getUserData().put(MUNICIPALITY, name);
+      }
+    }
+  }
 
     private static final Logger LOGGER = LogManager.getLogger(DemandProcessor.class);
 
@@ -77,6 +89,13 @@ public class DemandProcessor implements Runnable {
             Collection<SimpleFeature> filteredFreightFeatures = RegionFilter.filterFeaturesByRegions(freightFeatures,
                     hanoverGeoData,
                     Region.fromNames(hagridConfig.getFilterRegions()));
+
+            if (hagridConfig.cargoBike().enabled()) {
+              var municipalities = hagridConfig.cargoBike().rules().stream()
+                  .flatMap(rule -> rule.municipalities().stream())
+                  .collect(Collectors.toSet());
+              markMunicipalities(filteredFreightFeatures, hanoverGeoData, municipalities);
+            }
 
             // Process the freight demand data
             Map<String, List<SimpleFeature>> carrierDemand = sortCarrierDemandSameSizeKMeans(filteredFreightFeatures);
@@ -416,10 +435,12 @@ public class DemandProcessor implements Runnable {
         Relation<NumberVector> relation = database.getRelation(TypeUtil.NUMBER_VECTOR_FIELD);
         DBIDRange ids = (DBIDRange) relation.getDBIDs();
 
-        // Deterministic seed: combine runId (if available) and carrierId to keep stability across runs
-        long seedBase = 0L;
-        try { seedBase = (hagridConfig.getRunId() != null ? hagridConfig.getRunId().hashCode() : 0); } catch (Exception ignored) {}
-        long seed = Objects.hash(seedBase, carrierId, toSplit);
+        Long comparison = hagridConfig.comparisonSeed();
+        long seedBase = hagridConfig.getRunId() == null ? 0L : hagridConfig.getRunId().hashCode();
+        long seed =
+            comparison == null
+                ? Objects.hash(seedBase, carrierId, toSplit)
+                : Objects.hash(comparison, hagridConfig.getSimulationDate(), carrierId, toSplit);
         RandomFactory seededFactory = RandomFactory.get(seed);
         LOGGER.debug("KMeans deterministic seed for carrier {} -> {}", carrierId, seed);
 

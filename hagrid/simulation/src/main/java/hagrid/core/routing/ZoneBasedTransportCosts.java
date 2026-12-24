@@ -123,7 +123,6 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 			this.type = vehicle.getType();
 		}
 
-		// TODO: Anpassen mit Mode
 		private org.matsim.vehicles.VehicleType makeType(String typeId, double maxVelocity) {
 			org.matsim.vehicles.VehicleType vehicleTypeImpl = VehicleUtils
 					.createVehicleType(Id.create(typeId, VehicleType.class));
@@ -431,6 +430,7 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		private boolean isFIFO = false;
 
 		private final String defaultTypeId = UUID.randomUUID().toString();
+		private final Map<String, String> vehicleModes = new HashMap<>();
 
 		/**
 		 * Creates the builder requiring {@link Network} and a collection of
@@ -447,10 +447,16 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 
 		private void retrieveTypeSpecificCosts(Collection<VehicleType> vehicleTypes) {
 			for (VehicleType type : vehicleTypes) {
+				if (type.hasNetworkMode()) {
+					vehicleModes.put(type.getId().toString(), type.getNetworkMode());
+				}
 				typeSpecificCosts.put(type.getId().toString(), new VehicleTypeVarCosts(
 						type.getCostInformation().getCostsPerMeter(), type.getCostInformation().getCostsPerSecond()));
 			}
 			typeSpecificCosts.put(defaultTypeId, new VehicleTypeVarCosts(1., 0.));
+			if (!vehicleModes.isEmpty() && vehicleModes.values().stream().distinct().count() == 1) {
+				vehicleModes.put(defaultTypeId, vehicleModes.values().iterator().next());
+			}
 		}
 
 		/**
@@ -636,6 +642,7 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 	private final String defaultTypeId;
 
 	private final Vehicle defaultVehicle;
+	private final Map<String, String> vehicleModes;
 	private final LongAdder searches = new LongAdder();
 
 	private final ArrayBlockingQueue<LeastCostPathCalculator> routers;
@@ -671,6 +678,7 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		this.roadPricingCalc = builder.roadPricingCalculator;
 		this.timeSliceWidth = builder.timeSliceWidth;
 		this.defaultTypeId = builder.defaultTypeId;
+		this.vehicleModes = Map.copyOf(builder.vehicleModes);
 		this.defaultVehicle = getDefaultVehicle(Location.newInstance("default"));
 		this.routerPoolSize = builder.routerPoolSize;
 		this.routers = new ArrayBlockingQueue<>(routerPoolSize);
@@ -781,7 +789,14 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 
 	private org.matsim.vehicles.Vehicle getMatsimVehicle(Vehicle vehicle) {
 		String key = vehicle.getId() + "|" + vehicle.getType().getTypeId();
-		return matsimVehicles.computeIfAbsent(key, k -> new MatsimVehicleWrapper(vehicle));
+		return matsimVehicles.computeIfAbsent(key, k -> {
+			var wrapper = new MatsimVehicleWrapper(vehicle);
+			String mode = vehicleModes.get(vehicle.getType().getTypeId());
+			if (mode != null) {
+				wrapper.getType().setNetworkMode(mode);
+			}
+			return wrapper;
+		});
 	}
 
 	private Id<Link> getLinkId(String id) {

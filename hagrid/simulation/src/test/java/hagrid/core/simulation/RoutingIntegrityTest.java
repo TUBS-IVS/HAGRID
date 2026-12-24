@@ -136,6 +136,28 @@ class RoutingIntegrityTest {
   }
 
   @ParameterizedTest
+  @ValueSource(ints = {399, 400})
+  void cargoBikeLimitIncludesTheReturnToTheHub(int limit) {
+    var c = carrier(2, 60, 0, 5000);
+    c.getCarrierCapabilities().setFleetSize(CarrierCapabilities.FleetSize.FINITE);
+    van.setNetworkMode("cargobike");
+    CarriersUtils.setCarrierMode(c, "cargobike");
+    network.getLinks().values().forEach(link -> link.setAllowedModes(Set.of("cargobike")));
+    c.getAttributes().putAttribute("maxTourM", (double) limit);
+    if (limit == 400) {
+      plan(c, ThreadingType.FIXED_THREAD_POOL);
+      assertTrue(RoutingSolutions.coversAllJobs(c, c.getSelectedPlan()));
+      c.getAttributes().putAttribute("maxTourM", 399.0);
+      assertFalse(RoutingSolutions.rerouteIfComplete(c, c.getSelectedPlan(), costs(times)));
+    } else {
+      assertThrows(IllegalStateException.class, () -> plan(c, ThreadingType.FIXED_THREAD_POOL));
+      // The assignment must fail in jsprit, even before checking the routed MATSim legs.
+      assertEquals(1, c.getAttributes().getAttribute("unassignedJobs"));
+      assertNull(c.getSelectedPlan());
+    }
+  }
+
+  @ParameterizedTest
   @EnumSource(ThreadingType.class)
   void rejectsUnassignedCarrier(ThreadingType mode) {
     var c = carrier(11, 10, 0, 5000);

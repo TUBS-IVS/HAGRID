@@ -1,6 +1,8 @@
 package hagrid.core.simulation;
 
 import hagrid.core.routing.HAGRIDRouterUtils;
+import hagrid.core.routing.ModeNetworks;
+import hagrid.core.routing.PlanningTransportCosts;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.geotools.api.feature.simple.SimpleFeature;
@@ -14,15 +16,12 @@ import org.locationtech.jts.index.strtree.STRtree;
 import org.matsim.api.core.v01.Coord;
 import org.matsim.api.core.v01.Scenario;
 import org.matsim.api.core.v01.network.Link;
-import org.matsim.api.core.v01.network.Network;
 import org.matsim.core.config.Config;
 import org.matsim.core.config.ConfigUtils;
 import org.matsim.core.config.groups.ScoringConfigGroup.ModeParams;
-import org.matsim.core.network.io.MatsimNetworkReader;
 import org.matsim.core.scenario.ScenarioUtils;
 import org.matsim.freight.carriers.*;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -85,12 +84,11 @@ public class HAGRIDScenarioBuilder {
     LOGGER.info("Scenario network contains {} links and {} nodes", scenario.getNetwork().getLinks().size(),
         scenario.getNetwork().getNodes().size());
 
-        LOGGER.info("[7/8] Loading carriers and routing networks");
-        CarriersUtils.loadCarriersAccordingToFreightConfig(scenario);
-        attachRoutingNetworks(scenario, simConfig.getBikeNetworkPath());
-
-        LOGGER.info("[8/8] Assigning freight zones to network links");
+        LOGGER.info("[7/8] Assigning freight zones to road links");
         assignZones(scenario, zoneFeatures);
+        LOGGER.info("[8/8] Loading carriers and routing networks");
+        CarriersUtils.loadCarriersAccordingToFreightConfig(scenario);
+        attachRoutingNetworks(scenario, simConfig::getBikeNetworkPath);
         logFreightInfos(scenario);
 
     Duration totalDuration = Duration.between(buildStart, Instant.now());
@@ -100,19 +98,28 @@ public class HAGRIDScenarioBuilder {
     }
 
     static void attachRoutingNetworks(Scenario scenario, Path bikePath) {
-        // The configured car network already includes the scenario's change events and zone tags.
-        scenario.addScenarioElement("carNetwork", scenario.getNetwork());
-        boolean needsBikes = CarriersUtils.getCarriers(scenario).getCarriers().values().stream()
+        attachRoutingNetworks(scenario, () -> bikePath);
+    }
+
+    private static void attachRoutingNetworks(Scenario scenario, java.util.function.Supplier<Path> bikePath) {
+        var carriers = CarriersUtils.getCarriers(scenario).getCarriers().values();
+        boolean needsBikes = carriers.stream()
                 .map(CarriersUtils::getCarrierMode)
-                .anyMatch(mode -> mode.contains("cargobike"));
-        if (!needsBikes) return;
-        if (!Files.isRegularFile(bikePath)) {
-            throw new IllegalStateException("Missing bike network for cargo bike carriers: " + bikePath);
+                .anyMatch(ModeNetworks.CARGO_BIKE::equals);
+        var networks = ModeNetworks.planning(
+                scenario, scenario.getNetwork(), scenario.getNetwork(),
+        needsBikes ? bikePath.get() : null, PlanningTransportCosts::create);
+        scenario.addScenarioElement("carNetwork", networks.forMode("car").network());
+        if (needsBikes) {
+            scenario.addScenarioElement(
+                    "bikeNetwork", networks.forMode(ModeNetworks.CARGO_BIKE).network());
         }
-        Network bikeNet = org.matsim.core.network.NetworkUtils.createNetwork(scenario.getConfig().network());
-        new MatsimNetworkReader(bikeNet).readFile(bikePath.toAbsolutePath().toString());
-        scenario.addScenarioElement("bikeNetwork", bikeNet);
-        LOGGER.info("Loaded cargo bike network with {} links", bikeNet.getLinks().size());
+        for (var carrier : carriers) {
+            if (carrier.getSelectedPlan() != null
+                    || !carrier.getCarrierCapabilities().getCarrierVehicles().isEmpty()) {
+                networks.forMode(CarriersUtils.getCarrierMode(carrier)).validate(carrier);
+            }
+        }
     }
 
     /**

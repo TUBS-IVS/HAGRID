@@ -71,6 +71,7 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
         double timeCosts = 0.0;
         /** Activity/service handling time costs. */
         double activityCosts = 0.0;
+        double handlingCosts = 0.0;
         /** Penalty for exceeding maximum work duration. */
         double overtimeCosts = 0.0;
         /** Penalty for missed time windows. */
@@ -85,13 +86,13 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
         /** Sum of all real monetary cost components. */
         public double getTotalCosts() {
             return fixCosts + distanceCosts + timeCosts + activityCosts
-                    + overtimeCosts + timeWindowPenaltyCosts;
+                    + overtimeCosts + timeWindowPenaltyCosts + handlingCosts;
         }
     }
 
     /**
      * Scoring component that writes the tracked cost breakdown to carrier attributes.
-     * Does not contribute to the MATSim score itself (returns 0).
+     * Only the per-parcel microhub charge has no other scoring component.
      */
     static class CostAttributeWriter implements SumScoringFunction.BasicScoring {
         private final Carrier carrier;
@@ -104,6 +105,10 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
 
         @Override
         public void finish() {
+            if (MicroHubTiming.isFeeder(carrier)) {
+                tracker.handlingCosts = MicroHubTiming.handlingCost(carrier);
+                carrier.getAttributes().putAttribute("costHandling", tracker.handlingCosts);
+            }
             carrier.getAttributes().putAttribute("costTotal", tracker.getTotalCosts());
             carrier.getAttributes().putAttribute("costFix", tracker.fixCosts);
             carrier.getAttributes().putAttribute("costDistance", tracker.distanceCosts);
@@ -126,7 +131,7 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
 
         @Override
         public double getScore() {
-            return 0.0; // does not contribute to the MATSim utility score
+            return -tracker.handlingCosts;
         }
     }
 

@@ -265,11 +265,14 @@ class CarrierVehicleReRouterUTurnTest {
         List<ConstraintManager> seen = new CopyOnWriteArrayList<>();
         r.constraintManagerObserver = seen::add;
 
-        CarrierPlan plan = new CarrierPlan(carrier, new ArrayList<>());
+        CarrierPlan plan = new CarrierPlan(new ArrayList<>());
+        carrier.addPlan(plan);
         GenericPlanStrategyModule<CarrierPlan> module = r.createModule();
-        module.prepareReplanning(() -> 25);
-        module.handlePlan(plan);
-        module.finishReplanning();
+        try (r) {
+            module.prepareReplanning(() -> 25);
+            module.handlePlan(plan);
+            module.finishReplanning();
+        }
 
         assertThat(seen).hasSize(1);
         List<UTurnSoftConstraint> u = uTurnConstraints(seen.get(0));

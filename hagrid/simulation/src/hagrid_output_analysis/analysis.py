@@ -62,6 +62,8 @@ def vehicle_stats(
     service_events: dict[str, list[str]],
     link_length: dict[str, float],
     link_raumtyp: dict[str, int],
+    *,
+    fleet=None,
 ) -> pd.DataFrame:
     """Compute distance and area-type statistics per vehicle.
 
@@ -78,7 +80,7 @@ def vehicle_stats(
         if not ser:
             continue
 
-        vclass = classify_vehicle(veh)
+        vclass = classify_vehicle(veh, fleet)
 
         tour_km = 0.0
         first_service_dist: float | None = None

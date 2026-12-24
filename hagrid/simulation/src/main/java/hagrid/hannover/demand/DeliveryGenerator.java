@@ -45,10 +45,10 @@ public class DeliveryGenerator implements Runnable {
         @Override
                 public void run() {
                         try {
-                                // Set deterministic random seed based on runId for full reproducibility
-                                String runId = hagridConfig.getRunId();
-                                long seed = (runId != null) ? runId.hashCode() : 42L;
-                                WeightGenerator.setGlobalRandomSeed(seed); // Also seed the weight generator
+                                if (hagridConfig.comparisonSeed() == null) {
+                                  String runId = hagridConfig.getRunId();
+                                  WeightGenerator.setGlobalRandomSeed(runId == null ? 42L : runId.hashCode());
+                                }
 
                                 LOGGER.info("Generating parcels from sorted carrier demand...");
                                 Map<String, List<SimpleFeature>> carrierDemand = Optional.ofNullable(
@@ -183,26 +183,77 @@ public class DeliveryGenerator implements Runnable {
                 return expected;
         }
 
-        Map<String, ArrayList<Delivery>> convertDemandFromShapeToParcels(
-                        Map<String, List<SimpleFeature>> carrierDemand) {
-                Map<String, ArrayList<Delivery>> result = new HashMap<>();
-                for (var entry : carrierDemand.entrySet()) {
-                        String provider = entry.getKey().split("_")[0];
-                        var deliveries = new ArrayList<Delivery>();
-                        for (var feature : entry.getValue()) {
-                                var counts = ParcelCounts.read(feature, provider, hagridConfig.whiteLabel());
-                                DeliveryMode mode = deliveryModeOf(feature.getAttribute("stop_type"));
-                                if (counts.b2b() > 0) {
-                                        deliveries.add(createDelivery(feature, provider, mode, ParcelType.B2B, counts.b2b()));
-                                }
-                                if (counts.b2c() > 0) {
-                                        deliveries.add(createDelivery(feature, provider, mode, ParcelType.B2C, counts.b2c()));
-                                }
-                        }
-                        result.put(entry.getKey(), deliveries);
-                }
-                return result;
+  Map<String, ArrayList<Delivery>> convertDemandFromShapeToParcels(
+      Map<String, List<SimpleFeature>> carrierDemand) {
+    Map<String, ArrayList<Delivery>> result = new HashMap<>();
+    var pooled = hagridConfig.whiteLabel().providers().stream().sorted().toList();
+    for (var entry : carrierDemand.entrySet()) {
+      String operator = entry.getKey().split("_")[0];
+      var providers = operator.equals("wl") ? pooled : List.of(operator);
+      var deliveries = new ArrayList<Delivery>();
+      for (var feature : entry.getValue()) {
+        Object rawId = feature.getAttribute("id");
+        if (rawId == null || rawId.toString().isBlank()) {
+          throw new IllegalArgumentException("Missing stop id at " + feature.getID());
         }
+        String id = rawId.toString();
+        var counts = new ArrayList<ParcelCounts>(providers.size());
+        for (String provider : providers) {
+          counts.add(ParcelCounts.source(feature, provider));
+        }
+        // Keep the legacy stream order: all B2B draws precede all B2C draws at this stop.
+        for (var segment : List.of(ParcelType.B2B, ParcelType.B2C)) {
+          var parcels = new ArrayList<Delivery.Parcel>();
+          for (int i = 0; i < providers.size(); i++) {
+            var source = counts.get(i);
+            long count = segment == ParcelType.B2B ? source.b2b() : source.b2c();
+            addParcels(parcels, id, providers.get(i), segment, count);
+          }
+          if (!parcels.isEmpty()) {
+            deliveries.add(createDelivery(feature, id, operator, segment, parcels));
+          }
+        }
+      }
+      result.put(entry.getKey(), deliveries);
+    }
+    return result;
+  }
+
+  private void addParcels(
+      List<Delivery.Parcel> parcels, String stop, String provider, ParcelType segment, long count) {
+    if (count == 0) {
+      return;
+    }
+    String prefix = hagridConfig.getSimulationDate() + "/" + stop + "/" + provider + "/" + segment + "/";
+    for (int i = 0; i < count; i++) {
+      String id = prefix + i;
+      Long seed = hagridConfig.comparisonSeed();
+      boolean business = segment == ParcelType.B2B;
+      double weight =
+          seed == null
+              ? parcelWeightGenerator.generateWeight(business)
+              : parcelWeightGenerator.generateWeight(
+                  business, new SplittableRandom(Delivery.Parcel.seed(seed, id, "weight")));
+      parcels.add(new Delivery.Parcel(id, provider, weight));
+    }
+  }
+
+  private static Delivery createDelivery(
+      SimpleFeature feature, String id, String operator, ParcelType segment, List<Delivery.Parcel> parcels) {
+    Point point = ((Point) feature.getAttribute(0)).getCentroid();
+    String type = Objects.toString(feature.getAttribute("stop_type"), "home").trim().toLowerCase(Locale.ROOT);
+    return Delivery.builder()
+        .id(id + "_" + operator + "_" + segment)
+        .coordinate(new Coord(point.getX(), point.getY()))
+        .provider(operator)
+        .parcelType(segment)
+        .postalCode((String) feature.getAttribute("postal_cod"))
+        .stopType(type)
+        .municipality((String) feature.getUserData().get(DemandProcessor.MUNICIPALITY))
+        .deliveryMode(deliveryModeOf(type))
+        .build()
+        .withParcels(parcels);
+  }
 
         /**
          * Delivery mode of a demand feature from its {@code stop_type} attribute: parcel lockers, shared boxes,
@@ -218,46 +269,6 @@ public class DeliveryGenerator implements Runnable {
                         case "locker", "shared_locker", "counter", "shop" -> DeliveryMode.PARCEL_LOCKER_EXISTING;
                         default -> DeliveryMode.HOME;
                 };
-        }
-
-        /**
-         * Creates a Delivery object from a SimpleFeature.
-         *
-         * @param feature         SimpleFeature object.
-         * @param provider        Provider name.
-         * @param deliveryMode    Delivery mode (HOME, PARCEL_LOCKER, etc.).
-         * @param parcelType      Parcel type (B2B, B2C, etc.).
-         * @param numberOfParcels Number of parcels to be delivered at this stop.
-         * @return Delivery object.
-         */
-        private Delivery createDelivery(SimpleFeature feature, String provider, Delivery.DeliveryMode mode,
-                        ParcelType parcelType, long numberOfParcels) {
-                Point point = ((Point) feature.getAttribute(0)).getCentroid();
-                Coord coord = new Coord(point.getX(), point.getY());
-
-                String deliveryPointId = String.valueOf(feature.getAttribute("id"));
-                String postalCode = (String) feature.getAttribute("postal_cod");
-
-                int amount = Math.toIntExact(numberOfParcels);
-
-                boolean isB2B = Delivery.ParcelType.B2B.equals(parcelType);
-
-                ArrayList<Double> individualWeights = new ArrayList<>();
-                for (int i = 0; i < amount; i++) {
-                        double weight = parcelWeightGenerator.generateWeight(isB2B);
-                        individualWeights.add(weight);
-                }
-
-                return Delivery.builder()
-                                .id(deliveryPointId + "_" + provider + "_" + parcelType)
-                                .coordinate(coord)
-                                .provider(provider)
-                                .amount(amount)
-                                .parcelType(parcelType)
-                                .postalCode(postalCode)
-                                .individualWeights(individualWeights)
-                                .deliveryMode(mode)
-                                .build();
         }
 
         /**
@@ -294,37 +305,21 @@ public class DeliveryGenerator implements Runnable {
          * @param hub The Hub object representing the parcel locker.
          * @return A Delivery object representing the parcel locker delivery.
          */
-        private Delivery createParcelLockerDelivery(Hub hub) {
-                // Retrieve the parcel locker demand from the configuration
-                int parcelLockerDemand = hagridConfig.getParcelLockerDemand();
-
-                // Generate new individual weights for the parcels
-                ArrayList<Double> individualWeights = new ArrayList<>();
-                for (int i = 0; i < parcelLockerDemand; i++) {
-                        double weight = parcelWeightGenerator.generateWeight(false); // Assuming parcel locker
-                                                                                     // deliveries are
-                                                                                     // not B2B
-                        individualWeights.add(weight);
-                }
-
-                return Delivery.builder() // Start building a new Delivery object using the Builder pattern
-                                .id(hub.getId().toString() + "_locker") // Set the ID of the delivery point as a string
-                                // representation of hub's ID
-                                .coordinate(hub.getCoord()) // Set the coordinates of the delivery point using the hub's
-                                                            // coordinates
-                                .provider(hagridConfig.whiteLabel().operator("dhl"))
-                                .amount(parcelLockerDemand) // Set the number of parcels as per the configuration
-                                .parcelType(Delivery.ParcelType.B2C) // Assume parcel locker deliveries are
-                                                                     // Business-to-Consumer (B2C)
-                                .postalCode(hub.getAttributes().getAttribute("plz").toString()) // Set the postal code
-                                                                                                // from hub's attributes
-                                .individualWeights(individualWeights) // Set the generated individual weights for each
-                                                                      // parcel
-                                .deliveryMode(Delivery.DeliveryMode.PARCEL_LOCKER_EXISTING) // Set the delivery mode to
-                                                                                            // existing parcel locker
-                                .build(); // Build the Delivery object
-
-        }
+  private Delivery createParcelLockerDelivery(Hub hub) {
+    String id = hub.getId() + "_locker";
+    var parcels = new ArrayList<Delivery.Parcel>();
+    addParcels(parcels, id, "dhl", ParcelType.B2C, hagridConfig.getParcelLockerDemand());
+    return Delivery.builder()
+        .id(id)
+        .coordinate(hub.getCoord())
+        .provider(hagridConfig.whiteLabel().operator("dhl"))
+        .parcelType(ParcelType.B2C)
+        .postalCode(hub.getAttributes().getAttribute("plz").toString())
+        .stopType("locker")
+        .deliveryMode(DeliveryMode.PARCEL_LOCKER_EXISTING)
+        .build()
+        .withParcels(parcels);
+  }
 
         /**
          * Finds the closest delivery key for a given hub.

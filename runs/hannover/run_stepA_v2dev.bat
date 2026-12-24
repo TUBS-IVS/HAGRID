@@ -1,5 +1,24 @@
 @echo off
-setlocal
+setlocal DisableDelayedExpansion
+set "SCENARIO_ARGS="
+if "%~1"=="" goto argsReady
+if "%~1"=="--scenario" goto scenarioFirst
+if not "%~1"=="--validate-only" goto usage
+if not "%~2"=="--scenario" goto usage
+if "%~3"=="" goto usage
+if not "%~4"=="" goto usage
+set SCENARIO_ARGS=--scenario "%~f3" --validate-only
+goto argsReady
+:scenarioFirst
+if "%~2"=="" goto usage
+if not "%~4"=="" goto usage
+if not "%~3"=="" if not "%~3"=="--validate-only" goto usage
+set SCENARIO_ARGS=--scenario "%~f2" %~3
+goto argsReady
+:usage
+echo Usage: %~nx0 [--scenario FILE [--validate-only]]
+exit /b 2
+:argsReady
 rem Step A for the DEV-PC v2 arm (160-400 step 10, then 70v2) - 26 tags, one invocation.
 rem JDK 21 is PINNED: "java" on this machine PATH is JDK 25, which HAGRID/MATSim has
 rem never been run on. JAVA_HOME points at 21.0.10; the sim-PC uses 21.0.8.
@@ -17,6 +36,8 @@ cd /d "%~dp0..\..\hagrid\simulation"
 if not exist "hagrid-output\logs\jvm" mkdir "hagrid-output\logs\jvm"
 echo ===== STEPA_V2DEV START %date% %time% =====
 "%JAVA_EXE%" -version
-"%JAVA_EXE%" %VMARGS% -cp "%JAR%" hagrid.hannover.HAGRID2MATSimPipelineRunner
-echo STEPA_EXIT=%ERRORLEVEL%
+"%JAVA_EXE%" %VMARGS% -cp "%JAR%" hagrid.hannover.HAGRID2MATSimPipelineRunner %SCENARIO_ARGS%
+set "RESULT=%ERRORLEVEL%"
+echo STEPA_EXIT=%RESULT%
 echo ===== STEPA_V2DEV_DONE %date% %time% =====
+exit /b %RESULT%

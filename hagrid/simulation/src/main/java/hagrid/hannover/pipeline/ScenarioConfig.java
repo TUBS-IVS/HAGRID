@@ -18,7 +18,10 @@
 
 package hagrid.hannover.pipeline;
 
+import hagrid.core.CargoBikeConfig;
+import hagrid.core.HagridConfig.RoutingOptions;
 import hagrid.core.WhiteLabelConfig;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -65,6 +68,34 @@ public final class ScenarioConfig {
 	private final WhiteLabelConfig whiteLabel;
 	private final List<LocalDate> dates;
 	private final String tag;
+  private final CargoBikeConfig cargoBike;
+  private final Long comparisonSeed;
+  private final RoutingOptions routing;
+  private final Experiment experiment;
+
+  record Experiment(Path file, ScenarioFile.Network network,
+      hagrid.hannover.util.SimulationBatGenerator.SimulationSettings simulation) {}
+
+  Experiment experiment() {
+    return experiment;
+  }
+
+  public CargoBikeConfig cargoBike() {
+    return cargoBike;
+  }
+
+  public Long comparisonSeed() {
+    return comparisonSeed;
+  }
+
+  public RoutingOptions routing() {
+    return routing;
+  }
+
+  public Path scenarioFile() {
+    return experiment == null ? null : experiment.file();
+  }
+
 	private final String filterRegions;
 
 	// Pipeline settings
@@ -87,6 +118,10 @@ public final class ScenarioConfig {
 				: WhiteLabelConfig.OFF;
 		this.dates = Collections.unmodifiableList(new ArrayList<>(builder.dates));
 		this.tag = builder.tag;
+    cargoBike = builder.cargoBike;
+    comparisonSeed = builder.comparisonSeed;
+    routing = builder.routing;
+    experiment = builder.experiment;
 		this.filterRegions = builder.filterRegions;
 		this.pipelineSettings = new PipelineSettings(builder);
 		this.vehicleConfig = new VehicleConfig(builder);
@@ -545,6 +580,31 @@ public final class ScenarioConfig {
 
 		private final List<LocalDate> dates = new ArrayList<>();
 		private String tag = "";
+    private CargoBikeConfig cargoBike = CargoBikeConfig.disabled();
+    private Long comparisonSeed;
+    private RoutingOptions routing = new RoutingOptions(null, null);
+    private Experiment experiment;
+
+    public Builder cargoBike(CargoBikeConfig cargoBike) {
+      this.cargoBike = Objects.requireNonNull(cargoBike);
+      return this;
+    }
+
+    public Builder comparisonSeed(long seed) {
+      comparisonSeed = seed;
+      return this;
+    }
+
+    public Builder routing(Integer threads, Long seed) {
+      routing = new RoutingOptions(threads, seed);
+      return this;
+    }
+
+    Builder experiment(Experiment experiment) {
+      this.experiment = experiment;
+      return this;
+    }
+
 		private String filterRegions = "Hannover";
 
 		// Pipeline settings

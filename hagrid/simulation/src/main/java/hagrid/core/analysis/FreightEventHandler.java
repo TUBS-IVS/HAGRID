@@ -31,7 +31,7 @@ public class FreightEventHandler implements
         "_Supply_Vehicle_", "_veh_supply_",
         "_CEP_Vehicle_", "_veh_cep_",
         "_egrocery_van_",
-        "_cargoBike_", "_cargobike_",
+        "_cargoBike_", "_cargobike_", "ct_cep_50_bike",
         "freight_"   // MATSim freight-contrib driver prefix (Hannover: freight_supply_..._veh_...)
     };
 
@@ -39,6 +39,9 @@ public class FreightEventHandler implements
 
     /** vehicle_id → ordered list of (link_id, time_seconds) */
     private final Map<String, List<LinkVisit>> vehicleTours = new LinkedHashMap<>();
+    private final Map<String, VehicleType> plannedTypes = new HashMap<>();
+    private final Set<String> feeders = new HashSet<>();
+    private final Map<String, List<LinkVisit>> unclassified = new LinkedHashMap<>();
 
     /** link_id → per-type counts */
     private final Map<String, LinkCounts> linkCountMap = new LinkedHashMap<>();
@@ -63,8 +66,14 @@ public class FreightEventHandler implements
 
         String vehicleId = event.getVehicleId().toString();
         String linkId = event.getLinkId().toString();
-        VehicleType vtype = classifyVehicle(vehicleId);
-        if (vtype == null) return;
+        VehicleType vtype = vehicleType(vehicleId);
+        if (vtype == null) {
+            if (vehicleId.startsWith("freight_")) {
+                unclassified.computeIfAbsent(vehicleId, ignored -> new ArrayList<>())
+                        .add(new LinkVisit(linkId, event.getTime()));
+            }
+            return;
+        }
 
         vehicleTours.computeIfAbsent(vehicleId, k -> new ArrayList<>())
                 .add(new LinkVisit(linkId, event.getTime()));
@@ -120,6 +129,7 @@ public class FreightEventHandler implements
     }
 
     static VehicleType classifyVehicle(String vehicle) {
+        if (vehicle.contains("ct_cep_50_bike")) return VehicleType.CARGOBIKE;
         if (vehicle.contains("_Supply_Vehicle_") || vehicle.contains("_veh_supply_")) {
             if (vehicle.contains("supply_light_van")) return VehicleType.SUPPLY_VAN;
             if (vehicle.contains("light")) return VehicleType.TRUCK_LIGHT;
@@ -133,6 +143,67 @@ public class FreightEventHandler implements
             return VehicleType.VAN;
         if (vehicle.contains("_cargoBike_") || vehicle.contains("_cargobike_"))
             return VehicleType.CARGOBIKE;
+        return null;
+    }
+
+    VehicleType vehicleType(String id) {
+        VehicleType planned = plannedTypes.get(id);
+        return planned != null ? planned : classifyVehicle(id);
+    }
+
+    long feederCount() {
+        return feeders.stream().filter(vehicleTours::containsKey).count();
+    }
+
+    boolean isFeeder(String vehicleId) {
+        return feeders.contains(vehicleId);
+    }
+
+    /** The runner reads events first. Recount only if the selected plans change a classification. */
+    void applyPlans(List<CarrierXmlParser.ParsedCarrier> carriers) {
+        boolean changed = false;
+        for (var carrier : carriers) {
+            for (var tour : carrier.tours()) {
+                String id = tour.eventVehicleId();
+                if ("microhub_feeder".equals(carrier.carrierAttributes().get("supplyStage"))) {
+                    feeders.add(id);
+                }
+                String type = carrier.vehicleTypeMap().getOrDefault(tour.vehicleId(), "");
+                VehicleType planned = plannedType(carrier, type);
+                if (planned == null) continue;
+                changed |= vehicleType(id) != planned;
+                plannedTypes.put(id, planned);
+                var visits = unclassified.remove(id);
+                if (visits != null) vehicleTours.put(id, visits);
+            }
+        }
+        if (!changed) return;
+        linkCountMap.clear();
+        vehicleTours.forEach((id, visits) -> {
+            var type = vehicleType(id);
+            for (var visit : visits) {
+                var counts = linkCountMap.computeIfAbsent(visit.linkId(), ignored -> new LinkCounts());
+                counts.increment(type);
+                counts.incrementHourly(type, visit.timeSec());
+            }
+        });
+    }
+
+    private static VehicleType plannedType(CarrierXmlParser.ParsedCarrier carrier, String type) {
+        if (carrier.isSupply()) {
+            if (type.startsWith("ct_cep_") || type.startsWith("microhub_feeder_")
+                    || type.contains("light_van")) return VehicleType.SUPPLY_VAN;
+            if (type.contains("light")) return VehicleType.TRUCK_LIGHT;
+            if (type.contains("truck") || carrier.carrierAttributes().containsKey("supplyStage")) {
+                return VehicleType.TRUCK;
+            }
+        } else {
+            if ("ct_cep_50_bike".equals(type)
+                    || "cargobike".equals(carrier.carrierAttributes().get("carrierMode"))) {
+                return VehicleType.CARGOBIKE;
+            }
+            if (type.startsWith("ct_cep_")) return VehicleType.VAN;
+        }
         return null;
     }
 

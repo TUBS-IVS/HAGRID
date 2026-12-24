@@ -10,6 +10,8 @@ canonical implementation** to avoid the previous three-way duplication.
 
 from __future__ import annotations
 
+from typing import NamedTuple
+
 from hagrid_output_analysis.config import (
     AREA_TYPE_GROUPS,
     AREA_TYPE_LABELS,
@@ -138,9 +140,25 @@ def is_in_hannover(vehicle_id: str) -> bool:
 # Vehicle classification from ID
 # ====================================================================
 
-def classify_vehicle(vehicle_id: str) -> str:
+class PlannedVehicle(NamedTuple):
+    type_id: str
+    stage: str
+    mode: str
+
+
+def classify_vehicle(vehicle_id: str, fleet: dict[str, PlannedVehicle] | None = None) -> str:
     """Return ``'van'``, ``'truck'``, ``'bike'``, or ``'unknown'``."""
     vid = str(vehicle_id)
+    if fleet and vid in fleet:
+        vehicle = fleet[vid]
+        if vehicle.stage != "delivery":
+            return "truck"
+        if vehicle.type_id == "ct_cep_50_bike" or vehicle.mode == "cargobike":
+            return "bike"
+        if vehicle.type_id.startswith("ct_cep_"):
+            return "van"
+    if "ct_cep_50_bike" in vid:
+        return "bike"
     if "_Supply_Vehicle_" in vid or "_veh_supply_" in vid:
         return "truck"
     if any(kw in vid for kw in ("_CEP_Vehicle_", "_veh_cep_", "_egrocery_van_")):
@@ -150,6 +168,8 @@ def classify_vehicle(vehicle_id: str) -> str:
     return "unknown"
 
 
-def is_supply_vehicle(vehicle_id: str) -> bool:
+def is_supply_vehicle(vehicle_id: str, fleet: dict[str, PlannedVehicle] | None = None) -> bool:
     """Check whether *vehicle_id* belongs to a supply vehicle."""
+    if fleet and vehicle_id in fleet:
+        return fleet[vehicle_id].stage != "delivery"
     return "_supply_" in str(vehicle_id).lower()

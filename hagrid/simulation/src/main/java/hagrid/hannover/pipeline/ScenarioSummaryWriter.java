@@ -80,6 +80,7 @@ public final class ScenarioSummaryWriter {
 			if (context.getPipelineStatistics() != null) {
 				appendDemandOverview(sb, context);
 				appendDemandByProvider(sb, context);
+				sb.append(microHubSummary(context.getPipelineStatistics()));
 				appendSplittingInfo(sb, context);
 				appendCarrierMerging(sb, context);
 				appendFinalCarrierStats(sb, context);
@@ -424,6 +425,19 @@ public final class ScenarioSummaryWriter {
 					ps.deliveryQuota() * 100.0, ps.avgUtilization() * 100.0));
 		}
 		sb.append(SEPARATOR);
+	}
+
+	/** Counts final deliveries once, with supply tours shown separately. */
+	public static String microHubSummary(PipelineStatistics stats) {
+		if (stats.microHubs().isEmpty()) return "";
+		var sb = new StringBuilder();
+		sb.append("[Microhub transfers]").append(SEPARATOR);
+		stats.microHubs().forEach((group, counts) ->
+				sb.append(String.format(Locale.ROOT,
+						"  source=%s hub=%s operator=%s wave=%s parcels=%d B2B=%d B2C=%d bikes=%d feeders=%d%n",
+						group.source(), group.hub(), group.operator(), group.wave(), counts.parcels(),
+						counts.b2b(), counts.b2c(), counts.bikes(), counts.feeders())));
+		return sb.append(SEPARATOR).toString();
 	}
 
 	private static void appendVehicleClassBreakdown(StringBuilder sb, RunContext context) {

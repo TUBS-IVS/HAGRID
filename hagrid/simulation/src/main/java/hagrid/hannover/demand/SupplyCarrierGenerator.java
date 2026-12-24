@@ -43,6 +43,11 @@ public class SupplyCarrierGenerator implements Runnable {
     private CarrierVehicleFactory carrierVehicleFactory;
     private CarrierVehicleTypes vehicleTypes;
     private Network network;
+    private SupplyParcels parcels;
+    private final Map<String, List<String>> loads = new HashMap<>();
+    private final Set<String> timedInbound = new HashSet<>();
+    private final Set<String> timedTransfers = new HashSet<>();
+    private final Set<String> transferredSources = new HashSet<>();
 
     @Override
     public void run() {
@@ -54,7 +59,8 @@ public class SupplyCarrierGenerator implements Runnable {
 
             // Use a deterministic random seed based on the runId for reproducibility
             String runId = hagridConfig.getRunId();
-            long seed = (runId != null) ? runId.hashCode() : 42L;
+            long seed = hagridConfig.comparisonSeed() != null
+                    ? hagridConfig.comparisonSeed() : (runId != null ? runId.hashCode() : 42L);
             this.rand = new Random(seed);
             CarrierVehicleFactory.setGlobalRandomSeed(seed);
 
@@ -74,7 +80,14 @@ public class SupplyCarrierGenerator implements Runnable {
             carrierVehicleFactory = new CarrierVehicleFactory(vehicleTypes);
 
             // Create supply carriers based on existing carriers
-            Carriers supplyCarriers = createSupplyCarriersAndServices(carriers, hubs);
+            AllocationPlan plan = hagridConfig.cargoBike().enabled()
+                    ? HAGRIDUtils.getScenarioElementAs("microHubAllocation", scenario) : null;
+            parcels = plan == null ? null : new SupplyParcels(plan);
+            loads.clear();
+            timedInbound.clear();
+            timedTransfers.clear();
+            transferredSources.clear();
+            Carriers supplyCarriers = createSupplyCarriersAndServices(carriers, hubs, plan);
 
             // Split supply carriers into sub-carriers based on different starting points on
             // the map (North, East, South, West)
@@ -89,6 +102,17 @@ public class SupplyCarrierGenerator implements Runnable {
             // Validate generated supply carriers
             validateSupply(supplyCarriers, hubs);
             validateSupply(splitSupplyCarriers, hubs);
+
+            // Only external legs split by direction. Each feeder starts at its fixed source.
+            if (plan != null && !plan.bikeGroups().isEmpty()) {
+                Map<String, Id<Link>> links = HAGRIDUtils.getScenarioElementAs("microHubRoadLinks", scenario);
+                var feeders = new MicroHubFeederGenerator(
+                        hagridConfig, vehicleTypes, hubs, links, network, parcels, transferredSources);
+                for (Carrier feeder : feeders.create(plan).getCarriers().values()) {
+                    supplyCarriers.addCarrier(feeder);
+                    splitSupplyCarriers.addCarrier(feeder);
+                }
+            }
 
 
             new CarrierPlanWriter(supplyCarriers).write(new HannoverPaths(hagridConfig.io()).supplyCarriersUnrouted());
@@ -277,7 +301,8 @@ public class SupplyCarrierGenerator implements Runnable {
         return "transfer".equals(carrier.getAttributes().getAttribute("supplyStage"));
     }
 
-    private Carriers createSupplyCarriersAndServices(Carriers deliveries, Map<Id<Hub>, Hub> hubs) {
+    private Carriers createSupplyCarriersAndServices(
+            Carriers deliveries, Map<Id<Hub>, Hub> hubs, AllocationPlan plan) {
         // Hub selection reserved capacity before consolidation. Rebuild from final services exactly once.
         hubs.values().forEach(hub -> hub.setAssignedSupplyDemand(0));
         for (Carrier delivery : deliveries.getCarriers().values()) {
@@ -288,6 +313,27 @@ public class SupplyCarrierGenerator implements Runnable {
                 throw new IllegalStateException("Unknown delivery hub " + id + " for " + delivery.getId());
             }
             hub.increaseAssignedSupplyDemand(getNumberOfParcels(delivery));
+            if (parcels != null) {
+                var load = loads.computeIfAbsent(id, key -> new ArrayList<>());
+                delivery.getServices().values().forEach(service -> load.addAll(parcels.read(service)));
+            }
+        }
+        if (plan != null) {
+            plan.bikeGroups().forEach((group, stops) -> {
+                String source = group.sourceId();
+                Hub hub = hubs.get(Id.create(source, Hub.class));
+                if (hub == null || !hub.serves(group.operator())) {
+                    throw new IllegalStateException("Unknown or ineligible feeder source " + group);
+                }
+                List<String> ids = SupplyParcels.bikeIds(stops);
+                if (!hub.hasCapacity(ids.size())) {
+                    throw new IllegalStateException("Insufficient capacity at feeder source " + source
+                            + " for " + hub.getAssignedSupplyDemand() + " + " + ids.size() + " parcels");
+                }
+                hub.increaseAssignedSupplyDemand(ids.size());
+                loads.computeIfAbsent(source, key -> new ArrayList<>()).addAll(ids);
+                timedInbound.add(source);
+            });
         }
 
         Carriers supply = new Carriers();
@@ -310,7 +356,7 @@ public class SupplyCarrierGenerator implements Runnable {
             } else {
                 String id = "supply_" + hub.getId().toString().replace("/", "_");
                 Carrier inbound = createSupplyCarrier(hub, getRandomSupplyLinkID(), id, false);
-                addSupplyServices(inbound, hub, hub.getAssignedSupplyDemand());
+                addSupplyServices(inbound, hub, hub.getAssignedSupplyDemand(), loads.get(hub.getId().toString()));
                 supply.addCarrier(inbound);
             }
         }
@@ -331,14 +377,28 @@ public class SupplyCarrierGenerator implements Runnable {
 
     private void supplyVia(Carriers carriers, Hub gateway, List<Hub> depots, String suffix) {
         int total = depots.stream().mapToInt(Hub::getAssignedSupplyDemand).sum();
+        String gatewayId = gateway.getId().toString();
+        List<String> inboundIds = new ArrayList<>(parcels == null ? 0 : total);
+        for (Hub depot : depots) {
+            String id = depot.getId().toString();
+            if (parcels != null) {
+                inboundIds.addAll(loads.get(id));
+            }
+            if (!id.equals(gatewayId) && timedInbound.contains(id)) {
+                timedInbound.add(gatewayId);
+                timedTransfers.add(gatewayId);
+                transferredSources.add(id);
+            }
+        }
         Carrier inbound = createSupplyCarrier(gateway, getRandomSupplyLinkID(), "supply_to_" + suffix, false);
-        addSupplyServices(inbound, gateway, total);
+        addSupplyServices(inbound, gateway, total, inboundIds);
         carriers.addCarrier(inbound);
 
         Carrier outbound = createSupplyCarrier(gateway, gateway.getLink(), "supply_from_" + suffix, true);
         for (Hub depot : depots) {
             if (!depot.getId().equals(gateway.getId())) {
-                addSupplyServices(outbound, depot, depot.getAssignedSupplyDemand());
+                addSupplyServices(outbound, depot, depot.getAssignedSupplyDemand(),
+                        loads.get(depot.getId().toString()));
             }
         }
         if (!outbound.getServices().isEmpty()) {
@@ -366,7 +426,11 @@ public class SupplyCarrierGenerator implements Runnable {
      * @param linkId  The link ID where the vehicles are located.
      */
     private void setupCarrierSupplyVehicles(Carrier carrier, Id<Link> linkId) {
-        if ("wl".equals(carrier.getAttributes().getAttribute("provider"))) {
+        String hub = (String) carrier.getAttributes().getAttribute("hubId");
+        boolean predecessor = isTransfer(carrier)
+                ? timedTransfers.contains(hub)
+                : timedInbound.contains(hub);
+        if (predecessor || "wl".equals(carrier.getAttributes().getAttribute("provider"))) {
             var stage = isTransfer(carrier) ? WhiteLabelStage.TRANSFER : WhiteLabelStage.INBOUND;
             stage.mark(carrier);
             CarriersUtils.addCarrierVehicle(carrier,
@@ -391,7 +455,7 @@ public class SupplyCarrierGenerator implements Runnable {
         return carrier.getServices().values().stream().mapToInt(CarrierService::getCapacityDemand).sum();
     }
 
-    private void addSupplyServices(Carrier carrier, Hub destination, int demand) {
+    private void addSupplyServices(Carrier carrier, Hub destination, int demand, List<String> ids) {
         String hubId = destination.getId().toString();
         Id<Link> link = destination.getLink();
         if (!network.getLinks().containsKey(link)) {
@@ -420,6 +484,10 @@ public class SupplyCarrierGenerator implements Runnable {
             service.getAttributes().putAttribute("provider", destination.getProvider());
             service.getAttributes().putAttribute("type", "supply");
             service.getAttributes().putAttribute("coord", network.getLinks().get(link).getCoord());
+            if (parcels != null) {
+                int start = ids.size() - demand;
+                parcels.write(service, ids.subList(start, start + amount));
+            }
             CarriersUtils.addSkill(service, "supply");
             CarriersUtils.addService(carrier, service);
             demand -= amount;

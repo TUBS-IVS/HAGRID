@@ -63,6 +63,7 @@ final class RegionalNetwork {
 
   static Settings settings(Path file) throws IOException {
     var root = JSON.readTree(file.toFile());
+    hagrid.hannover.pipeline.ScenarioFileLoader.routing(root.get("routing"));
     var network = root.path("network");
     if (!root.path("schemaVersion").isInt() || root.path("schemaVersion").intValue() != 1
         || !network.isObject() || network.size() != 5) {
@@ -84,8 +85,12 @@ final class RegionalNetwork {
 
   static String input(HagridConfig config) throws Exception {
     var paths = new HannoverPaths(config.io());
-    String file = System.getProperty("hagrid.network.scenario");
-    var options = file == null ? null : settings(Path.of(file));
+    Path file = config.network().getScenarioFile();
+    String legacy = System.getProperty("hagrid.network.scenario");
+    if (file == null && legacy != null) {
+      file = Path.of(legacy);
+    }
+    var options = file == null ? null : settings(file);
     if (options == null || !options.reductionEnabled()) {
       Files.deleteIfExists(paths.networkReductionManifest());
       config.network().setReductionKey("");

@@ -62,7 +62,8 @@
         "municipalities": ["Hannover"],
         "segments": ["B2B", "B2C"],
         "stopTypes": ["home"],
-        "maxParcelKg": 10
+        "maxParcelKg": 10,
+        "maxCustomerSnapM": 50
       },
       "byOperator": {
         "dhl": {

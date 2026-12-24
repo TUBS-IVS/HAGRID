@@ -20,7 +20,7 @@ record ParcelCounts(long b2b, long b2c) {
         return new ParcelCounts(business, privateParcels);
     }
 
-    private static ParcelCounts source(SimpleFeature feature, String provider) {
+    static ParcelCounts source(SimpleFeature feature, String provider) {
         Object business = feature.getAttribute(provider + "_type");
         if (business == null) {
             // DBF attribute names are limited to ten characters, e.g. amazon_typ.

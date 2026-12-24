@@ -26,6 +26,7 @@ import com.google.inject.Injector;
 import org.matsim.api.core.v01.Scenario;
 
 import hagrid.hannover.demand.CarrierGenerator;
+import hagrid.hannover.demand.MicroHubPlanning;
 import hagrid.hannover.demand.CarrierRouter;
 import hagrid.hannover.demand.CarrierServiceMerger;
 import hagrid.hannover.demand.DeliveryGenerator;
@@ -75,12 +76,7 @@ public final class PipelineExecutor {
 	 * </p>
 	 */
 	public void executeAll() {
-		runNetworkProcessing();
-		runLogisticsDataProcessing();
-		runDemandProcessing();
-		runDeliveryGeneration();
-		runCarrierGeneration();
-		runSupplyGeneration();
+		executeAll(false, false);
 	}
 
 	/**
@@ -89,10 +85,7 @@ public final class PipelineExecutor {
 	 * @param applyServiceSimplifier if true, merges carrier services
 	 */
 	public void executeAll(boolean applyServiceSimplifier) {
-		executeAll();
-		if (applyServiceSimplifier) {
-			runCarrierServiceMerger(true);
-		}
+		executeAll(applyServiceSimplifier, false);
 	}
 
 	/**
@@ -112,12 +105,17 @@ public final class PipelineExecutor {
 		timed(timing, "Logistics Data",          this::runLogisticsDataProcessing);
 		timed(timing, "Demand Processing",       this::runDemandProcessing);
 		timed(timing, "Delivery Generation",     this::runDeliveryGeneration);
+		var hubs = injector.getInstance(MicroHubPlanning.class);
+		if (injector.getInstance(hagrid.core.HagridConfig.class).cargoBike().enabled()) {
+			timed(timing, "Bike allocation and planning", () -> hubs.prepare(applyServiceSimplifier, runRouting));
+		}
 		timed(timing, "Carrier Generation",      this::runCarrierGeneration);
 		timed(timing, "Supply Generation",       this::runSupplyGeneration);
 
 		if (applyServiceSimplifier) {
 			timed(timing, "Service Merge", () -> runCarrierServiceMerger(true));
 		}
+		hubs.finish();
 		if (runRouting) {
 			timed(timing, "Routing", () -> runRouter(ThreadingType.FIXED_THREAD_POOL));
 		}

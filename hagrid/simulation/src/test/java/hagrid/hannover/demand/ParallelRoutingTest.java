@@ -125,6 +125,38 @@ class ParallelRoutingTest {
 
   @Test
   @ResourceLock(Resources.SYSTEM_PROPERTIES)
+  void scenarioSettingsLimitWorkersAndInvalidateCachedSearch(@TempDir Path temp) {
+    var saved = (java.util.Properties) System.getProperties().clone();
+    try {
+      System.clearProperty("hagrid.routing.threads");
+      System.clearProperty("hagrid.jsprit.seed");
+      System.setProperty("hagrid.router.cache.dir", temp.toString());
+      var config = new HagridConfig();
+      Set<Thread> workers = ConcurrentHashMap.newKeySet();
+      var costs = NetworkBasedTransportCosts.Builder.newInstance(network, List.of(van))
+          .setThreadSafeLeastCostPathCalculatorFactory((net, disutility, time) -> {
+            workers.add(Thread.currentThread());
+            return new SpeedyDijkstraFactory().createPathCalculator(net, disutility, time);
+          }).build();
+      for (long seed : List.of(42L, 42L, 43L)) {
+        config.routing().setOptions(new HagridConfig.RoutingOptions(1, seed));
+        var router = new Router(ThreadingType.FIXED_THREAD_POOL, null, config, types);
+        var fresh = group("options");
+        boolean cached = seed == 42 && !workers.isEmpty();
+        router.routeCarriers(fresh, costs, network, "delivery");
+        assertEquals(cached ? 0 : 2, router.getMetrics().size());
+        if (seed == 42 && !cached) assertEquals(1, workers.size());
+        for (var c : fresh.getCarriers().values()) {
+          assertTrue(RoutingSolutions.coversAllJobs(c, c.getSelectedPlan()));
+        }
+      }
+    } finally {
+      System.setProperties(saved);
+    }
+  }
+
+  @Test
+  @ResourceLock(Resources.SYSTEM_PROPERTIES)
   void oneStatusClockForAllCarriers(@TempDir Path temp) throws Exception {
     var file = temp.resolve("status.csv");
     var status = new CarrierRoutingStatusLogger(file);

@@ -35,6 +35,32 @@ public class HagridConfig {
     // SCENARIO SETTINGS
     // =========================================================================
     
+    private CargoBikeConfig cargoBike = CargoBikeConfig.disabled();
+    private Long comparisonSeed;
+
+    public CargoBikeConfig cargoBike() {
+      return cargoBike;
+    }
+
+    public void setCargoBike(CargoBikeConfig cargoBike) {
+      this.cargoBike = Objects.requireNonNull(cargoBike);
+    }
+
+    public Long comparisonSeed() {
+      return comparisonSeed;
+    }
+
+    public void setComparisonSeed(Long seed) {
+      comparisonSeed = seed;
+    }
+
+    public Path cargoBikeNetwork() {
+      String override = System.getProperty("hagrid.network.cargobike");
+      return override == null
+          ? io().networkInputDir().resolve("cargobike_network_zones_MH_V3_clean.xml.gz")
+          : Path.of(override);
+    }
+
     private Scenario scenario = Scenario.BASECASE;
     private WhiteLabelConfig whiteLabel = WhiteLabelConfig.OFF;
     private LocalDate simulationDate;
@@ -415,7 +441,45 @@ public class HagridConfig {
     /**
      * Routing and timing parameters for tour planning.
      */
+    public record RoutingOptions(Integer threads, Long jspritSeed) {
+      public RoutingOptions {
+        if (threads != null && threads <= 0) {
+          throw new IllegalArgumentException("routing.threads must be positive");
+        }
+      }
+
+      public int getThreads() {
+        int available = Runtime.getRuntime().availableProcessors();
+        String override = System.getProperty("hagrid.routing.threads");
+        int limit = override == null ? Objects.requireNonNullElse(threads, available)
+            : Integer.parseInt(override.trim());
+        if (limit <= 0) {
+          throw new IllegalArgumentException("hagrid.routing.threads must be positive");
+        }
+        return Math.min(limit, available);
+      }
+
+      public Long getJspritSeed() {
+        String override = System.getProperty("hagrid.jsprit.seed");
+        return override == null || override.isBlank() ? jspritSeed : Long.valueOf(override.trim());
+      }
+    }
+
     public static class RoutingConfig {
+        private RoutingOptions options = new RoutingOptions(null, null);
+
+        public void setOptions(RoutingOptions options) {
+          this.options = Objects.requireNonNull(options);
+        }
+
+        public int getThreads() {
+          return options.getThreads();
+        }
+
+        public Long getJspritSeed() {
+          return options.getJspritSeed();
+        }
+
         
         // Time constraints
         private int maxRouteDurationSeconds = 27000;  // 7.5 hours
@@ -600,6 +664,16 @@ public class HagridConfig {
      * Network filtering parameters.
      */
     public static class NetworkConfig {
+        private Path scenarioFile;
+
+        public Path getScenarioFile() {
+          return scenarioFile;
+        }
+
+        public void setScenarioFile(Path file) {
+          scenarioFile = file;
+        }
+
         
         private double minLinkLengthMeters = 5.0;
         private double minFreeSpeedMps = 2.777778;   // ~10 km/h
