@@ -246,4 +246,36 @@ mvn.cmd -o -B -ntp -pl hagrid/simulation -am '-Dtest=hagrid.**.*Test' '-Dsurefir
 python -B -m pytest -q --disable-warnings --tb=short hagrid/simulation/src/hagrid_output_analysis/tests runs/hannover
 ```
 
-Die Messreihen sind nach fachlicher Änderung getrennt. Der vollständige Regionallauf erfolgte einmal für den gemeinsamen Basisfall. Die übrigen Messungen zeigen die jeweils betroffene Stufe oder einen kleinen Vergleichsfall. Vor einer Veröffentlichung ist der unbeschränkte Maven-Reaktor noch zu prüfen.
+Die Messreihen sind nach fachlicher Änderung getrennt. Der vollständige Regionallauf erfolgte einmal für den gemeinsamen Basisfall. Die übrigen Messungen zeigen die jeweils betroffene Stufe oder einen kleinen Vergleichsfall.
+
+Der vollständige Reaktor ohne Testfilter bestand in 12 min 37 s. Die 94 HAGRID-Berichte enthalten 522 erfolgreiche Tests. Die 92 Freight-Berichte enthalten 263 erfolgreiche und neun bereits mit `@Disabled` markierte Tests in `CarrierPlanXmlReaderV2WithDtdTest`. Keine Fehler. In der Windows-Sandbox scheiterte das dynamische Laden des Mockito-Agenten an der Verbindung zur Test-JVM. Der erfolgreiche Lauf verwendete Java 21.0.7 und Maven 3.9.8 außerhalb der Sandbox mit vorab geladenem Agenten.
+
+```powershell
+$env:JAVA_TOOL_OPTIONS = '-XX:ActiveProcessorCount=4'
+$mockito = "$HOME/.m2/repository/org/mockito/mockito-core/5.14.2/mockito-core-5.14.2.jar"
+mvn.cmd -o -B -ntp -pl hagrid/simulation -am "-DargLine=-javaagent:$mockito" test
+```
+
+Der zusätzliche Lauf im unveränderten Verzeichnis `hagrid/demand/model` mit `python -B -m pytest -q -p no:cacheprovider` ergab 451 bestandene Tests und einen fehlgeschlagenen Test. Der Windows-Sandbox fehlt die Berechtigung für `os.link` (Fehler 5). Die vorgesehene Ersatzkopie enthält dieselben Bytes, erfüllt aber die Prüfung auf Dateiidentität nicht. Außerhalb der Sandbox bestanden anschließend alle drei Tests aus `tests/test_cache_publish.py`, einschließlich des betroffenen Falls.
+
+### Kontrollvergleich vom 24. Dezember 2026
+
+Für den isolierten Routinglauf einschließlich JVM-Start und Einlesen lagen die Mittelwerte bei **73,794 s für `5f7de94` und 73,042 s für `74821af`**. Die Differenz von 1,0 % liegt innerhalb der Streuung. Der mittlere Spitzenarbeitssatz sank um 5,0 %. Zwei Läufe je Stand belegen keinen stabilen Geschwindigkeitsgewinn. Der frühere Laufzeitunterschied der Gesamtregion trat in der Stichprobe nicht erneut auf. Seine Ursache ist damit offen.
+
+| Reihenfolge | Gesamt [s] | Routing [s] | Prozess-CPU [s] | Peak-Arbeitssatz [MiB] | Sonstige Systemlast [logische Kerne] |
+|---|---:|---:|---:|---:|---:|
+| A1 · 5f7de94 | 75,537 | 62,575 | 355,484 | 3.545,1 | 9,41 |
+| B1 · 74821af | 73,591 | 61,859 | 350,188 | 3.502,4 | 9,51 |
+| B2 · 74821af | 72,494 | 61,165 | 358,766 | 3.499,6 | 8,52 |
+| A2 · 5f7de94 | 72,052 | 62,056 | 354,344 | 3.824,7 | 8,48 |
+
+Jeweils eigene JVM mit Java 21.0.7, `-Xmx12g -XX:ActiveProcessorCount=10 -Dhagrid.routing.threads=8 -Dhagrid.jsprit.seed=42`, jsprit 1.8 mit höchstens acht Iterationen, Windows-Prozessoraffinität 0, 1, 10 bis 19. Die Lastmessung über alle Prozessoren erfolgte alle 0,5 s. Der Vergleich umfasst 24 nach Servicezahl verteilte Zustell- und 49 Versorgungs-Carrier. Alle vier Läufe lieferten identische ausgewählte Pläne und Iterationszahlen je Carrier, insgesamt 4.982 Aufträge, 103 Zustell- und 130 Versorgungstouren bei 579 Iterationen. Die Stichprobe enthält weder die Nachfrageerzeugung noch QSim.
+
+SHA-256 der eingefrorenen Eingaben im lokalen Versuch `.superpowers/combined/cross73` (Rohdaten, Laufskripte und Protokolle nicht versioniert)
+
+```text
+2a5e6f2d0bf35a4d0a16a476f37b0917d558e425271faf3ec1a74df47c400a3f  BASECASE_13052025_NETAB_network_filtered.xml.gz
+494ee21c013f9e93ea6264862784c5128c81ab9962dda546d385e37572e6d18c  BASECASE_13052025_NETAB_vehicle_types.xml
+d815fb936be13d12fd5756765a4329e97f39e79a89a1a2a9ed0b6bd092580535  delivery.xml
+fb846c97169db8c46a9dd17a6fc82c78e96d57671f94cd53049fcdfef5a19391  BASECASE_13052025_NETAB_supply_carriers_split_unrouted.xml
+```
