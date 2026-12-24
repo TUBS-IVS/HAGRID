@@ -553,8 +553,8 @@ public final class SimulationRunnerUtils {
               tag            version tag appended to run ID (optional, e.g. V1)
               maxIter        MATSim iterations (default 150; must be positive)
               jspritIter     jsprit iterations (default 100)
-              zoneCaching    true/false (default false)
-              zoneThreshold  metres (default 1500 when zoneCaching=true, else 0)
+              zoneCaching    legacy flag, routing always uses exact link pairs
+              zoneThreshold  legacy distance in metres, ignored for exact routing
               uTurnPenalty   score penalty per U-turn (default 1.0)
               studyArea      HANNOVER (default HANNOVER)
               seed           MATSim global random seed (default 1337; vary for error-band replicates)

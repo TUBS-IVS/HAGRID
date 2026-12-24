@@ -27,6 +27,7 @@ import com.google.inject.Inject;
 import hagrid.hannover.HannoverPaths;
 import hagrid.core.HagridConfig;
 import hagrid.core.util.HAGRIDUtils;
+import hagrid.core.routing.PlanningTransportCosts;
 import hagrid.core.routing.ThreadingType;
 import hagrid.core.routing.CarrierRoutingMetrics;
 import hagrid.core.routing.CarrierRoutingStatusLogger;
@@ -84,7 +85,7 @@ public class CarrierRouter implements Runnable {
             CarrierVehicleTypes vehicleTypes = HAGRIDUtils.getScenarioElementAs("carrierVehicleTypes", scenario);
             LOGGER.info("Retrieved {} carrier vehicles types.", vehicleTypes.getVehicleTypes().size());
 
-            NetworkBasedTransportCosts netBasedCosts = createNetworkCosts(carFilteredNetwork, vehicleTypes);
+            var netBasedCosts = createNetworkCosts(carFilteredNetwork, vehicleTypes);
 
             // Initialize the router with the specified threading type and live status CSV logger
             Path statusCsv = Path.of(new HannoverPaths(hagridConfig.io()).routingStatus());
@@ -117,11 +118,12 @@ public class CarrierRouter implements Runnable {
                 ? Integer.MAX_VALUE : 1800;
     }
 
-    static NetworkBasedTransportCosts createNetworkCosts(Network network, CarrierVehicleTypes vehicleTypes) {
+    static PlanningTransportCosts createNetworkCosts(Network network, CarrierVehicleTypes vehicleTypes) {
         // Share immutable graph and landmarks within this run. Each worker keeps its own search state.
         SpeedyALTFactory factory = new SpeedyALTFactory();
-        return NetworkBasedTransportCosts.Builder.newInstance(network, vehicleTypes.getVehicleTypes().values())
-                .setTimeSliceWidth(planningTimeSlice(network))
+        int slice = planningTimeSlice(network);
+        var delegate = NetworkBasedTransportCosts.Builder.newInstance(network, vehicleTypes.getVehicleTypes().values())
+                .setTimeSliceWidth(slice)
                 .setThreadSafeLeastCostPathCalculatorFactory((net, disutility, travelTime) -> {
                     // MATSim 2025 checks and fills the factory caches in separate operations.
                     synchronized (factory) {
@@ -129,12 +131,14 @@ public class CarrierRouter implements Runnable {
                     }
                 })
                 .build();
+        return new PlanningTransportCosts(delegate, slice, true);
     }
 
     /** Choose the fastest road path for the short morning shift, retaining the fleet's monetary costs. */
-    static NetworkBasedTransportCosts createTransferCosts(Network network, CarrierVehicleTypes types) {
-        return NetworkBasedTransportCosts.Builder.newInstance(network, types.getVehicleTypes().values())
-                .setTimeSliceWidth(planningTimeSlice(network))
+    static PlanningTransportCosts createTransferCosts(Network network, CarrierVehicleTypes types) {
+        int slice = planningTimeSlice(network);
+        var delegate = NetworkBasedTransportCosts.Builder.newInstance(network, types.getVehicleTypes().values())
+                .setTimeSliceWidth(slice)
                 .setTravelTime((link, time, person, vehicle) -> {
                     double speed = Math.min(link.getFreespeed(time), vehicle.getType().getMaximumVelocity());
                     // QSim advances vehicles in one-second steps.
@@ -158,6 +162,7 @@ public class CarrierRouter implements Runnable {
                     };
                 })
                 .build();
+        return new PlanningTransportCosts(delegate, slice, false);
     }
 
     private void writeMetricsCsv(Collection<CarrierRoutingMetrics> metrics, Path csvPath) throws IOException {

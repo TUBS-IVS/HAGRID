@@ -365,7 +365,8 @@ public class HAGRIDRouterUtils {
     public static VehicleRoutingProblem createRoutingProblem(Carrier carrier, Network network,
             VRPTransportCosts netBasedCosts) {
         VehicleRoutingProblem.Builder vrpBuilder = MatsimJspritFactory.createRoutingProblemBuilder(carrier, network);
-        vrpBuilder.setRoutingCost(netBasedCosts);
+        vrpBuilder.setRoutingCost(netBasedCosts instanceof PlanningTransportCosts planning
+                ? planning.forVehicles(vrpBuilder.getAddedVehicles()) : netBasedCosts);
         return vrpBuilder.build();
     }
 

@@ -76,7 +76,7 @@ public final class HAGRID2MATSimPipelineRunner {
 	private static final int SIM_JSPRIT_ITER = 1000;
 
 	/** Enable zone-based transport cost caching during simulation. */
-	private static final boolean ZONE_CACHING = true;
+	private static final boolean ZONE_CACHING = false;
 
 	/** Euclidean threshold (meters) below which zone-based caching kicks in. */
 	private static final int ZONE_THRESHOLD = 1500;

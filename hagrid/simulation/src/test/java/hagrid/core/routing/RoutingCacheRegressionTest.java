@@ -5,9 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.graphhopper.jsprit.core.problem.Location;
 import com.graphhopper.jsprit.core.problem.vehicle.VehicleImpl;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.Test;
 import org.matsim.api.core.v01.Coord;
 import org.matsim.api.core.v01.Id;
@@ -65,6 +70,57 @@ class RoutingCacheRegressionTest {
       }
     }
     assertEquals(1, built.get());
+  }
+
+  @Test
+  void linksInOneZoneKeepTheirOwnTravelTimesInEitherOrder() {
+    var builder = network((network, disutility, time) ->
+        (from, to, start, person, vehicle) -> path(200));
+    var costs = builder.enableZoneBasedCaching(true).setZoneBasedEuclideanThreshold(1)
+        .setTravelTime((link, time, person, vehicle) -> link.getLength() / 10).build();
+    var net = costs.getNetwork();
+    var near = net.getLinks().get(Id.createLinkId("to"));
+    near.setLength(50);
+    var far = net.getFactory().createLink(Id.createLinkId("far"), near.getFromNode(), near.getToNode());
+    far.setLength(3050);
+    net.addLink(far);
+    for (var link : net.getLinks().values()) {
+      link.getAttributes().putAttribute("zone", link.getId().toString().equals("from") ? 1 : 2);
+    }
+    Location other = Location.newInstance("far");
+    assertEquals(205, costs.getTransportTime(START, END, 0, null, VAN));
+    assertEquals(505, costs.getTransportTime(START, other, 0, null, VAN));
+    costs.clearTravelTimeCache();
+    assertEquals(505, costs.getTransportTime(START, other, 0, null, VAN));
+    assertEquals(205, costs.getTransportTime(START, END, 0, null, VAN));
+  }
+
+  @Test
+  void concurrentMissesComputeOnePathAndAllowRetryAfterFailure() throws Exception {
+    var calls = new AtomicInteger();
+    var costs = network((n, d, t) -> (from, to, time, person, vehicle) -> {
+      if (calls.incrementAndGet() == 1) throw new IllegalStateException("temporary");
+      LockSupport.parkNanos(50_000_000);
+      return path(4);
+    }).setRouterPoolSize(4).setTravelTime((l, t, p, v) -> 1).build();
+    assertThrows(IllegalStateException.class, () -> costs.getTransportTime(START, END, 0, null, VAN));
+    var barrier = new CyclicBarrier(4);
+    try (var pool = Executors.newFixedThreadPool(4)) {
+      var answers = new ArrayList<Future<Double>>();
+      for (int i = 0; i < 4; i++) {
+        answers.add(pool.submit(() -> {
+          barrier.await(5, TimeUnit.SECONDS);
+          return costs.getTransportTime(START, END, 0, null, VAN);
+        }));
+      }
+      for (var answer : answers) assertEquals(5, answer.get(5, TimeUnit.SECONDS));
+    }
+    assertEquals(2, calls.get());
+    var stats = costs.snapshotAndResetSummaryWindow();
+    assertEquals(5, stats.totalRequests());
+    assertEquals(2, stats.totalSearches());
+    assertEquals(3, stats.totalHits() + stats.totalCoalesced());
+    assertEquals(1, stats.totalMemoized());
   }
 
   @Test

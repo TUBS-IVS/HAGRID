@@ -3,10 +3,13 @@ package hagrid.hannover.demand;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.graphhopper.jsprit.core.problem.Location;
+import com.graphhopper.jsprit.core.problem.vehicle.Vehicle;
 import com.graphhopper.jsprit.core.problem.vehicle.VehicleImpl;
 import com.graphhopper.jsprit.core.problem.vehicle.VehicleTypeImpl;
+import hagrid.core.routing.PlanningTransportCosts;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.matsim.api.core.v01.Coord;
@@ -56,12 +59,81 @@ class PlanningCostTest {
     assertEquals(2, paths.get());
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void distanceIncludesDestinationAndExcludesOriginForEveryFirstQuery(boolean transfer) {
+    for (int first = 0; first < 3; first++) {
+      var costs = costs(transfer, false);
+      costs.getNetwork().getLinks().get(Id.createLinkId("depot")).setLength(20);
+      var van = vehicle("van", 20);
+      if (first == 0) costs.getTransportTime(START, END, 0, null, van);
+      if (first == 1) costs.getTransportCost(START, END, 0, null, van);
+      assertEquals(100, costs.getDistance(START, END, 0, van));
+      assertEquals(20, costs.getDistance(END, START, 0, van));
+      assertEquals(0, costs.getDistance(END, END, 0, van));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void onlyStaticShortestDistanceUsesTheVanForNeighbourhoodCosts(boolean transfer) {
+    var van = vehicle("van", 20);
+    var costs = costs(transfer, false).forVehicles(List.of(van));
+    var paths = countPaths(costs);
+    var stop = costs.getNetwork().getLinks().get(Id.createLinkId("stop"));
+    stop.setFreespeed(50);
+    assertEquals(100, costs.getTransportCost(START, END, 0, null, null));
+    assertEquals(transfer ? 6 : 5, costs.getTransportTime(START, END, 0, null, van));
+    assertEquals(transfer ? 2 : 1, paths.get());
+    assertEquals(transfer ? 3 : 2, costs.getTransportTime(START, END, 0, null, null));
+    assertEquals(2, paths.get());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void backwardsReplaysTheEarlierSliceWhenNewSpeedPreventsAnOnTimeArrival(boolean transfer) {
+    var costs = costs(transfer, true);
+    var van = vehicle("van", 20);
+    double departure = 1815 - costs.getBackwardTransportTime(START, END, 1815, null, van);
+    assertEquals(Math.nextDown(1800.0), departure);
+    assertEquals(transfer ? 11 : 10, costs.getTransportTime(START, END, departure, null, van));
+  }
+
+  @Test
+  void neighbourhoodUsesMetresAndTheVanKeepsItsMonetaryCosts() {
+    var van = vehicle("van", 20);
+    var costs = costs(false, false, 0.003).forVehicles(List.of(van));
+    var paths = countPaths(costs);
+    assertEquals(100, costs.getTransportCost(START, END, 0, null, null));
+    assertEquals(0.3, costs.getTransportCost(START, END, 0, null, van), 1e-10);
+    assertEquals(100, costs.getDistance(START, END, 0, van));
+    assertEquals(1, paths.get());
+  }
+
+  @Test
+  void timeCostsAndHeterogeneousFleetsKeepTheDefaultProfile() {
+    var expensive = VehicleTypeImpl.Builder.newInstance("van").setCostPerTransportTime(1).build();
+    var timed = VehicleImpl.Builder.newInstance("timed").setStartLocation(START)
+        .setType(expensive).build();
+    var mixed = List.<Vehicle>of(
+        vehicle("van", 20), vehicle("truck", 5));
+    var base = costs(false, false);
+    assertEquals(base, base.forVehicles(List.of(timed)));
+    assertEquals(base, base.forVehicles(mixed));
+    var dynamic = costs(false, true);
+    assertEquals(dynamic, dynamic.forVehicles(List.of(vehicle("van", 20))));
+  }
+
   private static VehicleImpl vehicle(String id, double speed) {
     var type = VehicleTypeImpl.Builder.newInstance(id).setMaxVelocity(speed).build();
     return VehicleImpl.Builder.newInstance(id).setStartLocation(START).setType(type).build();
   }
 
-  private static NetworkBasedTransportCosts costs(boolean transfer, boolean dynamic) {
+  private static PlanningTransportCosts costs(boolean transfer, boolean dynamic) {
+    return costs(transfer, dynamic, 1.0);
+  }
+
+  private static PlanningTransportCosts costs(boolean transfer, boolean dynamic, double perMeter) {
     var config = ConfigUtils.createConfig().network();
     config.setTimeVariantNetwork(dynamic);
     var network = NetworkUtils.createNetwork(config);
@@ -80,14 +152,14 @@ class PlanningCostTest {
     for (String id : List.of("van", "truck")) {
       var type = VehicleUtils.createVehicleType(Id.create(id, VehicleType.class));
       type.setMaximumVelocity(id.equals("van") ? 20 : 5);
-      type.getCostInformation().setCostsPerMeter(1.0).setCostsPerSecond(0.0).setFixedCost(10.0);
+      type.getCostInformation().setCostsPerMeter(perMeter).setCostsPerSecond(0.0).setFixedCost(10.0);
       types.getVehicleTypes().put(type.getId(), type);
     }
     return transfer ? CarrierRouter.createTransferCosts(network, types)
         : CarrierRouter.createNetworkCosts(network, types);
   }
 
-  private static AtomicInteger countPaths(NetworkBasedTransportCosts costs) {
+  private static AtomicInteger countPaths(PlanningTransportCosts costs) {
     var paths = new AtomicInteger();
     costs.getInternalListeners().add(new NetworkBasedTransportCosts.InternalLeastCostPathCalculatorListener() {
       @Override

@@ -54,8 +54,10 @@ public class MaxRouteDurationConstraint implements HardActivityConstraint {
         double routeDurationIncrease = 0.0;
 
         if (prevAct instanceof Start) {
-            double tp_time_start_newAct_backward = this.routingCosts.getBackwardTransportTime(prevAct.getLocation(), newAct.getLocation(), depTimeAtPrevAct, iFacts.getNewDriver(), iFacts.getNewVehicle());
-            double newRouteRealStartTime = newAct_startTime - tp_time_start_newAct_backward;
+            double travel = routingCosts.getBackwardTransportTime(
+                    prevAct.getLocation(), newAct.getLocation(), newAct_startTime,
+                    iFacts.getNewDriver(), iFacts.getNewVehicle());
+            double newRouteRealStartTime = newAct_startTime - travel;
             if (iFacts.getRoute().isEmpty())
                 routeDurationIncrease += depTimeAtPrevAct - newRouteRealStartTime;
             else

@@ -52,7 +52,6 @@ import org.matsim.freight.carriers.CarrierVehicleTypes;
 import org.matsim.freight.carriers.CarriersUtils;
 import org.matsim.freight.carriers.ScheduledTour;
 import org.matsim.freight.carriers.jsprit.MatsimJspritFactory;
-import org.matsim.freight.carriers.jsprit.NetworkBasedTransportCosts;
 import org.matsim.freight.carriers.jsprit.VRPTransportCosts;
 
 public final class CarrierVehicleReRouter {
@@ -351,7 +350,7 @@ public final class CarrierVehicleReRouter {
                     }
                 } else {
                     // Netbased transport costs
-                    NetworkBasedTransportCosts.Builder tpCostsBuilder = NetworkBasedTransportCosts.Builder
+                    ZoneBasedTransportCosts.Builder tpCostsBuilder = ZoneBasedTransportCosts.Builder
                             .newInstance(carNetwork, vehicleTypes.getVehicleTypes().values());
                     tpCostsBuilder.setTravelTime(travelTimes);
                     tpCostsBuilder.setTimeSliceWidth(1800);

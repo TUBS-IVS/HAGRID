@@ -23,6 +23,9 @@ import com.graphhopper.jsprit.core.algorithm.listener.AlgorithmStartsListener;
 import com.graphhopper.jsprit.core.algorithm.listener.IterationStartsListener;
 import com.graphhopper.jsprit.core.algorithm.state.UpdateActivityTimes;
 import com.graphhopper.jsprit.core.problem.VehicleRoutingProblem;
+import com.graphhopper.jsprit.core.problem.driver.Driver;
+import com.graphhopper.jsprit.core.problem.solution.route.activity.TourActivity;
+import com.graphhopper.jsprit.core.problem.vehicle.Vehicle;
 import com.graphhopper.jsprit.core.problem.cost.TransportTime;
 import com.graphhopper.jsprit.core.problem.cost.VehicleRoutingActivityCosts;
 import com.graphhopper.jsprit.core.problem.solution.SolutionCostCalculator;
@@ -40,6 +43,19 @@ public class DepartureTimeReScheduler
   private final int maxRouteDuration;
   private SolutionCostCalculator objective;
   private VehicleRoutingProblemSolution initial;
+
+  /** Delay departure only when a forward replay can still reach the first window. */
+  static double departureForWindow(
+      TransportTime costs, Vehicle vehicle, Driver driver, TourActivity stop, double earliest) {
+    double start = stop.getTheoreticalEarliestOperationStartTime();
+    if (start <= earliest) return earliest;
+    var from = vehicle.getStartLocation();
+    var to = stop.getLocation();
+    double candidate = start - costs.getBackwardTransportTime(from, to, start, driver, vehicle);
+    if (candidate <= earliest) return earliest;
+    double arrival = candidate + costs.getTransportTime(from, to, candidate, driver, vehicle);
+    return arrival <= start + 1e-6 ? candidate : earliest;
+  }
 
   public DepartureTimeReScheduler() {
     this(HAGRIDRouterUtils.MAXROUTEDURATION);
@@ -81,9 +97,8 @@ public class DepartureTimeReScheduler
         if (route.isEmpty()) continue;
         var first = route.getActivities().getFirst();
         double departure = route.getDepartureTime();
-        double travel = problem.getTransportCosts().getTransportTime(route.getStart().getLocation(),
-            first.getLocation(), departure, route.getDriver(), route.getVehicle());
-        double later = first.getTheoreticalEarliestOperationStartTime() - travel;
+        double later = departureForWindow(
+            problem.getTransportCosts(), route.getVehicle(), route.getDriver(), first, departure);
         if (later > departure) {
           route.getStart().setEndTime(later);
           changed = true;

@@ -80,10 +80,8 @@ public class UpdateDepartureTimeAndPracticalTimeWindows implements ReverseActivi
 	public double getNewDepartureTime(VehicleRoute route){
 		double earliestDepartureTime = route.getDepartureTime();
 		TourActivity firstActivity = route.getActivities().get(0);
-		double tpTime_startToFirst = transportCosts.getTransportTime(route.getStart().getLocation(), firstActivity.getLocation(), 
-				earliestDepartureTime, null, route.getVehicle());
-		double newDepartureTime = Math.max(earliestDepartureTime, firstActivity.getTheoreticalEarliestOperationStartTime()-tpTime_startToFirst);
-		return newDepartureTime;
+		return DepartureTimeReScheduler.departureForWindow(
+				transportCosts, route.getVehicle(), route.getDriver(), firstActivity, earliestDepartureTime);
 	}
 
 }

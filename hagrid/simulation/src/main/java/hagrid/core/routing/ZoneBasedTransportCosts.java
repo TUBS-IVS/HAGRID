@@ -14,6 +14,7 @@ package hagrid.core.routing;
 
 import com.graphhopper.jsprit.core.problem.Location;
 import com.graphhopper.jsprit.core.problem.VehicleRoutingProblem;
+import com.graphhopper.jsprit.core.problem.cost.TransportTime;
 import com.graphhopper.jsprit.core.problem.cost.VehicleRoutingTransportCosts;
 import com.graphhopper.jsprit.core.problem.driver.Driver;
 import com.graphhopper.jsprit.core.problem.vehicle.Vehicle;
@@ -29,7 +30,6 @@ import org.matsim.core.router.util.LeastCostPathCalculator.Path;
 import org.matsim.core.router.util.LeastCostPathCalculatorFactory;
 import org.matsim.core.router.util.TravelDisutility;
 import org.matsim.core.router.util.TravelTime;
-import org.matsim.core.utils.geometry.CoordUtils;
 import org.matsim.core.utils.misc.Counter;
 import org.matsim.freight.carriers.CarrierVehicle;
 import org.matsim.freight.carriers.jsprit.FiFoTravelTime;
@@ -88,7 +88,6 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 
 	private static final Logger LOGGER = LogManager.getLogger(ZoneBasedTransportCosts.class);
 
-	private final Map<Id<Link>, Integer> zoneCache = new ConcurrentHashMap<>();
 	private final Map<String, Id<Link>> idCache = new ConcurrentHashMap<>();
 
 	public interface InternalLeastCostPathCalculatorListener {
@@ -423,10 +422,6 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 
 	private boolean withToll = false;
 
-	private boolean zoneBasedCachingEnabled = false;
-
-	private double zoneBasedEuclideanThresholdMeters = 0.0;
-
 	private final Network network;
 
 	private int routerPoolSize = Math.max(2, Runtime.getRuntime().availableProcessors());
@@ -531,8 +526,10 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 			return this;
 		}
 
+		/** Legacy option: retain exact endpoints even when older scenarios request zone keys. */
+		@Deprecated
 		public Builder enableZoneBasedCaching(boolean enabled) {
-			this.zoneBasedCachingEnabled = enabled;
+			if (enabled) LOGGER.warn("Zone aggregation is disabled. Costs use exact link pairs.");
 			return this;
 		}
 
@@ -540,7 +537,6 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 			if (thresholdMeters < 0) {
 				throw new IllegalArgumentException("Zone-based Euclidean threshold must be non-negative");
 			}
-			this.zoneBasedEuclideanThresholdMeters = thresholdMeters;
 			return this;
 		}
 
@@ -639,9 +635,8 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 
 	private final String defaultTypeId;
 
-	private final boolean zoneBasedCachingEnabled;
-
-	private final double zoneBasedEuclideanThresholdMeters;
+	private final Vehicle defaultVehicle;
+	private final LongAdder searches = new LongAdder();
 
 	private final ArrayBlockingQueue<LeastCostPathCalculator> routers;
 	private final int routerPoolSize;
@@ -676,21 +671,9 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		this.roadPricingCalc = builder.roadPricingCalculator;
 		this.timeSliceWidth = builder.timeSliceWidth;
 		this.defaultTypeId = builder.defaultTypeId;
-		this.zoneBasedCachingEnabled = builder.zoneBasedCachingEnabled;
-		this.zoneBasedEuclideanThresholdMeters = builder.zoneBasedEuclideanThresholdMeters;
+		this.defaultVehicle = getDefaultVehicle(Location.newInstance("default"));
 		this.routerPoolSize = builder.routerPoolSize;
 		this.routers = new ArrayBlockingQueue<>(routerPoolSize);
-
-		// Preload all zones into zoneCache (fast lookup during routing)
-		// for (Link link : network.getLinks().values()) {
-		// 	Object zoneAttr = link.getAttributes().getAttribute("zone");
-		// 	if (zoneAttr instanceof Integer) {
-		// 		zoneCache.put(link.getId(), (Integer) zoneAttr);
-		// 	}
-		// }
-
-		// this.ttMemorizedCounter = new Counter("#TransportCostValues cached ");
-		// this.ttRequestedCounter = new Counter("numTravelCosts requested ");
 	}
 
 	@Override
@@ -703,13 +686,9 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		if (fromId == toId || Objects.equals(fromId.getId(), toId.getId())) {
 			return ZERO;
 		}
-		if (vehicle == null) {
-			vehicle = getDefaultVehicle(fromId);
-		}
-		Link fromLink = network.getLinks().get(getLinkId(fromId.getId()));
-		Link toLink = network.getLinks().get(getLinkId(toId.getId()));
-		TransportDataKey key = createTransportDataKey(fromId, toId, Math.max(0, departureTime),
-				vehicle, fromLink, toLink);
+		Vehicle profile = vehicle == null ? defaultVehicle : vehicle;
+		var key = new TransportDataKey(fromId.getId(), toId.getId(),
+				(int) (Math.max(0, departureTime) / timeSliceWidth), profile.getType().getTypeId());
 		cacheRequestedCounter.incCounter();
 		recordCacheRequest();
 		TransportData data = costCache.get(key);
@@ -718,12 +697,21 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 			recordCacheHit();
 			return data;
 		}
-		informStartCalc();
-		try {
-			return computeAndCacheTransportData(vehicle, key, fromLink, toLink);
-		} finally {
-			informEndCalc();
-		}
+		// Only the winning caller searches. Exceptions leave the key available for retry.
+		return costCache.computeIfAbsent(key, k -> {
+			searches.increment();
+			informStartCalc();
+			try {
+				TransportData calculated = computeTransportData(profile, k,
+						network.getLinks().get(getLinkId(k.getFrom())),
+						network.getLinks().get(getLinkId(k.getTo())));
+				cacheMemorizedCounter.incCounter();
+				recordCacheMemoized();
+				return calculated;
+			} finally {
+				informEndCalc();
+			}
+		});
 	}
 
 	private VehicleImpl getDefaultVehicle(Location fromId) {
@@ -750,13 +738,6 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		return transportData(fromId, toId, departureTime, vehicle).transportCosts;
 	}
 
-	private Integer getZone(Link link) {
-		return zoneCache.computeIfAbsent(link.getId(), id -> {
-			Object zoneAttr = link.getAttributes().getAttribute("zone");
-			return (zoneAttr instanceof Integer) ? (Integer) zoneAttr : null;
-		});
-	}
-
 	@Override
 	public double getDistance(Location fromId, Location toId, double departureTime, Vehicle vehicle) {
 		return transportData(fromId, toId, departureTime, vehicle).transportDistance;
@@ -780,10 +761,15 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 	@Override
 	public double getBackwardTransportTime(Location fromId, Location toId, double arrivalTime, Driver driver,
 			Vehicle vehicle) {
+		return backwardDuration(this, timeSliceWidth, fromId, toId, arrivalTime, driver, vehicle);
+	}
+
+	static double backwardDuration(TransportTime costs, int timeSliceWidth, Location fromId,
+			Location toId, double arrivalTime, Driver driver, Vehicle vehicle) {
 		if (!Double.isFinite(arrivalTime)) throw new IllegalArgumentException("Invalid arrival time: " + arrivalTime);
 		double probe = arrivalTime;
 		while (true) {
-			double duration = getTransportTime(fromId, toId, probe, driver, vehicle);
+			double duration = costs.getTransportTime(fromId, toId, probe, driver, vehicle);
 			double start = (int) (probe / timeSliceWidth) * (double) timeSliceWidth;
 			if (start <= 0 || arrivalTime - duration >= start) {
 				// A jump at a boundary may require arriving early and waiting.
@@ -796,31 +782,6 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 	private org.matsim.vehicles.Vehicle getMatsimVehicle(Vehicle vehicle) {
 		String key = vehicle.getId() + "|" + vehicle.getType().getTypeId();
 		return matsimVehicles.computeIfAbsent(key, k -> new MatsimVehicleWrapper(vehicle));
-	}
-
-	private TransportDataKey createTransportDataKey(Location fromId, Location toId, double time, Vehicle vehicle,
-			Link fromLink, Link toLink) {
-		String typeId = vehicle.getType().getTypeId();
-		int timeSlice = (int) (time / timeSliceWidth);
-
-		if (zoneBasedCachingEnabled && fromLink != null && toLink != null) {
-			Integer fromZone = getZone(fromLink);
-			Integer toZone = getZone(toLink);
-
-			if (fromZone != null && toZone != null && !fromZone.equals(toZone)) {
-				boolean useZoneKey = true;
-				if (zoneBasedEuclideanThresholdMeters > 0) {
-					double directDistance = CoordUtils.calcEuclideanDistance(fromLink.getCoord(), toLink.getCoord());
-					useZoneKey = directDistance >= zoneBasedEuclideanThresholdMeters;
-				}
-
-				if (useZoneKey) {
-					return new TransportDataKey("zone_" + fromZone, "zone_" + toZone, timeSlice, typeId);
-				}
-			}
-		}
-
-		return new TransportDataKey(fromId.getId(), toId.getId(), timeSlice, typeId);
 	}
 
 	private Id<Link> getLinkId(String id) {
@@ -892,7 +853,7 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		return roadPricingCalc;
 	}
 
-	private TransportData computeAndCacheTransportData(Vehicle vehicle, TransportDataKey key,
+	private TransportData computeTransportData(Vehicle vehicle, TransportDataKey key,
 			Link fromLink, Link toLink) {
 		// Use a fixed representative, independent of which worker requests this time bin first.
 		double departureTime = key.getTime() * timeSliceWidth;
@@ -900,6 +861,9 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		Path path = getRouter().calcLeastCostPath(fromLink.getToNode(), toLink.getFromNode(),
 				departureTime, null, matsimVehicle);
 
+		if (path == null) {
+			return new TransportData(Double.MAX_VALUE, Double.MAX_VALUE, Double.MAX_VALUE);
+		}
 		double additionalCostTo = travelDisutility.getLinkTravelDisutility(toLink, departureTime + path.travelTime,
 				null, matsimVehicle);
 		double additionalTimeTo = travelTime.getLinkTravelTime(toLink, departureTime + path.travelTime, null,
@@ -910,18 +874,8 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 			travelDistance += link.getLength();
 		}
 
-		TransportData newData = new TransportData(path.travelCost + additionalCostTo,
+		return new TransportData(path.travelCost + additionalCostTo,
 				path.travelTime + additionalTimeTo, travelDistance);
-		TransportData existing = costCache.putIfAbsent(key, newData);
-		if (existing == null) {
-			cacheMemorizedCounter.incCounter();
-			recordCacheMemoized();
-			existing = newData;
-		} else {
-			cacheHitCounter.incCounter();
-			recordCacheHit();
-		}
-		return existing;
 	}
 
 	private void recordCacheRequest() {
@@ -946,7 +900,7 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		long periodMemoized = Math.max(0L, totalMemoized - lastSummaryTotalMemoized.getAndSet(totalMemoized));
 
 		return new CacheStatsSnapshot(costCache.size(), totalRequests, totalHits, totalMemoized,
-				periodRequests, periodHits, periodMemoized);
+				periodRequests, periodHits, periodMemoized, searches.sum());
 	}
 
 	public synchronized void logCacheSummary(String contextLabel) {
@@ -958,9 +912,9 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 		long totalMisses = Math.max(0L, snapshot.totalRequests() - snapshot.totalHits());
 
 		LOGGER.info(
-				"[ZoneCostCache] {} | uniqueKeys={} | total: {} req, {} hits, {} misses (hit rate {}) | period: {} req, {} hits, {} misses (hit rate {}) | memoized+: {} (total {})",
+				"[ZoneCostCache] {} | uniqueKeys={} | searches={} coalesced={} | total: {} req, {} hits, {} misses (hit rate {}) | period: {} req, {} hits, {} misses (hit rate {}) | memoized+: {} (total {})",
 				contextLabel,
-				snapshot.uniqueEntries(),
+				snapshot.uniqueEntries(), snapshot.totalSearches(), snapshot.totalCoalesced(),
 				snapshot.totalRequests(),
 				snapshot.totalHits(),
 				totalMisses,
@@ -988,7 +942,11 @@ public class ZoneBasedTransportCosts implements VRPTransportCosts {
 			long totalMemoized,
 			long periodRequests,
 			long periodHits,
-			long periodMemoized) {
+			long periodMemoized,
+			long totalSearches) {
+		public long totalCoalesced() {
+			return Math.max(0L, totalRequests - totalHits - totalSearches);
+		}
 	}
 
 }
