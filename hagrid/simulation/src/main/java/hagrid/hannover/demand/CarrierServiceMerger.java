@@ -82,6 +82,58 @@ public class CarrierServiceMerger implements Runnable {
         return segments;
     }
 
+    /** Partition original services in the same B2B-first order as the capacity split. */
+    static List<Map<String, Map<String, Object>>> segmentMetadata(
+            Map<String, Map<String, Object>> sources, List<MergeSegment> segments) {
+        if (segments.size() == 1) return List.of(sources);
+        List<Map<String, Map<String, Object>>> result = new ArrayList<>();
+        Map<String, Integer> offsets = new HashMap<>();
+        for (var segment : segments) {
+            Map<String, Map<String, Object>> part = new LinkedHashMap<>();
+            int business = segment.b2b();
+            int privateParcels = segment.b2c();
+            for (var entry : sources.entrySet()) {
+                String id = entry.getKey();
+                var source = entry.getValue();
+                boolean b2b = source.get("type") == ParcelType.B2B;
+                int capacity = (int) source.get("capacity");
+                int start = offsets.getOrDefault(id, 0);
+                int count = Math.min(capacity - start, b2b ? business : privateParcels);
+                if (count == 0) continue;
+                int end = start + count;
+                var slice = new LinkedHashMap<>(source);
+                if (source.get("weights") instanceof List<?> weights) {
+                    if (weights.size() != capacity) {
+                        throw new IllegalStateException("Parcel weights differ from capacity for " + id);
+                    }
+                    slice.put("weights", weights.subList(start, end));
+                }
+                slice.put("capacity", count);
+                slice.put("serviceDuration", (double) source.get("serviceDuration") * count / capacity);
+                if (slice.remove("missedParcelIndices") instanceof String positions) {
+                    int missed = 0;
+                    for (String token : positions.split(";")) {
+                        int position = Integer.parseInt(token);
+                        if (position < 0 || position >= capacity) {
+                            throw new IllegalStateException("Invalid missed parcel index for " + id);
+                        }
+                        if (position >= start && position < end) missed++;
+                    }
+                    slice.put("missedParcels", missed);
+                }
+                part.put(id, slice);
+                offsets.put(id, end);
+                if (b2b) business -= count;
+                else privateParcels -= count;
+            }
+            if (business != 0 || privateParcels != 0) {
+                throw new IllegalStateException("Cannot fill merged segment " + segment);
+            }
+            result.add(part);
+        }
+        return result;
+    }
+
     /**
      * Speed and acceleration configuration used for realistic travel time
      * calculation between service coordinates.
@@ -244,7 +296,7 @@ public class CarrierServiceMerger implements Runnable {
                 double totalDuration = 0.0;
 
                 List<Coord> coords = new ArrayList<>();
-                Map<String, Object> mergedMeta = new LinkedHashMap<>();
+                Map<String, Map<String, Object>> mergedMeta = new LinkedHashMap<>();
 
                 for (CarrierService s : services) {
                     totalCapacity += s.getCapacityDemand();
@@ -256,10 +308,6 @@ public class CarrierServiceMerger implements Runnable {
                     if (ParcelType.B2C == type)
                         b2c += s.getCapacityDemand();
 
-                    Coord coordObj = (Coord) s.getAttributes().getAttribute("coord");
-                    if (coordObj instanceof Coord)
-                        coords.add((Coord) coordObj);
-
                     Map<String, Object> singleMeta = new LinkedHashMap<>();
 
                     s.getAttributes().getAsMap().forEach((attrName, attrValue) -> {
@@ -270,7 +318,7 @@ public class CarrierServiceMerger implements Runnable {
                         } else if ("coord".equals(attrName) && attrValue instanceof Coord coord) {
                             // Coord als [x, y]
                             singleMeta.put("coord", Arrays.asList(coord.getX(), coord.getY()));
-                            coords.add(coord); // für Fahrtzeitberechnung
+                            coords.add(coord);
                         } else {
                             // alle anderen raw übernehmen
                             singleMeta.put(attrName, attrValue);
@@ -316,13 +364,7 @@ public class CarrierServiceMerger implements Runnable {
                 final int segCap = Math.min(demandBorder, hagridConfig.getMinVehicleCapacity(operator));
                 List<MergeSegment> segments = splitMergeGroup(totalCapacity, segCap, finalDuration, b2b, b2c);
 
-                String mergedMetaJson = null;
-                try {
-                    mergedMetaJson = objectMapper.writeValueAsString(mergedMeta);
-                } catch (JsonProcessingException e) {
-                    LOGGER.error("Failed to write merged service metadata", e);
-                }
-
+                var metadata = segmentMetadata(mergedMeta, segments);
                 int seg = 0;
                 for (MergeSegment segment : segments) {
                     // Parcel type reflects this sub-stop's own B2B/B2C mix (a split may yield pure
@@ -362,8 +404,11 @@ public class CarrierServiceMerger implements Runnable {
                     mergedService.getAttributes().putAttribute("serviceDuration", (int) (totalDuration * segFraction));
                     mergedService.getAttributes().putAttribute("travelDuration", (int) (timeBonus * segFraction));
                     mergedService.getAttributes().putAttribute("type", segType);
-                    if (mergedMetaJson != null) {
-                        mergedService.getAttributes().putAttribute("mergedMetadata", mergedMetaJson);
+                    try {
+                        mergedService.getAttributes().putAttribute("mergedMetadata",
+                                objectMapper.writeValueAsString(metadata.get(seg)));
+                    } catch (JsonProcessingException e) {
+                        throw new IllegalStateException("Cannot write metadata for " + newServiceId, e);
                     }
 
                     CarriersUtils.addService(carrier, mergedService);

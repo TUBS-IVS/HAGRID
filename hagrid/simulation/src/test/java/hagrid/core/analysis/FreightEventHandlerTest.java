@@ -4,7 +4,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.events.ActivityEndEvent;
-import org.matsim.api.core.v01.events.LinkLeaveEvent;
+import org.matsim.api.core.v01.events.LinkEnterEvent;
 import org.matsim.api.core.v01.network.Link;
 import org.matsim.api.core.v01.population.Person;
 import org.matsim.vehicles.Vehicle;
@@ -40,13 +40,12 @@ class FreightEventHandlerTest {
     }
 
     @Test
-    @DisplayName("LinkLeaveEvent for a ct_cep_size van is recorded as a vehicle tour")
+    @DisplayName("LinkEnterEvent for a ct_cep_size van is recorded as a vehicle tour")
     void recordsCtCepSizeVanTour() {
         FreightEventHandler h = new FreightEventHandler();
         Id<Vehicle> v = Id.create(LMD_VAN_L, Vehicle.class);
-        h.handleEvent(new LinkLeaveEvent(28800.0, v, Id.createLinkId("linkA")));
-        h.handleEvent(new LinkLeaveEvent(28860.0, v, Id.createLinkId("linkB")));
-
+        h.handleEvent(new LinkEnterEvent(28800.0, v, Id.createLinkId("linkA")));
+        h.handleEvent(new LinkEnterEvent(28860.0, v, Id.createLinkId("linkA")));
         assertThat(h.getVehicleTours()).containsKey(LMD_VAN_L);
         assertThat(h.getVehicleTours().get(LMD_VAN_L)).hasSize(2);
     }
@@ -59,6 +58,7 @@ class FreightEventHandlerTest {
         h.handleEvent(new ActivityEndEvent(28800.0, Id.create(LMD_VAN_L, Person.class),
                 Id.createLinkId("depotLink"), null, "start"));
 
+        assertThat(h.getVehicleTours().get(LMD_VAN_L)).isEmpty();
         assertThat(h.getTourStarts()).isNotEmpty();
         assertThat(h.getTourStarts().get(0).vehicleId()).isEqualTo(LMD_VAN_L);
     }

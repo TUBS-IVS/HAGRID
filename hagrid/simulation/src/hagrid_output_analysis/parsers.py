@@ -15,9 +15,10 @@ here; the caller is responsible for that join.
 from __future__ import annotations
 
 import gzip
+import logging
 import json
 import xml.etree.ElementTree as ET
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Any
 
 import matsim
@@ -42,6 +43,7 @@ def _classify_vehicle(vehicle: str) -> str | None:
     if (
         "_CEP_Vehicle_" in vehicle
         or "_veh_cep_" in vehicle
+        or "ct_cep_size" in vehicle
         or "_egrocery_van_" in vehicle
     ):
         return "van_count"
@@ -53,7 +55,7 @@ def _classify_vehicle(vehicle: str) -> str | None:
 _FREIGHT_KEYWORDS: tuple[str, ...] = (
     "_Supply_Vehicle_", "_veh_supply_",
     "_CEP_Vehicle_", "_veh_cep_",
-    "_egrocery_van_",
+    "_egrocery_van_", "ct_cep_size", "freight_",
     "_cargoBike_", "_cargobike_",
 )
 
@@ -64,7 +66,7 @@ def parse_events(
 ) -> dict[str, Any]:
     """**Single-pass** event parser.
 
-    Reads ``left link``, ``actstart``, and ``actend`` events in one
+    Reads ``entered link``, ``actstart``, and ``actend`` events in one
     pass and returns all data previously gathered by ``parse_events``
     *and* ``create_plot_data``.
 
@@ -81,13 +83,12 @@ def parse_events(
         service_end_events : list[dict]   – actend where actType == 'service'
     """
     events = matsim.event_reader(
-        event_file, types="left link,actstart,actend",
+        event_file, types="entered link,actstart,actend",
     )
 
     link_counts: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     vehicle_tour: dict[str, list[tuple[str, float]]] = defaultdict(list)
     service_events: dict[str, list[str]] = defaultdict(list)
-    last_link: dict[str, str] = {}
 
     # For plot_data (previously a second pass)
     tour_start_events: list[dict] = []
@@ -103,7 +104,7 @@ def parse_events(
         nr_events += 1
         etype = ev["type"]
 
-        if etype == "left link":
+        if etype == "entered link":
             vehicle = ev["vehicle"]
             link = ev["link"]
             time = ev["time"]
@@ -111,25 +112,19 @@ def parse_events(
             if vtype is None:
                 continue
 
-            # De-duplicate consecutive same-link entries
-            if link != last_link.get(vehicle):
-                link_counts[link][vtype] += 1
-                vehicle_tour[vehicle].append((link, time))
-                last_link[vehicle] = link
-
-                # sub-size counting for vans
-                if vtype == "van_count":
-                    if "size_m" in vehicle:
-                        link_counts[link]["m_count"] += 1
-                    elif "size_xl" in vehicle:
-                        link_counts[link]["xl_count"] += 1
+            link_counts[link][vtype] += 1
+            vehicle_tour[vehicle].append((link, time))
+            if vtype == "van_count":
+                if "size_m" in vehicle:
+                    link_counts[link]["m_count"] += 1
+                elif "size_xl" in vehicle:
+                    link_counts[link]["xl_count"] += 1
 
         elif etype == "actstart":
             person = ev.get("person", "")
             act = ev.get("actType", "")
 
             if act == "end" and any(kw in person for kw in _FREIGHT_KEYWORDS):
-                vehicle_tour[person].append((ev["link"], ev["time"]))
                 tour_end_events.append(ev)
 
             elif act == "service":
@@ -271,6 +266,58 @@ def build_plot_data(
 # Carrier XML parsing
 # ====================================================================
 
+def _restore_legacy_splits(carrier: Carrier) -> None:
+    """Older writers copied all originals into every _sN segment.
+
+    Recover weights in source order within each parcel type. Individual
+    failure indices were unavailable, so fill earlier segments first.
+    """
+    groups = defaultdict(list)
+    for service in carrier.services.values():
+        group, _, index = service.service_id.rpartition("_s")
+        raw = service.get_attr("mergedMetadata")
+        if raw and index.isdigit():
+            groups[group].append((int(index), service))
+    for group, segments in groups.items():
+        segments.sort(key=lambda pair: pair[0])
+        raw = segments[0][1].get_attr("mergedMetadata")
+        if any(s.get_attr("mergedMetadata") != raw for _, s in segments):
+            continue
+        sources = json.loads(raw)
+        total = sum(int(meta["capacity"]) for meta in sources.values())
+        if total <= segments[0][1].capacity_demand:
+            continue
+        if total != sum(s.capacity_demand for _, s in segments):
+            raise ValueError(f"{group}: incomplete legacy split")
+        logging.getLogger(__name__).warning(
+            "%s: legacy split lacks parcel positions. Allocating failures in segment order.", group,
+        )
+        offsets = defaultdict(int)
+        failures = Counter(carrier.missed_deliveries)
+        for _, service in segments:
+            quota = {k: int(service.get_attr(k.lower(), 0)) for k in ("B2B", "B2C")}
+            part = {}
+            for sid, meta in sources.items():
+                kind = meta["type"]
+                start = offsets[sid]
+                cap = int(meta["capacity"])
+                n = min(quota[kind], cap - start)
+                if n <= 0:
+                    continue
+                piece = dict(meta, capacity=n, missedParcels=min(n, failures[sid]))
+                if "weights" in meta:
+                    piece["weights"] = meta["weights"][start:start+n]
+                if "serviceDuration" in meta:
+                    piece["serviceDuration"] *= n / cap
+                part[sid] = piece
+                failures[sid] -= piece["missedParcels"]
+                quota[kind] -= n
+                offsets[sid] += n
+            if any(quota.values()) or sum(p["capacity"] for p in part.values()) != service.capacity_demand:
+                raise ValueError(f"{group}: inconsistent legacy parcel types")
+            service.extra["mergedMetadata"] = json.dumps(part)
+
+
 def parse_carriers_from_xml(
     source: str | ET.Element,
 ) -> list[Carrier]:
@@ -304,11 +351,17 @@ def parse_carriers_from_xml(
         carrier = Carrier(carrier_id)
 
         # Missed deliveries
+        declared_missed = None
         for attr_block in carrier_xml.findall("m:attributes", ns):
             for attr in attr_block.findall("m:attribute", ns):
-                if attr.attrib.get("name") == "missedParcelDeliveriesAsString":
+                if attr.attrib.get("name") == "missedParcels":
+                    declared_missed = int(attr.text)
+                elif attr.attrib.get("name") == "missedParcelDeliveriesAsString":
                     raw = (attr.text or "").replace("[", "").replace("]", "").replace(" ", "")
                     carrier.missed_deliveries = [s for s in raw.split(",") if s]
+
+        if declared_missed is not None and declared_missed != len(carrier.missed_deliveries):
+            raise ValueError(f"{carrier_id}: missedParcels differs from the failure list")
 
         # Services
         for svc_xml in carrier_xml.findall(".//m:service", ns):
@@ -344,6 +397,8 @@ def parse_carriers_from_xml(
             carrier.add_service(
                 Service("service", sid, demand, dur, svc_link, extra)
             )
+
+        _restore_legacy_splits(carrier)
 
         # Plans → Vehicles
         for plan_xml in carrier_xml.findall(".//m:plan", ns):

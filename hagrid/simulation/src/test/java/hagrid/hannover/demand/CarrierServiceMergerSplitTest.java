@@ -4,7 +4,14 @@ import hagrid.hannover.demand.CarrierServiceMerger.MergeSegment;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import hagrid.core.util.Delivery.ParcelType;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import org.matsim.api.core.v01.Id;
+import org.matsim.freight.carriers.Carrier;
+import org.matsim.freight.carriers.CarrierService;
+import org.matsim.freight.carriers.CarriersUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
@@ -19,6 +26,47 @@ import static org.assertj.core.api.Assertions.within;
  */
 @DisplayName("CarrierServiceMerger — capacity-aware split of merged groups")
 class CarrierServiceMergerSplitTest {
+
+    @Test
+    void movedServicesCarryEachMissedParcelToTheFinalCarrier() {
+        var carrier = CarriersUtils.createCarrier(Id.create("hermes_30539", Carrier.class));
+        var moved = CarrierService.Builder.newInstance(
+                Id.create("service_B2C_hermes_30521_0", CarrierService.class), Id.createLinkId("target"))
+                .setCapacityDemand(3).build();
+        moved.getAttributes().putAttribute("missedParcelIndices", "0;2");
+        CarriersUtils.addService(carrier, moved);
+        CarrierGenerator.summarizeFinalDemand(carrier);
+        var attributes = carrier.getAttributes();
+        assertThat(attributes.getAttribute("numberOfParcels")).isEqualTo(3);
+        assertThat(attributes.getAttribute("missedParcels")).isEqualTo(2);
+        var expected = List.of(moved.getId(), moved.getId());
+        assertThat(attributes.getAttribute("missedParcelsAsList")).isEqualTo(expected);
+        assertThat(attributes.getAttribute("missedParcelDeliveriesAsString")).isEqualTo(expected.toString());
+    }
+
+    @Test
+    void splitsSourceWeightsAndFailuresAtTheB2bBoundary() {
+        Map<String, Map<String, Object>> sources = new LinkedHashMap<>();
+        sources.put("private", Map.of("type", ParcelType.B2C, "capacity", 3, "serviceDuration", 60.0,
+                "weights", List.of("2", "3", "5"), "missedParcelIndices", "1;2"));
+        sources.put("business", Map.of("type", ParcelType.B2B, "capacity", 1, "serviceDuration", 10.0,
+                "weights", List.of("7")));
+        var segments = CarrierServiceMerger.splitMergeGroup(4, 2, 70, 1, 3);
+        var parts = CarrierServiceMerger.segmentMetadata(sources, segments);
+        assertThat(parts.getFirst().get("business").get("weights")).isEqualTo(List.of("7"));
+        assertThat(parts.getLast()).doesNotContainKey("business");
+        var first = parts.getFirst().get("private");
+        var last = parts.getLast().get("private");
+        assertThat(first.get("weights")).isEqualTo(List.of("2"));
+        assertThat(first.get("missedParcels")).isEqualTo(0);
+        assertThat(first.get("capacity")).isEqualTo(1);
+        assertThat(first.get("serviceDuration")).isEqualTo(20.0);
+        assertThat(last.get("weights")).isEqualTo(List.of("3", "5"));
+        assertThat(last.get("missedParcels")).isEqualTo(2);
+        assertThat(last.get("capacity")).isEqualTo(2);
+        assertThat(last.get("serviceDuration")).isEqualTo(40.0);
+        assertThat(last).doesNotContainKey("missedParcelIndices");
+    }
 
     @Test
     @DisplayName("returns a single segment when the pooled demand already fits one van (no-op)")

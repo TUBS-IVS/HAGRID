@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -273,7 +273,22 @@ def add_vehicle_demand_to_result(
     expected_ids: list[str] = []
 
     for carrier in carriers:
-        missed_set = set(carrier.missed_deliveries)
+        # XML contains one service ID per failed parcel. Resolve all services
+        # first so an unassigned job is never charged to a scheduled vehicle.
+        remaining = Counter(carrier.missed_deliveries)
+        failures = {}
+        for service in carrier.services.values():
+            sid = service.service_id
+            raw = service.get_attr("mergedMetadata")
+            count = _count_merged_missed(raw, remaining) if raw else remaining.pop(sid, 0)
+            indices = service.get_attr("missedParcelIndices")
+            if indices and len(indices.split(";")) != count:
+                raise ValueError(f"{carrier.carrier_id}: missing failures for {sid}")
+            if not 0 <= count <= service.capacity_demand:
+                raise ValueError(f"{carrier.carrier_id}: invalid missed count {count} for {sid}")
+            failures[sid] = count
+        if any(remaining.values()):
+            raise ValueError(f"{carrier.carrier_id}: unmatched failed parcels {+remaining}")
         svc_by_id = {s.service_id: s for s in carrier.services.values()}
 
         for v in carrier.vehicles.values():
@@ -312,15 +327,7 @@ def add_vehicle_demand_to_result(
                 b2b += s_b2b
                 b2c += s_b2c
 
-                svc_demand = s_b2b + s_b2c
-                if svc.service_id in missed_set:
-                    missed += svc_demand
-                else:
-                    raw_merged = svc.get_attr("mergedMetadata")
-                    if raw_merged:
-                        missed += _count_merged_missed(
-                            raw_merged, missed_set,
-                        )
+                missed += failures[svc.service_id]
 
             total = b2b + b2c
             cap = _vehicle_capacity_from_id(vid, vtypes)
@@ -376,8 +383,6 @@ def enrich_vehicle_spatial(
 
     from collections import defaultdict
     from shapely.geometry import MultiPoint, Point
-    from shapely.ops import transform as shapely_transform
-    import pyproj
 
     vehicle_coords: dict[str, list] = defaultdict(list)
     vehicle_weights: dict[str, list] = defaultdict(list)
@@ -431,7 +436,7 @@ def enrich_vehicle_spatial(
                                 Point(float(x), float(y))
                             )
                         if "weights" in meta:
-                            for w in meta["weights"]:
+                            for w in _parse_weights(meta["weights"]):
                                 try:
                                     vehicle_weights[vid].append(
                                         max(float(w), 0.1)
@@ -447,18 +452,13 @@ def enrich_vehicle_spatial(
     out["coords_list"] = out["vehicle_id"].map(coords_series)
     out["weights_list"] = out["vehicle_id"].map(weights_series)
 
-    # Convex-hull delivery area (EPSG 25832 → EPSG 3857 for m² area)
-    _project = pyproj.Transformer.from_crs(
-        "epsg:25832", "epsg:3857", always_xy=True,
-    ).transform
-
+    # Hannover input coordinates are already metric (ETRS89 / UTM zone 32N).
     def _calc_area_km2(coords):
         if not isinstance(coords, list) or len(coords) < 3:
             return 0.0
         try:
             hull = MultiPoint(coords).convex_hull
-            hull_m = shapely_transform(_project, hull)
-            return round(hull_m.area / 1e6, 3)
+            return round(hull.area / 1e6, 3)
         except Exception:
             return 0.0
 
@@ -773,14 +773,9 @@ def build_kpi_summary(
 
 def _count_merged_missed(
     raw_merged: str,
-    missed_set: set[str],
+    remaining: Counter[str],
 ) -> int:
-    """Parse ``mergedMetadata`` JSON and return total missed sub-demand.
-
-    Each key in the JSON dict is a sub-service ID.  If it appears in
-    *missed_set*, its demand (``capacity`` or ``len(weights)``) is
-    counted.
-    """
+    """Consume failed parcels once per original service, respecting split metadata."""
     missed = 0
     try:
         merged_dict: dict = json.loads(raw_merged)
@@ -789,9 +784,8 @@ def _count_merged_missed(
         return 0
 
     for sid, md in merged_dict.items():
-        if sid not in missed_set:
+        if not remaining[sid] and not md.get("missedParcels") and not md.get("missedParcelIndices"):
             continue
-
         cap = int(md.get("capacity", 0) or 0)
         weights = _parse_weights(md.get("weights", []))
 
@@ -801,7 +795,15 @@ def _count_merged_missed(
                 sid, cap, len(weights),
             )
 
-        missed += cap if cap > 0 else (len(weights) if weights else 1)
+        capacity = cap or len(weights) or 1
+        indices = md.get("missedParcelIndices")
+        if indices and len(indices.split(";")) != remaining[sid]:
+            raise ValueError(f"Failure list disagrees with parcel indices for {sid}")
+        count = int(md.get("missedParcels", min(capacity, remaining[sid])))
+        if not 0 <= count <= min(capacity, remaining[sid]):
+            raise ValueError(f"Invalid failed parcel count {count} for {sid}")
+        remaining[sid] -= count
+        missed += count
 
     return missed
 

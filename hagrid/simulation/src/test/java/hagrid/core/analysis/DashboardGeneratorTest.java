@@ -10,7 +10,7 @@ import org.matsim.api.core.v01.Coord;
 import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.events.ActivityEndEvent;
 import org.matsim.api.core.v01.events.ActivityStartEvent;
-import org.matsim.api.core.v01.events.LinkLeaveEvent;
+import org.matsim.api.core.v01.events.LinkEnterEvent;
 import org.matsim.api.core.v01.network.Link;
 import org.matsim.api.core.v01.network.Network;
 import org.matsim.api.core.v01.network.NetworkFactory;
@@ -147,15 +147,16 @@ class DashboardGeneratorTest {
 
         FreightEventHandler h = new FreightEventHandler();
         h.handleEvent(new ActivityEndEvent(100, pid, Id.createLinkId("a"), null, "start"));
-        h.handleEvent(new LinkLeaveEvent(110, vid, Id.createLinkId("a")));      // access 1 km
-        h.handleEvent(new LinkLeaveEvent(120, vid, Id.createLinkId("b")));      // access 2 km
+        h.handleEvent(new LinkEnterEvent(110, vid, Id.createLinkId("a")));      // access 1 km
+        h.handleEvent(new LinkEnterEvent(120, vid, Id.createLinkId("b")));      // access 2 km
         h.handleEvent(new ActivityStartEvent(130, pid, Id.createLinkId("s1"), null, "service"));
         h.handleEvent(new ActivityEndEvent(200, pid, Id.createLinkId("s1"), null, "service"));
-        h.handleEvent(new LinkLeaveEvent(210, vid, Id.createLinkId("c")));      // between stops: neither
+        h.handleEvent(new LinkEnterEvent(210, vid, Id.createLinkId("c")));      // between stops: neither
         h.handleEvent(new ActivityStartEvent(220, pid, Id.createLinkId("s2"), null, "service"));
         h.handleEvent(new ActivityEndEvent(300, pid, Id.createLinkId("s2"), null, "service"));
-        h.handleEvent(new LinkLeaveEvent(310, vid, Id.createLinkId("d")));      // egress 4 km
-        h.handleEvent(new ActivityStartEvent(320, pid, Id.createLinkId("a"), null, "end"));  // egress 1 km
+        h.handleEvent(new LinkEnterEvent(310, vid, Id.createLinkId("d")));      // egress 4 km
+        h.handleEvent(new LinkEnterEvent(315, vid, Id.createLinkId("a")));      // egress 1 km
+        h.handleEvent(new ActivityStartEvent(320, pid, Id.createLinkId("a"), null, "end"));
 
         StemKm stem = DashboardGenerator.eventStemKmByVehicle(h, net).get(veh);
 

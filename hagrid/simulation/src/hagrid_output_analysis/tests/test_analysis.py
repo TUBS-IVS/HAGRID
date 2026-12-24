@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 
 import numpy as np
 import pandas as pd
@@ -59,41 +60,41 @@ class TestCountMergedMissed:
             "sub_B": {"capacity": 2, "weights": [1, 2]},
         })
         # Only sub_A is missed
-        assert _count_merged_missed(merged, {"sub_A"}) == 3
+        assert _count_merged_missed(merged, Counter(sub_A=2)) == 2
 
     def test_all_missed(self):
         merged = json.dumps({
             "sub_A": {"capacity": 3, "weights": [1, 2, 3]},
             "sub_B": {"capacity": 2, "weights": [1, 2]},
         })
-        assert _count_merged_missed(merged, {"sub_A", "sub_B"}) == 5
+        assert _count_merged_missed(merged, Counter(sub_A=3, sub_B=2)) == 5
 
     def test_none_missed(self):
         merged = json.dumps({
             "sub_A": {"capacity": 3, "weights": [1, 2, 3]},
         })
-        assert _count_merged_missed(merged, set()) == 0
+        assert _count_merged_missed(merged, Counter()) == 0
 
     def test_bad_json(self):
-        assert _count_merged_missed("not valid json!!!", {"x"}) == 0
+        assert _count_merged_missed("not valid json!!!", Counter(x=1)) == 0
 
     def test_no_capacity_uses_weights_length(self):
         merged = json.dumps({
             "sub_A": {"capacity": 0, "weights": [1, 2]},
         })
-        assert _count_merged_missed(merged, {"sub_A"}) == 2
+        assert _count_merged_missed(merged, Counter(sub_A=2)) == 2
 
     def test_no_capacity_no_weights_defaults_to_1(self):
         merged = json.dumps({
             "sub_A": {},
         })
-        assert _count_merged_missed(merged, {"sub_A"}) == 1
+        assert _count_merged_missed(merged, Counter(sub_A=1)) == 1
 
     def test_weights_as_json_string(self):
         merged = json.dumps({
             "sub_A": {"capacity": 2, "weights": "[1.0, 2.0]"},
         })
-        assert _count_merged_missed(merged, {"sub_A"}) == 2
+        assert _count_merged_missed(merged, Counter(sub_A=2)) == 2
 
 
 # ====================================================================
@@ -121,20 +122,21 @@ class TestVehicleCapacity:
 
 class TestMatchCostParams:
     def test_size_l(self):
-        cap, fix, km = _match_cost_params("freight_dhl_veh_size_l_1")
+        cap, fix, km, per_second = _match_cost_params("freight_dhl_veh_size_l_1")
         assert cap == COST_PARAMS_BY_SIZE["size_l"][0]
         assert fix == COST_PARAMS_BY_SIZE["size_l"][1]
+        assert (km, per_second) == (COST_PARAMS_BY_SIZE["size_l"][2], 0.0)
 
     def test_size_m(self):
-        cap, _, _ = _match_cost_params("freight_dhl_veh_size_m_1")
+        cap, _, _, _ = _match_cost_params("freight_dhl_veh_size_m_1")
         assert cap == 165
 
     def test_supply(self):
-        cap, _, _ = _match_cost_params("freight_dhl_veh_supply_light_van_1")
+        cap, _, _, _ = _match_cost_params("freight_dhl_veh_supply_light_van_1")
         assert cap == 230
 
     def test_default_fallback(self):
-        cap, _, _ = _match_cost_params("some_unknown_vehicle")
+        cap, _, _, _ = _match_cost_params("some_unknown_vehicle")
         assert cap == COST_PARAMS_BY_SIZE["default"][0]
 
 
@@ -288,8 +290,8 @@ class TestAddVehicleDemandToResult:
             [dhl_carrier_with_missed], result,
         )
 
-        # sub_svc_A has capacity=2 and is missed
-        assert enriched.loc[0, "missed deliveries"] == 2
+        # One of the two parcels in sub_svc_A failed.
+        assert enriched.loc[0, "missed deliveries"] == 1
 
     def test_unmatched_vehicles_stay_nan(self, sample_carrier: Carrier):
         result = pd.DataFrame({

@@ -57,7 +57,7 @@ public class DashboardGenerator {
     private Set<String> excludedLowUtilVehicles = Set.of();
 
     // ── Pre-computed event-based maps (filled once at generate() start) ──
-    /** eventVehicleId → total tour km (sum of network link lengths for all link-leave events) */
+    /** eventVehicleId → total tour km (sum of network link lengths for all link-enter events) */
     private Map<String, Double> evtTourKm;
     /** eventVehicleId → depot departure time (seconds of day) */
     private Map<String, Double> evtDepSec;
@@ -109,10 +109,9 @@ public class DashboardGenerator {
      * Access/egress distance of one tour, measured on the links the vehicle actually
      * drove -- never on the planned route.
      *
-     * <p>{@code visits} are the vehicle's link-leave visits plus the depot link of its
-     * tour-end activity, i.e. exactly the summands of {@link #evtTourKm}; {@code svc}
-     * are its service start/end events. A link left at or before the FIRST service start
-     * is access (depot to first stop), a link left at or after the LAST service end is
+     * <p>{@code visits} are the vehicle's link entries, i.e. exactly the summands of {@link #evtTourKm}; {@code svc}
+     * are its service start/end events. A link entered at or before the FIRST service start
+     * is access (depot to first stop), a link entered at or after the LAST service end is
      * egress (last stop back to the depot). Everything in between is inter-stop
      * line-haul and belongs to neither.</p>
      *
@@ -175,7 +174,7 @@ public class DashboardGenerator {
      * same ground-truth data (MATSim events) instead of carrier-XML plans.
      */
     private void precomputeEventMaps() {
-        // 1) Tour km per vehicle (from link-leave events + network lengths)
+        // 1) Tour km per vehicle (from link-enter events + network lengths)
         evtTourKm = new HashMap<>();
         for (var entry : eventHandler.getVehicleTours().entrySet()) {
             double km = 0;
@@ -2549,7 +2548,7 @@ body{font-family:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
 <div style="padding:6px 22px 12px;overflow-x:auto">
 <div class="cc" style="padding:0;overflow:hidden">
 <table class="rtbl" id="routEffTable">
-<thead><tr><th title="Logistics service provider / CEP carrier">Provider</th><th class="num" title="Total number of delivery tours (one per vehicle)">Tours</th><th class="num" title="Average number of delivery stops per tour">Avg Stops</th><th class="num" title="Average tour distance in km (depot \u2192 deliveries \u2192 depot)">Avg km</th><th class="num" title="Average tour duration in hours (departure to return)">Avg Dur (h)</th><th class="num" title="Delivery stops per hour \u2014 route density efficiency">Stops/h</th><th class="num" title="Delivery stops per km driven \u2014 spatial density">Stops/km</th><th class="num" title="Parcels delivered per km driven">Parcels/km</th><th class="num" title="Parcels delivered per hour (incl. service time)">Parcels/h</th><th class="num" title="Kilometres driven per parcel delivered (inverse of Parcels/km). Lower = better">km/Parcel</th><th class="num" title="Average driving speed = Tour km / Travel time (excl. service time at stops)">Speed (km/h)</th><th class="num" title="Percentage of tour time spent driving (vs. standing/servicing)">Travel %%</th><th class="num" title="Percentage of tour time spent at delivery stops (loading/unloading)">Service %%</th><th class="num" title="Depot legs as %% of driven km: depot \u2192 first stop PLUS last stop \u2192 depot. Numerator and denominator both from executed link-leave events, never from the planned route.">Stem %%</th><th class="num" title="Average vehicle utilisation = parcels / vehicle capacity">Utilisation %%</th><th class="num" title="Average cost per tour = (distance cost + time cost + overtime) / tours + vehicle fixedCostsPerDay">\u20AC/Tour</th><th class="num" title="Average cost per parcel delivered = total provider cost / parcels delivered">\u20AC/Parcel</th></tr></thead>
+<thead><tr><th title="Logistics service provider / CEP carrier">Provider</th><th class="num" title="Total number of delivery tours (one per vehicle)">Tours</th><th class="num" title="Average number of delivery stops per tour">Avg Stops</th><th class="num" title="Average tour distance in km (depot \u2192 deliveries \u2192 depot)">Avg km</th><th class="num" title="Average tour duration in hours (departure to return)">Avg Dur (h)</th><th class="num" title="Delivery stops per hour \u2014 route density efficiency">Stops/h</th><th class="num" title="Delivery stops per km driven \u2014 spatial density">Stops/km</th><th class="num" title="Parcels delivered per km driven">Parcels/km</th><th class="num" title="Parcels delivered per hour (incl. service time)">Parcels/h</th><th class="num" title="Kilometres driven per parcel delivered (inverse of Parcels/km). Lower = better">km/Parcel</th><th class="num" title="Average driving speed = Tour km / Travel time (excl. service time at stops)">Speed (km/h)</th><th class="num" title="Percentage of tour time spent driving (vs. standing/servicing)">Travel %%</th><th class="num" title="Percentage of tour time spent at delivery stops (loading/unloading)">Service %%</th><th class="num" title="Depot legs as %% of driven km: depot \u2192 first stop PLUS last stop \u2192 depot. Numerator and denominator both from executed link-enter events, never from the planned route.">Stem %%</th><th class="num" title="Average vehicle utilisation = parcels / vehicle capacity">Utilisation %%</th><th class="num" title="Average cost per tour = (distance cost + time cost + overtime) / tours + vehicle fixedCostsPerDay">\u20AC/Tour</th><th class="num" title="Average cost per parcel delivered = total provider cost / parcels delivered">\u20AC/Parcel</th></tr></thead>
 <tbody id="routEffBody"></tbody>
 </table>
 </div>
@@ -2876,7 +2875,7 @@ var showStopsOnTours=true;
     {v:Math.round(KPI.totalDistanceKm).toLocaleString('en-US')+' km',l:'Total Distance',t:'Sum of all delivery vehicle travel distances in km'},
     {v:KPI.totalTourDurationH.toFixed(0)+' h',l:'Tour Duration',t:'Sum of all delivery vehicle tour durations (depot departure to depot return, includes driving + service time)'},
     {v:KPI.totalDrivingTimeH.toFixed(0)+' h',l:'Driving Time',t:'Sum of all delivery vehicle pure driving time (excludes service time at delivery stops)'},
-    {v:KPI.eventsProcessed.toLocaleString('en-US'),l:'Events Processed',t:'Total MATSim events parsed (link leaves, activity starts/ends)'}
+    {v:KPI.eventsProcessed.toLocaleString('en-US'),l:'Events Processed',t:'Total MATSim events parsed (link entries, activity starts/ends)'}
   ];
   items.forEach(function(it){var d=document.createElement('div');d.className='kpi'+(it.cls?' '+it.cls:'');if(it.t)d.title=it.t;d.innerHTML='<div class="v">'+fm(it.v)+'</div><div class="l">'+it.l+'</div>';s.appendChild(d)});
 })();

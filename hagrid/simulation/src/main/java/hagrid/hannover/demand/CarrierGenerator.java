@@ -42,6 +42,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.StringJoiner;
 import java.util.stream.Collectors;
 import java.util.Arrays;
 import java.util.Collection;
@@ -213,9 +214,7 @@ public class CarrierGenerator implements Runnable {
                         // Reserve pooled depot capacity for the final routes, after small carriers have moved.
                         carriers.getCarriers().values().forEach(carrier -> addCarrierVehiclesToCarrier(carrier, hubList));
                 }
-                carriers.getCarriers().values().forEach(carrier -> carrier.getAttributes().putAttribute(
-                                "numberOfParcels", carrier.getServices().values().stream()
-                                                .mapToInt(CarrierService::getCapacityDemand).sum()));
+                carriers.getCarriers().values().forEach(CarrierGenerator::summarizeFinalDemand);
 
                 LOGGER.info("Carriers generated: {}", carriers.getCarriers().size());
 
@@ -796,11 +795,7 @@ public class CarrierGenerator implements Runnable {
         /**
          * Sets up the attributes for a given carrier based on its ID.
          *
-         * This method initializes the fleet size to infinite and sets several
-         * attributes
-         * including the provider, postal code, missed parcels count, and a list to
-         * track
-         * missed parcels.
+         * Initialize the fleet and identity. Parcel totals are computed after carrier merges.
          *
          * @param carrier   The carrier whose attributes are to be set.
          * @param carrierID The ID of the carrier, used to extract and set specific
@@ -816,12 +811,6 @@ public class CarrierGenerator implements Runnable {
                 // Extract and set the postal code (first 5 digits) attribute from the carrier
                 // ID
                 carrier.getAttributes().putAttribute("plz", carrierID.split("_")[1].substring(0, 5));
-
-                // Initialize the missed parcels count to 0
-                carrier.getAttributes().putAttribute("missedParcels", 0);
-
-                // Initialize the missed parcels list to null
-                carrier.getAttributes().putAttribute("missedParcelsAsList", null);
 
                 // Initialize the carrier type attribute to CarrierType = delivery
                 carrier.getAttributes().putAttribute("carrierType", "delivery");
@@ -1016,7 +1005,7 @@ public class CarrierGenerator implements Runnable {
                         service.getAttributes().putAttribute("weights", weightsString);
 
                         if (rate < 100.0) {
-                                determineMissedParcels(carrier, service, rate);
+                                determineMissedParcels(service, rate);
                         }
 
                         CarriersUtils.addSkill(service, "conventional");
@@ -1049,46 +1038,42 @@ public class CarrierGenerator implements Runnable {
                 }
         }
 
-        /**
-         * Determines missed parcels based on the delivery rate and updates the
-         * carrier's attributes accordingly.
-         *
-         * @param carrier The carrier for which missed parcels are being determined.
-         * @param service The service being added.
-         * @param rate    The delivery rate for the service.
-         */
-        private void determineMissedParcels(final Carrier carrier, final CarrierService service, final double rate) {
-
-                final int amount = service.getCapacityDemand();
-                int missed = 0;
-                final ArrayList<Id<CarrierService>> missedDeliveries = new ArrayList<>();
-
-                for (int a = 0; a < amount; a++) {
-                        final double randomNumber = random.nextDouble() * 100;
-
-                        if (randomNumber > rate) {
-                                missedDeliveries.add(service.getId());
-                                missed++;
+        /** Store positions in the service's ordered weights before any carrier or stop merges. */
+        private void determineMissedParcels(CarrierService service, double rate) {
+                var indices = new StringJoiner(";");
+                for (int i = 0; i < service.getCapacityDemand(); i++) {
+                        if (random.nextDouble() * 100 > rate) {
+                                indices.add(Integer.toString(i));
                         }
                 }
-
-                final int currentMissed = (int) carrier.getAttributes().getAttribute("missedParcels");
-                final int newMissed = currentMissed + missed;
-
-                carrier.getAttributes().putAttribute("missedParcels", newMissed);
-
-                // Get the current list of missed parcels and append the new missed deliveries
-                @SuppressWarnings("unchecked")
-                ArrayList<Id<CarrierService>> currentMissedList = (ArrayList<Id<CarrierService>>) carrier
-                                .getAttributes().getAttribute("missedParcelsAsList");
-
-                if (currentMissedList == null) {
-                        currentMissedList = new ArrayList<>();
+                if (indices.length() > 0) {
+                        service.getAttributes().putAttribute("missedParcelIndices", indices.toString());
                 }
+        }
 
-                currentMissedList.addAll(missedDeliveries);
-
-                carrier.getAttributes().putAttribute("missedParcelsAsList", currentMissedList);
+        /** All merge passes move services, so count failures once on their final carrier. */
+        static void summarizeFinalDemand(Carrier carrier) {
+                int parcels = 0;
+                List<Id<CarrierService>> missed = new ArrayList<>();
+                for (var service : carrier.getServices().values()) {
+                        parcels += service.getCapacityDemand();
+                        if (service.getAttributes().getAttribute("missedParcelIndices") instanceof String indices) {
+                                int previous = -1;
+                                for (String token : indices.split(";")) {
+                                        int index = Integer.parseInt(token);
+                                        if (index <= previous || index >= service.getCapacityDemand()) {
+                                                throw new IllegalStateException("Invalid missed parcel index for " + service.getId());
+                                        }
+                                        missed.add(service.getId());
+                                        previous = index;
+                                }
+                        }
+                }
+                var attributes = carrier.getAttributes();
+                attributes.putAttribute("numberOfParcels", parcels);
+                attributes.putAttribute("missedParcels", missed.size());
+                attributes.putAttribute("missedParcelsAsList", missed);
+                attributes.putAttribute("missedParcelDeliveriesAsString", missed.toString());
         }
 
         /**
@@ -1218,15 +1203,6 @@ public class CarrierGenerator implements Runnable {
          * @param carriers The carriers to be validated.
          */
         private void validateCarriers(final Carriers carriers, Map<String, ArrayList<Delivery>> deliveries) {
-
-                LOGGER.info("Validating carrier missed deliveries...");
-
-                try {
-                        validateMissedParcelDeliveries(carriers);
-                } catch (ServiceCreationException e) {
-                        LOGGER.error("Error validating missed deliveries", e);
-                }
-                LOGGER.info("Validation of carrier missed deliveries completed.");
 
                 LOGGER.info("Validating carrier services...");
 
@@ -1539,36 +1515,6 @@ public class CarrierGenerator implements Runnable {
                 }
 
                 LOGGER.debug("Validation passed for all deliveries and created services.");
-        }
-
-        /**
-         * Validates that the missed deliveries match the expected missed deliveries for
-         * each carrier.
-         *
-         * @param carriers The list of carriers to validate.
-         * @throws ServiceCreationException if validation fails.
-         */
-        private void validateMissedParcelDeliveries(Carriers carriers) throws ServiceCreationException {
-                for (Carrier carrier : carriers.getCarriers().values()) {
-                        int expectedMissedDeliveries = (int) carrier.getAttributes().getAttribute("missedParcels");
-                        @SuppressWarnings("unchecked")
-                        List<Id<CarrierService>> missedDeliveries = (List<Id<CarrierService>>) carrier.getAttributes()
-                                        .getAttribute("missedParcelsAsList");
-                        int missedSize = 0; // Initialize missedSize to 0
-                        if (missedDeliveries != null) {
-                                missedSize = missedDeliveries.size();
-                        }
-
-                        if (missedSize != expectedMissedDeliveries) {
-                                throw new ServiceCreationException("Validation failed for carrier: " + carrier.getId() +
-                                                ". Expected missed parcel deliveries: " + expectedMissedDeliveries +
-                                                ", Actual missed parcel deliveries: " + missedDeliveries.size(), null);
-                        }
-                        carrier.getAttributes().putAttribute("missedParcelDeliveriesAsString",
-                                        missedDeliveries.toString());
-                }
-
-                LOGGER.info("Validation passed for all carriers and their missed parcel deliveries.");
         }
 
         /**

@@ -19,7 +19,7 @@ import java.util.*;
  * </ul>
  */
 public class FreightEventHandler implements
-        LinkLeaveEventHandler,
+        LinkEnterEventHandler,
         ActivityStartEventHandler,
         ActivityEndEventHandler {
 
@@ -52,13 +52,12 @@ public class FreightEventHandler implements
     /** Tour end (arrival at depot) events */
     private final List<TourBoundaryEvent> tourEnds = new ArrayList<>();
 
-    private final Map<String, String> lastLink = new HashMap<>();
     private int totalEventsProcessed = 0;
 
     // ── event handling ──
 
     @Override
-    public void handleEvent(LinkLeaveEvent event) {
+    public void handleEvent(LinkEnterEvent event) {
         if (event.getTime() > DAY_END) return;
         totalEventsProcessed++;
 
@@ -66,10 +65,6 @@ public class FreightEventHandler implements
         String linkId = event.getLinkId().toString();
         VehicleType vtype = classifyVehicle(vehicleId);
         if (vtype == null) return;
-
-        // deduplicate consecutive same-link
-        if (linkId.equals(lastLink.get(vehicleId))) return;
-        lastLink.put(vehicleId, linkId);
 
         vehicleTours.computeIfAbsent(vehicleId, k -> new ArrayList<>())
                 .add(new LinkVisit(linkId, event.getTime()));
@@ -89,9 +84,6 @@ public class FreightEventHandler implements
         String linkId = event.getLinkId().toString();
 
         if ("end".equals(actType) && isFreight(person)) {
-            // Tour end = arrival back at depot
-            vehicleTours.computeIfAbsent(person, k -> new ArrayList<>())
-                    .add(new LinkVisit(linkId, event.getTime()));
             tourEnds.add(new TourBoundaryEvent(person, linkId, event.getTime()));
         } else if ("service".equals(actType) && isFreight(person)) {
             serviceEvents.computeIfAbsent(person, k -> new ArrayList<>())
@@ -109,6 +101,8 @@ public class FreightEventHandler implements
         String linkId = event.getLinkId().toString();
 
         if ("start".equals(actType) && isFreight(person)) {
+            // Same-link tours may have no traversals.
+            vehicleTours.computeIfAbsent(person, ignored -> new ArrayList<>());
             tourStarts.add(new TourBoundaryEvent(person, linkId, event.getTime()));
         } else if ("service".equals(actType) && isFreight(person)) {
             serviceEvents.computeIfAbsent(person, k -> new ArrayList<>())
