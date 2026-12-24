@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import hagrid.core.HagridConfig;
 import hagrid.core.routing.HAGRIDRouterUtils;
 import hagrid.core.routing.RoutingSolutions;
 import hagrid.core.routing.ThreadingType;
@@ -90,11 +91,31 @@ class ParallelRoutingTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = ThreadingType.class, names = {"COMPLETABLE_FUTURE", "MAT_SIM_THREAD_POOL"})
+  @EnumSource(ThreadingType.class)
+  void honorsConfiguredSearchBudgetAndReportsEveryCarrier(ThreadingType mode) {
+    var config = new HagridConfig();
+    config.routing().setJspritIterations(8);
+    var router = new Router(mode, null, config, types);
+    var delivery = group("delivery");
+    router.routeCarriers(delivery, CarrierRouter.createNetworkCosts(network, types), network, "delivery");
+    for (var carrier : delivery.getCarriers().values()) {
+      assertEquals(8, CarriersUtils.getJspritIterations(carrier), carrier.getId().toString());
+      assertTrue(RoutingSolutions.coversAllJobs(carrier, carrier.getSelectedPlan()));
+    }
+    assertEquals(delivery.getCarriers().size(), router.getMetrics().size());
+    String effectiveMode = mode == ThreadingType.SINGLE_THREAD ? "SINGLE_THREAD" : "FIXED_THREAD_POOL";
+    for (var metric : router.getMetrics()) {
+      assertEquals(effectiveMode, metric.threadingType);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(ThreadingType.class)
   @ResourceLock(Resources.SYSTEM_PROPERTIES)
   void deliveryAndSupplyReuseWorkersAndReleaseThemBeforeReturning(ThreadingType mode)
       throws InterruptedException {
-    checkWorkerCount(mode, Math.min(2, HAGRIDRouterUtils.routingThreads()));
+    int parallelism = mode == ThreadingType.SINGLE_THREAD ? 1 : HAGRIDRouterUtils.routingThreads();
+    checkWorkerCount(mode, Math.min(2, parallelism));
   }
 
   @Test
@@ -104,7 +125,7 @@ class ParallelRoutingTest {
     String saved = System.getProperty(key);
     try {
       System.setProperty(key, "1");
-      checkWorkerCount(ThreadingType.COMPLETABLE_FUTURE, 1);
+      checkWorkerCount(ThreadingType.FIXED_THREAD_POOL, 1);
       System.setProperty(key, "99999");
       assertEquals(Runtime.getRuntime().availableProcessors(), HAGRIDRouterUtils.routingThreads());
       for (String invalid : List.of("0", "-1", "two")) {
@@ -136,9 +157,7 @@ class ParallelRoutingTest {
         assertTrue(RoutingSolutions.coversAllJobs(carrier, carrier.getSelectedPlan()));
       }
     }
-    if (mode == ThreadingType.COMPLETABLE_FUTURE) {
-      assertEquals(4, router.getMetrics().size());
-    }
+    assertEquals(4, router.getMetrics().size());
     assertEquals(expectedWorkers, workers.size());
     for (Thread worker : workers) {
       assertTrue(worker.join(Duration.ofSeconds(2)), worker.getName());

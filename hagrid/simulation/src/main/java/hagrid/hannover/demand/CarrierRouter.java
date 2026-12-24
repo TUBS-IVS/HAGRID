@@ -44,7 +44,7 @@ import java.nio.charset.StandardCharsets;
 // @Singleton
 public class CarrierRouter implements Runnable {
 
-    private ThreadingType threadingType;
+    private ThreadingType threadingType = ThreadingType.FIXED_THREAD_POOL;
 
     private static final Logger LOGGER = LogManager.getLogger(CarrierRouter.class);
 

@@ -1,8 +1,12 @@
 package hagrid.core.routing;
 
-/**
- * Enum to define the type of threading to be used for parallel processing.
- */
+/** Initial carrier routing uses a fixed worker pool. Legacy names remain valid for callers. */
 public enum ThreadingType {
-    FORK_JOIN_POOL, MAT_SIM_THREAD_POOL, COMPLETABLE_FUTURE, SINGLE_THREAD, REACTOR // Add new threading types here
+    @Deprecated FORK_JOIN_POOL,
+    @Deprecated MAT_SIM_THREAD_POOL,
+    @Deprecated COMPLETABLE_FUTURE,
+    /** Limit the same pool to one worker. */
+    SINGLE_THREAD,
+    @Deprecated REACTOR,
+    FIXED_THREAD_POOL
 }

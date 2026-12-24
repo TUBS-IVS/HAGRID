@@ -18,17 +18,19 @@ import com.graphhopper.jsprit.core.util.Solutions;
 import hagrid.core.routing.HAGRIDRouterUtils;
 import hagrid.core.routing.RoutingSolutions;
 import hagrid.core.routing.CarrierRoutingMetrics;
-import hagrid.core.routing.JspritCarrierTask;
 import hagrid.core.routing.ThreadingType;
 import hagrid.core.routing.CarrierRoutingStatusLogger;
-import reactor.core.publisher.Flux;
-import reactor.core.scheduler.Schedulers;
 
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
-import java.util.concurrent.*;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
@@ -57,10 +59,8 @@ public class Router {
     // Classification threshold for "big" carriers by number of services
     private static final int BIG_THRESHOLD = 350;
 
-    // jsprit iteration count is tracked per-carrier via CarriersUtils; no constant
-    // needed here
-
     private final ThreadingType threadingType;
+    private final int routingThreads;
     private final CarrierRoutingStatusLogger statusLogger;
     private final HagridConfig hagridConfigRef; // keep reference for lazy cache init
     private final CarrierVehicleTypes sharedVehicleTypes; // may be null if not provided
@@ -105,7 +105,10 @@ public class Router {
     }
 
     public Router(ThreadingType threadingType, CarrierRoutingStatusLogger statusLogger, HagridConfig hagridConfig, CarrierVehicleTypes vehicleTypes) {
-        this.threadingType = threadingType;
+        this.threadingType = threadingType == ThreadingType.SINGLE_THREAD
+                ? ThreadingType.SINGLE_THREAD : ThreadingType.FIXED_THREAD_POOL;
+        this.routingThreads = this.threadingType == ThreadingType.SINGLE_THREAD
+                ? 1 : HAGRIDRouterUtils.routingThreads();
         this.statusLogger = statusLogger;
         this.hagridConfigRef = hagridConfig;
         this.sharedVehicleTypes = vehicleTypes;
@@ -225,8 +228,6 @@ public class Router {
         return metrics;
     }
 
-    // no extra config helpers needed when concurrency is hardcoded
-
     // Start a periodic global status log every 10 minutes summarizing running
     // carriers
     private void startStatusSchedulerIfNeeded() {
@@ -296,13 +297,13 @@ public class Router {
         }
     }
 
-    private static ExecutorService workerPool(int jobs) {
-        int threads = Math.min(HAGRIDRouterUtils.routingThreads(), Math.max(1, jobs));
+    private ExecutorService workerPool(int jobs) {
+        int threads = Math.min(routingThreads, Math.max(1, jobs));
         return Executors.newFixedThreadPool(threads);
     }
 
     /**
-     * Routes the carriers using the specified threading type.
+     * Routes a single group with the same worker limit as a full delivery and supply run.
      *
      * @param carriers      The carriers to be routed.
      * @param netBasedCosts The network-based transport costs.
@@ -385,7 +386,7 @@ public class Router {
                 .sorted(Comparator.comparingInt(c -> c.getServices().size() + c.getShipments().size()))
                 .collect(Collectors.toList());
 
-        final int threads = HAGRIDRouterUtils.routingThreads();
+        final int threads = routingThreads;
         final int smallBatchSize = Math.max(threads - 1, 1);
 
         List<Carrier> largeCarriers = sortedCarriers.stream()
@@ -428,204 +429,26 @@ public class Router {
         AtomicInteger progress = new AtomicInteger();
         long startTime = System.currentTimeMillis();
 
-        // Adaptive gating: allow only 1 LARGE concurrently while SMALLs exist; when
-        // SMALLs are done,
-        // open up to desiredLargeConcurrency to improve utilization
-        final int smallTotal = smallCarriers.size();
-        final AtomicInteger smallRemaining = new AtomicInteger(smallTotal);
-        final int largeTotal = largeCarriers.size();
-        final AtomicInteger largeRemaining = new AtomicInteger(largeTotal);
-        final AtomicInteger finishedCounter = new AtomicInteger(0);
-        final AtomicBoolean bumpedLargeConcurrency = new AtomicBoolean(false);
-    // Allow as many LARGE in parallel as threads (full utilization at the end)
-    final int desiredLargeConcurrency = threads;
-    final int initialLargeConcurrency = desiredLargeConcurrency;
-    LOGGER.info(
-        "Large-carrier concurrency (max threads): initialPermits={} desiredPermits={} (threads={}), smallRemaining={}",
-        initialLargeConcurrency, desiredLargeConcurrency, threads, smallTotal);
-
+        int total = interleavedSchedule.size();
+        var finished = new AtomicInteger();
+        var smallRemaining = new AtomicInteger(smallCarriers.size());
+        var largeRemaining = new AtomicInteger(largeCarriers.size());
+        var futures = new ArrayList<Future<?>>(total);
         try {
-            switch (threadingType) {
-                case FORK_JOIN_POOL:
-                    // Use ForkJoinPool for parallel processing with try-with-resources to ensure
-                    // proper closure
-                    try (ForkJoinPool forkJoinPool = new ForkJoinPool(threads)) {
-                        final Semaphore bigGateFjp = new Semaphore(initialLargeConcurrency);
-                        forkJoinPool.submit(() -> interleavedSchedule.parallelStream()
-                                .forEach(carrier -> {
-                                    long started = System.currentTimeMillis();
-                                    int services = carrier.getServices().size();
-                                    boolean acquired = false;
-                                    try {
-                                        if (services >= BIG_THRESHOLD) {
-                                            bigGateFjp.acquire();
-                                            acquired = true;
-                                        }
-                                        routeCarrier(carrier, netBasedCosts, network, progress, sortedCarriers.size(), carrierType);
-                                    } catch (InterruptedException ie) {
-                                        Thread.currentThread().interrupt();
-                                        throw new IllegalStateException("Interrupted routing " + carrier.getId(), ie);
-                                    } finally {
-                                        if (acquired)
-                                            bigGateFjp.release();
-                                        if (services < BIG_THRESHOLD) {
-                                            int left = smallRemaining.decrementAndGet();
-                                            if (left == 0 && bumpedLargeConcurrency.compareAndSet(false, true)) {
-                                                int delta = Math.max(0,
-                                                        desiredLargeConcurrency - initialLargeConcurrency);
-                                                if (delta > 0) {
-                                                    bigGateFjp.release(delta);
-                                                    LOGGER.info(
-                                                            "All SMALL carriers done. Increased LARGE concurrency permits by {} -> now {}.",
-                                                            delta, desiredLargeConcurrency);
-                                                }
-                                            }
-                                        } else {
-                                            largeRemaining.decrementAndGet();
-                                        }
-                                        int done = finishedCounter.incrementAndGet();
-                                        double elapsed = (System.currentTimeMillis() - started) / 1000.0;
-                                        String clazzDone = services >= BIG_THRESHOLD ? "LARGE" : "SMALL";
-                                        LOGGER.info(
-                                                "[UPDATE] Finished carrier {} class={} ({} / {}) in {}s — remaining small={} large={}",
-                                                carrier.getId(), clazzDone, done, sortedCarriers.size(),
-                                                String.format(Locale.ROOT, "%.3f", elapsed),
-                                                smallRemaining.get(), largeRemaining.get());
-                                    }
-                                })).get();
-                    }
-                    break;
-                case MAT_SIM_THREAD_POOL:
-                    List<Future<?>> futures = interleavedSchedule.stream()
-                            .map(carrier -> {
-                                JspritCarrierTask task = new JspritCarrierTask(carrier, netBasedCosts, progress,
-                                        sortedCarriers.size(), network, getUTurnPenaltyCost());
-                                boolean isSmall = carrier.getServices().size() < BIG_THRESHOLD;
-                                return (Runnable) () -> {
-                                    long started = System.currentTimeMillis();
-                                    try {
-                                        task.run();
-                                    } finally {
-                                        if (isSmall) {
-                                            smallRemaining.decrementAndGet();
-                                        } else {
-                                            largeRemaining.decrementAndGet();
-                                        }
-                                        int done = finishedCounter.incrementAndGet();
-                                        double elapsed = (System.currentTimeMillis() - started) / 1000.0;
-                                        String clazzDone = isSmall ? "SMALL" : "LARGE";
-                                        LOGGER.info(
-                                                "[UPDATE] Finished carrier {} class={} ({} / {}) in {}s — remaining small={} large={}",
-                                                carrier.getId(), clazzDone, done, sortedCarriers.size(),
-                                                String.format(Locale.ROOT, "%.3f", elapsed),
-                                                smallRemaining.get(), largeRemaining.get());
-                                    }
-                                };
-                            })
-                            .map(workers::submit)
-                            .collect(Collectors.toList());
-
-                    for (Future<?> future : futures) {
-                        future.get();
-                    }
-                    break;
-                case COMPLETABLE_FUTURE:
-                    List<CompletableFuture<Void>> completableFutures = interleavedSchedule.stream()
-                            .map(carrier -> CompletableFuture.runAsync(() -> {
-                                long start = System.currentTimeMillis();
-                                final int services = carrier.getServices().size();
-                                try {
-                                    routeCarrier(carrier, netBasedCosts, network, progress, sortedCarriers.size(), carrierType);
-                                } finally {
-                                    int done = finishedCounter.incrementAndGet();
-                                    if (services >= BIG_THRESHOLD) {
-                                        largeRemaining.decrementAndGet();
-                                    } else {
-                                        smallRemaining.decrementAndGet();
-                                    }
-                                    double elapsed = (System.currentTimeMillis() - start) / 1000.0;
-                                    String clazzDone = (services >= BIG_THRESHOLD) ? "LARGE" : "SMALL";
-                                    LOGGER.info(
-                                            "[UPDATE] Finished carrier {} class={} ({} / {}) in {}s -> remaining small={} large={}",
-                                            carrier.getId(), clazzDone, done, sortedCarriers.size(),
-                                            String.format(Locale.ROOT, "%.3f", elapsed),
-                                            smallRemaining.get(), largeRemaining.get());
-                                }
-                            }, workers))
-                            .collect(Collectors.toList());
-
-                    CompletableFuture.allOf(completableFutures.toArray(new CompletableFuture<?>[0])).get();
-                    break;
-                case SINGLE_THREAD:
-                    // Use single thread for sequential processing
-                    interleavedSchedule.forEach(carrier -> {
-                        long started = System.currentTimeMillis();
-                        routeCarrier(carrier, netBasedCosts, network, progress, sortedCarriers.size(), carrierType);
-                        boolean isSmall = carrier.getServices().size() < BIG_THRESHOLD;
-                        if (isSmall) {
-                            smallRemaining.decrementAndGet();
-                        } else {
-                            largeRemaining.decrementAndGet();
-                        }
-                        int done = finishedCounter.incrementAndGet();
-                        double elapsed = (System.currentTimeMillis() - started) / 1000.0;
-                        String clazzDone = isSmall ? "SMALL" : "LARGE";
-                        LOGGER.info(
-                                "[UPDATE] Finished carrier {} class={} ({} / {}) in {}s — remaining small={} large={}",
-                                carrier.getId(), clazzDone, done, sortedCarriers.size(),
-                                String.format(Locale.ROOT, "%.3f", elapsed),
-                                smallRemaining.get(), largeRemaining.get());
-                    });
-                    break;
-                case REACTOR:
-                    // Use Reactor for parallel processing
-                    final Semaphore bigGateRx = new Semaphore(initialLargeConcurrency);
-                    Flux.fromIterable(interleavedSchedule)
-                            .parallel(threads)
-                            .runOn(Schedulers.parallel())
-                            .doOnNext(carrier -> {
-                                long started = System.currentTimeMillis();
-                                int services = carrier.getServices().size();
-                                boolean acquired = false;
-                                try {
-                                    if (services >= BIG_THRESHOLD) {
-                                        bigGateRx.acquire();
-                                        acquired = true;
-                                    }
-                                    routeCarrier(carrier, netBasedCosts, network, progress, sortedCarriers.size(), carrierType);
-                                } catch (InterruptedException ie) {
-                                    Thread.currentThread().interrupt();
-                                    throw new IllegalStateException("Interrupted routing " + carrier.getId(), ie);
-                                } finally {
-                                    if (acquired)
-                                        bigGateRx.release();
-                                    if (services < BIG_THRESHOLD) {
-                                        int left = smallRemaining.decrementAndGet();
-                                        if (left == 0 && bumpedLargeConcurrency.compareAndSet(false, true)) {
-                                            int delta = Math.max(0, desiredLargeConcurrency - initialLargeConcurrency);
-                                            if (delta > 0) {
-                                                bigGateRx.release(delta);
-                                                LOGGER.info(
-                                                        "All SMALL carriers done. Increased LARGE concurrency permits by {} -> now {}.",
-                                                        delta, desiredLargeConcurrency);
-                                            }
-                                        }
-                                    } else {
-                                        largeRemaining.decrementAndGet();
-                                    }
-                                    int done = finishedCounter.incrementAndGet();
-                                    double elapsed = (System.currentTimeMillis() - started) / 1000.0;
-                                    String clazzDone = services >= BIG_THRESHOLD ? "LARGE" : "SMALL";
-                                    LOGGER.info(
-                                            "[UPDATE] Finished carrier {} class={} ({} / {}) in {}s — remaining small={} large={}",
-                                            carrier.getId(), clazzDone, done, sortedCarriers.size(),
-                                            String.format(Locale.ROOT, "%.3f", elapsed),
-                                            smallRemaining.get(), largeRemaining.get());
-                                }
-                            })
-                            .sequential()
-                            .blockLast();
-                    break;
+            for (Carrier carrier : interleavedSchedule) {
+                futures.add(workers.submit(() -> {
+                    long started = System.nanoTime();
+                    routeCarrier(carrier, netBasedCosts, network, progress, total, carrierType);
+                    boolean large = carrier.getServices().size() >= BIG_THRESHOLD;
+                    (large ? largeRemaining : smallRemaining).decrementAndGet();
+                    LOGGER.info("[UPDATE] Finished carrier {} class={} ({} / {}) in {}s -> remaining small={} large={}",
+                            carrier.getId(), large ? "LARGE" : "SMALL", finished.incrementAndGet(), total,
+                            String.format(Locale.ROOT, "%.3f", (System.nanoTime() - started) / 1e9),
+                            smallRemaining.get(), largeRemaining.get());
+                }));
+            }
+            for (Future<?> future : futures) {
+                future.get();
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

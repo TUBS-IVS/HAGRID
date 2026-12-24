@@ -119,7 +119,7 @@ public final class PipelineExecutor {
 			timed(timing, "Service Merge", () -> runCarrierServiceMerger(true));
 		}
 		if (runRouting) {
-			timed(timing, "Routing", () -> runRouter(ThreadingType.COMPLETABLE_FUTURE));
+			timed(timing, "Routing", () -> runRouter(ThreadingType.FIXED_THREAD_POOL));
 		}
 
 		timing.endPipeline();
