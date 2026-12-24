@@ -45,6 +45,17 @@ class CarrierServiceMergerSplitTest {
     }
 
     @Test
+    void parcelIdsFollowWeightsAcrossSegments() {
+        Map<String, Map<String, Object>> sources = new LinkedHashMap<>();
+        sources.put("source", Map.of("type", ParcelType.B2C, "serviceDuration", 120.0,
+                "capacity", 3, "weights", List.of(1, 2, 3), "parcelIds", List.of("a", "b", "c")));
+        var segments = CarrierServiceMerger.splitMergeGroup(3, 2, 120, 0, 3);
+        var metadata = CarrierServiceMerger.segmentMetadata(sources, segments);
+        assertThat(metadata.get(0).get("source").get("parcelIds")).isEqualTo(List.of("a", "b"));
+        assertThat(metadata.get(1).get("source").get("parcelIds")).isEqualTo(List.of("c"));
+    }
+
+    @Test
     void splitsSourceWeightsAndFailuresAtTheB2bBoundary() {
         Map<String, Map<String, Object>> sources = new LinkedHashMap<>();
         sources.put("private", Map.of("type", ParcelType.B2C, "capacity", 3, "serviceDuration", 60.0,

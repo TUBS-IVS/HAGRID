@@ -108,6 +108,12 @@ public class CarrierServiceMerger implements Runnable {
                     }
                     slice.put("weights", weights.subList(start, end));
                 }
+                if (source.get("parcelIds") instanceof List<?> ids) {
+                    if (ids.size() != capacity) {
+                        throw new IllegalStateException("Parcel identities differ from capacity for " + id);
+                    }
+                    slice.put("parcelIds", ids.subList(start, end));
+                }
                 slice.put("capacity", count);
                 slice.put("serviceDuration", (double) source.get("serviceDuration") * count / capacity);
                 if (slice.remove("missedParcelIndices") instanceof String positions) {
@@ -257,6 +263,11 @@ public class CarrierServiceMerger implements Runnable {
     public static void mergeServices(Carriers carriers, Scenario scenario, HagridConfig hagridConfig,
             boolean fullMerge) {
         final Network subNetwork = HAGRIDUtils.getScenarioElementAs("parcelServiceNetwork", scenario);
+        mergeOnNetwork(carriers, subNetwork, hagridConfig, fullMerge);
+    }
+
+    static void mergeOnNetwork(Carriers carriers, Network subNetwork, HagridConfig hagridConfig,
+            boolean fullMerge) {
 
         for (Carrier carrier : carriers.getCarriers().values()) {
             List<CarrierService> allServices = new ArrayList<>(carrier.getServices().values());
@@ -284,8 +295,10 @@ public class CarrierServiceMerger implements Runnable {
 
             for (Map.Entry<MergeKey, List<CarrierService>> entry : groups.entrySet()) {
                 List<CarrierService> services = entry.getValue();
-                if (services.size() <= 1)
+                if (services.size() <= 1 || services.stream()
+                        .anyMatch(s -> !s.getServiceLinkId().equals(services.getFirst().getServiceLinkId()))) {
                     continue;
+                }
 
                 MergeKey key = entry.getKey();
                 // Link link = subNetwork.getLinks().get(key.linkId);
@@ -315,6 +328,13 @@ public class CarrierServiceMerger implements Runnable {
                             // Split weights zur Liste
                             List<String> weightsList = Arrays.asList(String.valueOf(attrValue).split(";"));
                             singleMeta.put("weights", weightsList);
+                        } else if ("parcelIds".equals(attrName)) {
+                            try {
+                                singleMeta.put("parcelIds", Arrays.asList(
+                                        objectMapper.readValue(attrValue.toString(), String[].class)));
+                            } catch (JsonProcessingException e) {
+                                throw new IllegalStateException("Invalid parcel identities for " + s.getId(), e);
+                            }
                         } else if ("coord".equals(attrName) && attrValue instanceof Coord coord) {
                             // Coord als [x, y]
                             singleMeta.put("coord", Arrays.asList(coord.getX(), coord.getY()));
@@ -351,8 +371,13 @@ public class CarrierServiceMerger implements Runnable {
 
                 double finalDuration = totalDuration + timeBonus;
 
-                final double begin = hagridConfig.getDeliveryTimeWindowStart();
-                final double end = hagridConfig.getDeliveryTimeWindowEnd();
+                double begin = services.stream().mapToDouble(s -> s.getServiceStartTimeWindow().getStart())
+                        .max().orElseThrow();
+                double end = services.stream().mapToDouble(s -> s.getServiceStartTimeWindow().getEnd())
+                        .min().orElseThrow();
+                if (begin > end) {
+                    continue;
+                }
 
                 // Cap each merged stop at what a single van can carry. A service cannot be split
                 // across vehicles, and the INFINITE fleet only clones identical vans, so a pooled
@@ -361,7 +386,11 @@ public class CarrierServiceMerger implements Runnable {
                 // equals demandBorder -> one segment -> behaviour unchanged; at low capacities the
                 // group is broken into ceil(total/segCap) sub-stops. See splitMergeGroup.
                 String operator = (String) carrier.getAttributes().getAttribute("provider");
-                final int segCap = Math.min(demandBorder, hagridConfig.getMinVehicleCapacity(operator));
+                int fleetLimit = isCargo
+                        ? carrier.getCarrierCapabilities().getCarrierVehicles().values().stream()
+                                .mapToInt(vehicle -> vehicle.getType().getCapacity().getOther().intValue()).min().orElseThrow()
+                        : hagridConfig.getMinVehicleCapacity(operator);
+                final int segCap = Math.min(demandBorder, fleetLimit);
                 List<MergeSegment> segments = splitMergeGroup(totalCapacity, segCap, finalDuration, b2b, b2c);
 
                 var metadata = segmentMetadata(mergedMeta, segments);
@@ -405,6 +434,16 @@ public class CarrierServiceMerger implements Runnable {
                     mergedService.getAttributes().putAttribute("travelDuration", (int) (timeBonus * segFraction));
                     mergedService.getAttributes().putAttribute("type", segType);
                     try {
+                        var identities = metadata.get(seg).values().stream()
+                                .filter(source -> source.containsKey("parcelIds"))
+                                .flatMap(source -> ((List<?>) source.get("parcelIds")).stream()).toList();
+                        if (!identities.isEmpty()) {
+                            if (identities.size() != segment.capacity()) {
+                                throw new IllegalStateException("Incomplete parcel identities for " + newServiceId);
+                            }
+                            mergedService.getAttributes().putAttribute("parcelIds",
+                                    objectMapper.writeValueAsString(identities));
+                        }
                         mergedService.getAttributes().putAttribute("mergedMetadata",
                                 objectMapper.writeValueAsString(metadata.get(seg)));
                     } catch (JsonProcessingException e) {
