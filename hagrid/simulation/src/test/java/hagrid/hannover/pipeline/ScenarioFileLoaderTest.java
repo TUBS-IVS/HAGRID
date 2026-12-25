@@ -27,6 +27,58 @@ class ScenarioFileLoaderTest {
   }
 
   @Test
+  void resolvesProfilesWithoutChangingTheLegacyScenario() throws Exception {
+    var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+    var root = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(ScenarioExample.read());
+    root.putObject("bikeProfiles").putObject("city")
+        .put("parcels", 40).put("payloadKg", 100).put("lengthM", 2.7).put("maxSpeedKmh", 25)
+        .put("serviceSecondsPerStop", 120).put("serviceSecondsPerParcel", 0)
+        .put("fixedEurPerDay", 15).put("eurPerHour", 20).put("eurPerKm", 0.04);
+    var delivery = (com.fasterxml.jackson.databind.node.ObjectNode) root.at("/chains/rad_mitte/stages/1");
+    delivery.put("bikeProfile", "city");
+    var site = (com.fasterxml.jackson.databind.node.ObjectNode) root.at("/sites/mh_mitte");
+    var profile = root.putObject("hubProfiles").putObject("small");
+    for (String field : List.of("openingHours", "maxParcelsPerDay", "handlingSeconds",
+        "handlingCostPerParcelEur")) {
+      profile.set(field, site.remove(field));
+    }
+    profile.put("unloadSecondsPerParcel", 5).put("fixedEurPerDay", 30);
+    site.put("profile", "small").put("maxParcelsPerDay", 90);
+    var rule = load(root.toString()).scenarios().getFirst().cargoBike().rules().getFirst();
+    assertThat(rule.hub().maxParcelsPerDay()).isEqualTo(90);
+    assertThat(mapper.valueToTree(rule).at("/bikeProfile/payloadKg").asInt()).isEqualTo(100);
+    assertThat(mapper.valueToTree(rule).at("/hub/unloadSecondsPerParcel").asInt()).isEqualTo(5);
+    delivery.put("bikeProfile", "missing");
+    assertThatThrownBy(() -> load(root.toString())).hasMessageContaining("bikeProfile");
+    delivery.put("bikeProfile", "city");
+    ((com.fasterxml.jackson.databind.node.ObjectNode) root.at("/bikeProfiles/city")).put("payloadKg", 0);
+    assertThatThrownBy(() -> load(root.toString())).hasMessageContaining("payloadKg");
+    assertThat(load(ScenarioExample.read()).scenarios().getFirst()
+        .cargoBike().rules().getFirst().hub().maxParcelsPerDay()).isEqualTo(60);
+  }
+
+  @Test
+  void sharedFleetNeedsReturnAndReloadBeforeAnotherWave() throws Exception {
+    var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+    var root = mapper.readTree(ScenarioExample.read());
+    var hub = (com.fasterxml.jackson.databind.node.ObjectNode) root.at("/sites/mh_mitte");
+    hub.put("reloadSeconds", 600);
+    var morning = (com.fasterxml.jackson.databind.node.ObjectNode) root.at("/chains/rad_mitte/stages/1");
+    morning.put("returnBy", "11:00");
+    var later = root.at("/chains/rad_mitte").deepCopy();
+    var feeder = (com.fasterxml.jackson.databind.node.ObjectNode) later.at("/stages/0");
+    feeder.put("departAt", "10:20").put("unloadBy", "10:50").put("returnBy", "11:15");
+    var delivery = (com.fasterxml.jackson.databind.node.ObjectNode) later.at("/stages/1");
+    delivery.put("releaseAt", "11:10").put("returnBy", "16:00");
+    ((com.fasterxml.jackson.databind.node.ObjectNode) root.at("/chains")).set("noon", later);
+    ((com.fasterxml.jackson.databind.node.ArrayNode) root.at("/variants/kombiniert/activeChains"))
+        .add("noon");
+    assertThat(load(root.toString()).scenarios().getFirst().cargoBike().rules()).hasSize(2);
+    delivery.put("releaseAt", "11:09");
+    assertThatThrownBy(() -> load(root.toString())).hasMessageContaining("reloadSeconds");
+  }
+
+  @Test
   void resolvesSameChainForSingleAndPooledOperators() throws Exception {
     var configs =
         load(ScenarioExample.read()

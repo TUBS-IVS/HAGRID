@@ -26,7 +26,20 @@ public record MicroHubRule(
     int releaseAt,
     int bikeReturnBy,
     double maxOneWayM,
-    double maxTourM) {
+    double maxTourM,
+    BikeProfile bikeProfile) {
+  /** Existing Java scenarios use the XML vehicle template. */
+  public MicroHubRule(
+      String chainId, int priority, MicroHub hub, String operator, String sourceId,
+      Set<String> providers, Set<String> municipalities, Set<String> segments,
+      Set<String> stopTypes, double maxParcelKg, double maxCustomerSnapM,
+      String feederVehicleSize, int feederCount, int bikeCount, int departAt, int unloadBy,
+      int feederReturnBy, int releaseAt, int bikeReturnBy, double maxOneWayM, double maxTourM) {
+    this(chainId, priority, hub, operator, sourceId, providers, municipalities, segments, stopTypes,
+        maxParcelKg, maxCustomerSnapM, feederVehicleSize, feederCount, bikeCount, departAt,
+        unloadBy, feederReturnBy, releaseAt, bikeReturnBy, maxOneWayM, maxTourM, null);
+  }
+
   public MicroHubRule {
     if (!Double.isFinite(maxCustomerSnapM) || maxCustomerSnapM <= 0) {
       throw new IllegalArgumentException("Invalid customer snap distance: " + maxCustomerSnapM);

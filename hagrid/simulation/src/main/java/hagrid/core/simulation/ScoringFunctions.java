@@ -148,7 +148,7 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
         private double score;
         private final CarrierCostTracker costTracker;
 
-        private final double timeParameter = 0.008;
+        private final double timeParameter;
 
         private final double missedTimeWindowPenalty = 5.0;
         private final double maxWorkDuration = 7.5 * 3600;
@@ -157,8 +157,12 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
         private final Set<Id<Vehicle>> overtimeCharged = new HashSet<>();
 
         public DriversActivityScoring(CarrierCostTracker costTracker) {
-            super();
+            this(costTracker, 0.008);
+        }
+
+        DriversActivityScoring(CarrierCostTracker costTracker, double timeParameter) {
             this.costTracker = costTracker;
+            this.timeParameter = timeParameter;
         }
 
         @Override
@@ -488,7 +492,10 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
 		SumScoringFunction sf = new SumScoringFunction();
 		SimpleDriversLegScoring driverLegScoring = new SimpleDriversLegScoring(carrier, network, uTurnPenaltyCost, costTracker);
 		VehicleEmploymentScoring vehicleEmployment = new VehicleEmploymentScoring(carrier, costTracker);
-		DriversActivityScoring actScoring = new DriversActivityScoring(costTracker);
+		double serviceRate = carrier.getAttributes().getAttribute("payloadKg") == null
+				? 0.008 : carrier.getCarrierCapabilities().getCarrierVehicles().values()
+						.iterator().next().getType().getCostInformation().getCostsPerSecond();
+		DriversActivityScoring actScoring = new DriversActivityScoring(costTracker, serviceRate);
 		CostAttributeWriter costWriter = new CostAttributeWriter(carrier, costTracker);
 		sf.addScoringFunction(driverLegScoring);
 		sf.addScoringFunction(vehicleEmployment);

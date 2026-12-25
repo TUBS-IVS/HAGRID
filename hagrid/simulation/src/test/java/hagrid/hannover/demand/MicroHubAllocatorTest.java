@@ -58,6 +58,11 @@ class MicroHubAllocatorTest {
   }
 
   private static MicroHubRule rule(String site, int priority, String operator, int slots) {
+    return rule(site, priority, operator, slots, null);
+  }
+
+  private static MicroHubRule rule(
+      String site, int priority, String operator, int slots, hagrid.core.BikeProfile profile) {
     var access = new MicroHub.Access(site, null);
     var hub = new MicroHub(site, 0, 0, access, access, 0, 5000, slots, 10, 0);
     return new MicroHubRule(
@@ -81,7 +86,7 @@ class MicroHubAllocatorTest {
         300,
         500,
         35,
-        65);
+        65, profile);
   }
 
   private static Delivery delivery(String operator, int count) {
@@ -206,6 +211,18 @@ class MicroHubAllocatorTest {
         .containsExactlyInAnyOrder(FLEET_CAPACITY, BIKE_PLAN_INFEASIBLE);
     assertThat(restored.vanDeliveries().get("original").getFirst().getParcels())
         .containsExactlyElementsOf(delivery("dhl", 50).getParcels());
+  }
+
+  @Test
+  void payloadIsPerBikeAndDoesNotExhaustOtherBikesOrDropParcels() {
+    ring();
+    var profile = new hagrid.core.BikeProfile(3, 2, 2.7, 18, 30, 0, 15, 20, 0.04);
+    var plan = allocate(List.of(delivery("dhl", 5)), rule("a", 1, "dhl", 10, profile));
+    assertThat(plan.bikeCount()).isEqualTo(4);
+    assertThat(plan.bikeGroups().values().iterator().next())
+        .extracting(stop -> stop.delivery().getAmount()).containsExactly(2, 2);
+    assertThat(plan.reserveCount()).isOne();
+    assertThat(plan.reserve().getFirst().reason().name()).isEqualTo("PAYLOAD_KG");
   }
 
   @Test

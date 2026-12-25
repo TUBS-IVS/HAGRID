@@ -25,6 +25,7 @@ public final class AllocationPlan {
     OUT_OF_RANGE,
     NO_RETURN_PATH,
     PARCEL_WEIGHT,
+    PAYLOAD_KG,
     SHIFT_TIME,
     HUB_CAPACITY,
     FLEET_CAPACITY,
@@ -32,7 +33,11 @@ public final class AllocationPlan {
   }
 
   /** Absent decisions mean regular vans. A decision without a rejection reason means bike. */
-  record Decision(Group group, Id<Link> customerLink, int bikeCapacity, Reason reason) {
+  record Decision(Group group, Id<Link> customerLink, int bikeCapacity, Reason reason, int load) {
+    Decision(Group group, Id<Link> customerLink, int bikeCapacity, Reason reason) {
+      this(group, customerLink, bikeCapacity, reason, 0);
+    }
+
     static Decision reject(Group group, Reason reason) {
       return new Decision(group, null, 0, reason);
     }

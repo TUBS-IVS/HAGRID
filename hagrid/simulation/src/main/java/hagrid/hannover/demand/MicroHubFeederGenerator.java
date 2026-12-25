@@ -181,11 +181,11 @@ public final class MicroHubFeederGenerator {
     }
     for (int from = 0; from < ids.size(); from += capacity) {
       var batch = ids.subList(from, Math.min(from + capacity, ids.size()));
-      // Use CEP unloading time. The hub handles the load after this service ends.
+      // Handling starts after the last feeder service has finished unloading.
       int duration =
-          60
-              * Math.min(
-                  config.getDurationPerParcel() * batch.size(), config.getMaxDurationPerStop());
+          hub.unloadSecondsPerParcel() == null
+              ? 60 * Math.min(config.getDurationPerParcel() * batch.size(), config.getMaxDurationPerStop())
+              : Math.multiplyExact(hub.unloadSecondsPerParcel(), batch.size());
       int earliest = Math.max(start, hub.openSeconds());
       int latest = Math.min(rule.unloadBy(), hub.closeSeconds()) - duration;
       if (latest < earliest || rule.unloadBy() + hub.handlingSeconds() > rule.releaseAt()) {

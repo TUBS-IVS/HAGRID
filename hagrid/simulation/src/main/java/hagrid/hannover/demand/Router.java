@@ -723,7 +723,8 @@ public class Router {
             settings.add("transfer-fastest-v1");
         }
         for (String name : List.of("routingNetworkId", "sourceId", "destinationHub", "waveId", "operator",
-                "maxTourM", "releaseAt", "unloadBy", "returnBy", "handlingSeconds", "supplyStage")) {
+                "maxTourM", "releaseAt", "unloadBy", "returnBy", "handlingSeconds", "supplyStage",
+                "payloadKg", "serviceSecondsPerStop", "serviceSecondsPerParcel")) {
             Object value = carrier.getAttributes().getAttribute(name);
             if (value != null) settings.add(name).add(value.toString());
         }

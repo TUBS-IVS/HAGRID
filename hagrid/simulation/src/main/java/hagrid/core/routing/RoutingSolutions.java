@@ -72,6 +72,7 @@ public final class RoutingSolutions {
 
   private static String scheduleError(Carrier carrier, CarrierPlan plan, VRPTransportCosts costs) {
     Object limit = carrier.getAttributes().getAttribute("maxTourM");
+    Object payload = carrier.getAttributes().getAttribute("payloadKg");
     boolean finiteWave = limit != null
         || "microhub_feeder".equals(carrier.getAttributes().getAttribute("supplyStage"));
     var used = finiteWave ? new HashSet<String>() : null;
@@ -83,6 +84,7 @@ public final class RoutingSolutions {
       }
       double distance = 0;
       int parcels = 0;
+      double kg = 0;
       double departure = scheduled.getDeparture();
       if (!Double.isFinite(departure) || departure < vehicle.getEarliestStartTime()) {
         return "invalid departure for " + vehicle.getId() + " at " + departure;
@@ -100,6 +102,12 @@ public final class RoutingSolutions {
         } else if (element instanceof Tour.TourActivity activity) {
           if (finiteWave && activity instanceof Tour.ServiceActivity service) {
             parcels += service.getService().getCapacityDemand();
+            if (payload instanceof Number max) {
+              kg += BikePayload.kg(carrier.getServices().get(service.getService().getId()));
+              if (kg > max.doubleValue() + 1e-9) {
+                return "payload exceeded for " + vehicle.getId();
+              }
+            }
           }
           var window = activity.getTimeWindow();
           time = Math.max(time, window.getStart());

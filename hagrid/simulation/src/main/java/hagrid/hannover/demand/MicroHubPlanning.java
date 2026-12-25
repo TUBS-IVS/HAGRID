@@ -30,6 +30,7 @@ import org.matsim.freight.carriers.Carriers;
 import org.matsim.freight.carriers.CarriersUtils;
 import org.matsim.utils.objectattributes.attributable.AttributesUtils;
 import org.matsim.vehicles.VehicleType;
+import org.matsim.vehicles.VehicleUtils;
 
 /** Plan finite bike fleets before any depot demand is committed. A wave can fall back only once. */
 public final class MicroHubPlanning {
@@ -74,7 +75,10 @@ public final class MicroHubPlanning {
     }
 
     CarrierVehicleTypes types = HAGRIDUtils.getScenarioElementAs("carrierVehicleTypes", scenario);
-    VehicleType bikeType = new CarrierVehicleFactory(types).getVehicleType("bike");
+    Map<String, VehicleType> fleetTypes = new HashMap<>();
+    for (var rule : rules.values()) {
+      fleetTypes.computeIfAbsent(rule.chainId(), ignored -> bikeType(types, rule));
+    }
     Map<String, ArrayList<Delivery>> original =
         HAGRIDUtils.getScenarioElementAs("deliveries", scenario);
     plan =
@@ -83,7 +87,7 @@ public final class MicroHubPlanning {
             config.cargoBike(),
             bike,
             bikeLinks,
-            rule -> fleet(types, bikeType, rule),
+            rule -> fleet(types, fleetTypes.get(rule.chainId()), rule),
             config.getDeliveryTimeWindowStart(),
             config.getDeliveryTimeWindowEnd(),
             Math.min(config.getDurationPerParcel(), config.getMaxDurationPerStop()) * 60);
@@ -93,7 +97,8 @@ public final class MicroHubPlanning {
     plan.bikeGroups()
         .forEach(
             (group, stops) -> {
-              var carrier = createWave(rules.get(group), bikeType, bikeLinks.get(group.hubId()));
+              var carrier = createWave(rules.get(group), fleetTypes.get(group.chainId()),
+                  bikeLinks.get(group.hubId()));
               services.addBikeStops(carrier, stops, rates);
               bikes.addCarrier(carrier);
               groups.put(carrier.getId(), group);
@@ -199,6 +204,30 @@ public final class MicroHubPlanning {
     throw new IllegalArgumentException("No " + mode + " access for " + hub.id() + ": " + access);
   }
 
+  private static VehicleType bikeType(CarrierVehicleTypes types, MicroHubRule rule) {
+    var profile = rule.bikeProfile();
+    if (profile == null) return new CarrierVehicleFactory(types).getVehicleType("bike");
+    var id = Id.create("ct_cep_bike_" + rule.chainId(), VehicleType.class);
+    var type = VehicleUtils.createVehicleType(id);
+    type.setNetworkMode(ModeNetworks.CARGO_BIKE);
+    type.setLength(profile.lengthM());
+    type.setMaximumVelocity(profile.maxSpeedKmh() / 3.6);
+    type.getCapacity().setOther(profile.parcels());
+    type.getAttributes().putAttribute("payloadKg", profile.payloadKg());
+    CarriersUtils.setSkills(type, java.util.Set.of("cargoBike"));
+    var costs = type.getCostInformation();
+    double rate = profile.eurPerHour() / 3600;
+    costs.setFixedCost(profile.fixedEurPerDay())
+        .setCostsPerMeter(profile.eurPerKm() / 1000)
+        .setCostsPerSecond(rate);
+    costs.getAttributes().putAttribute("costsPerSecondInService", rate);
+    costs.getAttributes().putAttribute("costsPerSecondWaiting", rate);
+    if (types.getVehicleTypes().putIfAbsent(id, type) != null) {
+      throw new IllegalArgumentException("Profile vehicle type already exists: " + id);
+    }
+    return type;
+  }
+
   private static Carrier createWave(MicroHubRule rule, VehicleType type, Id<Link> home) {
     var hub = rule.hub();
     String key = "cargobike_" + rule.operator() + "_" + rule.chainId() + "_" + hub.id();
@@ -228,6 +257,12 @@ public final class MicroHubPlanning {
     attrs.putAttribute("returnBy", rule.bikeReturnBy());
     attrs.putAttribute("serviceDayOffset", 0);
     attrs.putAttribute("maxTourM", rule.maxTourM());
+    var profile = rule.bikeProfile();
+    if (profile != null) {
+      attrs.putAttribute("payloadKg", profile.payloadKg());
+      attrs.putAttribute("serviceSecondsPerStop", profile.serviceSecondsPerStop());
+      attrs.putAttribute("serviceSecondsPerParcel", profile.serviceSecondsPerParcel());
+    }
     return carrier;
   }
 }

@@ -35,8 +35,9 @@ Die großen Netzdateien verbleiben lokal. Beim
 [Start der Szenarien](../cargobike-microhubs.md) die JVM-Option
 `-Dhagrid.network.cargobike=<absoluter Pfad zu hannover-cargobike.xml.gz>`
 für die aktive Radvariante angeben. Mit `--validate-only` lassen sich
-Zugangslinks und Konfiguration vor der Planung prüfen. Der Standardfuhrpark
-benötigt zusätzlich einen fachlich geeigneten Fahrzeugtyp `ct_cep_bike`.
+Zugangslinks und Konfiguration vor der Planung prüfen. Ohne
+[Radprofil](profile.md) benötigt der Fuhrpark den Fahrzeugtyp `ct_cep_bike`.
+Mit Profil erzeugt HAGRID den Typ je Kette aus der Szenariodatei.
 
 ## Datengrundlage und Regeln
 

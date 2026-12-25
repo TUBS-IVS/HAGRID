@@ -938,9 +938,9 @@ public class CarrierGenerator implements Runnable {
                         final int capacityDemand, final Delivery carrierDelivery,
                         final int serviceNumber, final int first) throws ServiceCreationException {
                 try {
-                        final double serviceDuration = Math.min(
+                        final double serviceDuration = BikeLoad.duration(carrier, capacityDemand, Math.min(
                                         (hagridConfig.getDurationPerParcel() * 60) * capacityDemand,
-                                        hagridConfig.getMaxDurationPerStop() * 60);
+                                        hagridConfig.getMaxDurationPerStop() * 60));
 
                         final double begin = hagridConfig.getDeliveryTimeWindowStart();
                         final double end = hagridConfig.getDeliveryTimeWindowEnd();
@@ -964,6 +964,10 @@ public class CarrierGenerator implements Runnable {
                         service.getAttributes().putAttribute("postalcode", carrierDelivery.getPostalCode());
                         int endIndex = first + capacityDemand;
                         var weights = carrierDelivery.getIndividualWeights().subList(first, endIndex);
+                        if (carrier.getAttributes().getAttribute("payloadKg") != null) {
+                                service.getAttributes().putAttribute("cargoKg",
+                                                weights.stream().mapToDouble(Number::doubleValue).sum());
+                        }
                         service.getAttributes().putAttribute("weights", weights.stream()
                                         .map(String::valueOf).collect(Collectors.joining(";")));
                         List<Delivery.Parcel> parcels = null;

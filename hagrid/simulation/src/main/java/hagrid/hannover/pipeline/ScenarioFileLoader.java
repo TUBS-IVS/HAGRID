@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.cfg.CoercionAction;
 import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.type.LogicalType;
+import hagrid.core.BikeProfile;
 import hagrid.core.CargoBikeConfig;
 import hagrid.core.HagridConfig;
 import hagrid.core.MicroHub;
@@ -195,9 +196,19 @@ public final class ScenarioFileLoader {
         "expected whole hours");
     var selected = unique(run.activeVariants(), "run.activeVariants", false);
     Map<String, MicroHub> hubs = new TreeMap<>();
-    if (doc.sites() != null) doc.sites().forEach((id, site) -> hubs.put(id, hub(id, site)));
+    Map<String, BikeProfile> bikes = Objects.requireNonNullElse(doc.bikeProfiles(), Map.of());
+    bikes.keySet().forEach(key -> id(key, "bikeProfiles"));
+    Map<String, ScenarioFile.HubProfile> profiles =
+        Objects.requireNonNullElse(doc.hubProfiles(), Map.of());
+    profiles.forEach((key, profile) -> {
+      id(key, "hubProfiles");
+      validateProfile(profile, "hubProfiles." + key);
+    });
+    if (doc.sites() != null) {
+      doc.sites().forEach((id, site) -> hubs.put(id, hub(id, site, profiles)));
+    }
     Map<String, Chain> chains = Objects.requireNonNullElse(doc.chains(), Map.of());
-    chains.forEach((id, chain) -> validateChain(id, chain, hubs));
+    chains.forEach((id, chain) -> validateChain(id, chain, hubs, bikes));
     var variants = require(doc.variants(), "variants");
     var names = new HashSet<String>();
     for (var entry : variants.entrySet()) {
@@ -241,7 +252,7 @@ public final class ScenarioFileLoader {
               .runRouting(true)
               .jspritIterations(iterations)
               .routing(routing.threads(), search.seed())
-              .cargoBike(resolveRules(variant.activeChains(), chains, hubs, wl, regions));
+              .cargoBike(resolveRules(variant.activeChains(), chains, hubs, wl, regions, bikes));
       if (run.comparisonSeed() != null) builder.comparisonSeed(run.comparisonSeed());
       if (!wl.transshipmentHub().isEmpty()) builder.transshipmentHub(wl.transshipmentHub());
       scenarios.add(builder.build());
@@ -262,7 +273,7 @@ public final class ScenarioFileLoader {
       for (var rule : scenario.cargoBike().rules()) {
         sources.add(rule.sourceId());
         sizes.add(rule.feederVehicleSize());
-        sizes.add("bike");
+        if (rule.bikeProfile() == null) sizes.add("bike");
         hubs.put(rule.hub().id(), rule.hub());
       }
       System.out.printf(
@@ -294,8 +305,9 @@ public final class ScenarioFileLoader {
     if (!hubs.isEmpty()) {
       Path bike = config.cargoBikeNetwork();
       check(Files.isRegularFile(bike), "network.cargobike", bike);
-      validateAccess(bike, "cargobike", hubs.values());
-      validateAccess(car, "car", hubs.values());
+      var speeds = experiment.scenarios().getFirst().experiment().network().bikeSpeedKmh();
+      validateAccess(bike, "cargobike", hubs.values(), speeds != null && !speeds.isEmpty());
+      validateAccess(car, "car", hubs.values(), false);
     }
   }
 
@@ -340,9 +352,15 @@ public final class ScenarioFileLoader {
     }
   }
 
-  private static void validateAccess(Path file, String mode, Collection<MicroHub> hubs) {
+  private static void validateAccess(
+      Path file, String mode, Collection<MicroHub> hubs, boolean requireBikeClasses) {
     var network = NetworkUtils.createNetwork();
     new MatsimNetworkReader(network).readFile(file.toString());
+    if (requireBikeClasses) {
+      for (var link : network.getLinks().values()) {
+        if (link.getAllowedModes().contains(mode)) ScenarioFile.Network.bikeClasses(link);
+      }
+    }
     for (var hub : hubs) {
       var access = mode.equals("car") ? hub.car() : hub.cargobike();
       String path = "sites." + hub.id() + ".access." + mode;
@@ -387,7 +405,23 @@ public final class ScenarioFileLoader {
     return false;
   }
 
-  private static MicroHub hub(String id, Site site) {
+  private static void validateProfile(ScenarioFile.HubProfile p, String path) {
+    window(p.openingHours(), path + ".openingHours");
+    positive(p.maxParcelsPerDay(), path + ".maxParcelsPerDay");
+    nonnegative(p.handlingSeconds(), path + ".handlingSeconds");
+    nonnegative(p.handlingCostPerParcelEur(), path + ".handlingCostPerParcelEur");
+    if (p.unloadSecondsPerParcel() != null) {
+      nonnegative(p.unloadSecondsPerParcel(), path + ".unloadSecondsPerParcel");
+    }
+    if (p.fixedEurPerDay() != null) nonnegative(p.fixedEurPerDay(), path + ".fixedEurPerDay");
+    if (p.reloadSeconds() != null) nonnegative(p.reloadSeconds(), path + ".reloadSeconds");
+  }
+
+  private static <T> T override(T local, T fallback) {
+    return local == null ? fallback : local;
+  }
+
+  private static MicroHub hub(String id, Site site, Map<String, ScenarioFile.HubProfile> profiles) {
     id(id, "sites");
     String path = "sites." + id;
     check("microHub".equals(site.type()), path + ".type", site.type());
@@ -398,9 +432,21 @@ public final class ScenarioFileLoader {
         path + ".location",
         location);
     var access = require(site.access(), path + ".access");
-    int[] opening = window(site.openingHours(), path + ".openingHours");
-    nonnegative(site.handlingSeconds(), path + ".handlingSeconds");
-    nonnegative(site.handlingCostPerParcelEur(), path + ".handlingCostPerParcelEur");
+    var base = site.profile() == null ? null :
+        require(profiles.get(site.profile()), path + ".profile " + site.profile());
+    var p = new ScenarioFile.HubProfile(
+        override(site.openingHours(), base == null ? null : base.openingHours()),
+        require(override(site.maxParcelsPerDay(), base == null ? null : base.maxParcelsPerDay()),
+            path + ".maxParcelsPerDay"),
+        require(override(site.handlingSeconds(), base == null ? null : base.handlingSeconds()),
+            path + ".handlingSeconds"),
+        require(override(site.handlingCostPerParcelEur(),
+            base == null ? null : base.handlingCostPerParcelEur()), path + ".handlingCostPerParcelEur"),
+        override(site.unloadSecondsPerParcel(), base == null ? null : base.unloadSecondsPerParcel()),
+        override(site.fixedEurPerDay(), base == null ? null : base.fixedEurPerDay()),
+        override(site.reloadSeconds(), base == null ? null : base.reloadSeconds()));
+    validateProfile(p, path);
+    int[] opening = window(p.openingHours(), path + ".openingHours");
     return new MicroHub(
         id,
         location.x(),
@@ -409,12 +455,12 @@ public final class ScenarioFileLoader {
         require(access.cargobike(), path + ".access.cargobike"),
         opening[0],
         opening[1],
-        positive(site.maxParcelsPerDay(), path + ".maxParcelsPerDay"),
-        site.handlingSeconds(),
-        site.handlingCostPerParcelEur());
+        p.maxParcelsPerDay(), p.handlingSeconds(), p.handlingCostPerParcelEur(),
+        p.unloadSecondsPerParcel(), override(p.fixedEurPerDay(), 0.0), p.reloadSeconds());
   }
 
-  private static void validateChain(String id, Chain chain, Map<String, MicroHub> hubs) {
+  private static void validateChain(
+      String id, Chain chain, Map<String, MicroHub> hubs, Map<String, BikeProfile> bikes) {
     id(id, "chains");
     String p = "chains." + id;
     nonnegative(chain.priority(), p + ".priority");
@@ -447,6 +493,7 @@ public final class ScenarioFileLoader {
     check("feeder".equals(feeder.type()), f + ".type", feeder.type());
     check("car".equals(feeder.mode()), f + ".mode", feeder.mode());
     vehicle(feeder.vehicleSize(), f + ".vehicleSize");
+    check(feeder.bikeProfile() == null, f + ".bikeProfile", feeder.bikeProfile());
     check(
         feeder.releaseAt() == null && feeder.maxOneWayM() == null && feeder.maxTourM() == null,
         f,
@@ -457,6 +504,9 @@ public final class ScenarioFileLoader {
     check("delivery".equals(bike.type()), b + ".type", bike.type());
     check("cargobike".equals(bike.mode()), b + ".mode", bike.mode());
     check("bike".equals(bike.vehicleSize()), b + ".vehicleSize", bike.vehicleSize());
+    if (bike.bikeProfile() != null) {
+      check(bikes.containsKey(bike.bikeProfile()), b + ".bikeProfile", bike.bikeProfile());
+    }
     check(
         bike.toSite() == null && bike.departAt() == null && bike.unloadBy() == null,
         b,
@@ -500,9 +550,9 @@ public final class ScenarioFileLoader {
       Map<String, Chain> chains,
       Map<String, MicroHub> hubs,
       WhiteLabelConfig pooling,
-      Set<Region> regions) {
+      Set<Region> regions,
+      Map<String, BikeProfile> bikes) {
     var rules = new ArrayList<MicroHubRule>();
-    var waves = new HashSet<String>();
     for (String id : active) {
       var chain = chains.get(id);
       var e = chain.eligibility();
@@ -521,10 +571,6 @@ public final class ScenarioFileLoader {
       origins.forEach(
           (operator, providers) -> {
             var fleet = require(chain.byOperator().get(operator), path + ".byOperator." + operator);
-            check(
-                waves.add(hub.id() + "/" + operator),
-                path + ".byOperator." + operator,
-                "duplicate wave for " + hub.id());
             int depart = seconds(feeder.departAt(), path);
             int release = seconds(bike.releaseAt(), path);
             if ("wl".equals(operator) && !pooling.transshipmentHub().isEmpty()) {
@@ -556,7 +602,8 @@ public final class ScenarioFileLoader {
                     release,
                     seconds(bike.returnBy(), path),
                     bike.maxOneWayM(),
-                    bike.maxTourM()));
+                    bike.maxTourM(),
+                    bike.bikeProfile() == null ? null : bikes.get(bike.bikeProfile())));
           });
     }
     return new CargoBikeConfig(rules);

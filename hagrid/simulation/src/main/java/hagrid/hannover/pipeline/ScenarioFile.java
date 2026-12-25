@@ -1,10 +1,13 @@
 package hagrid.hannover.pipeline;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import hagrid.core.BikeProfile;
 import hagrid.core.MicroHub;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /** The source and its versioned JSON document. All time fields use local HH:mm. */
 public record ScenarioFile(Path path, Document document) {
@@ -16,6 +19,8 @@ public record ScenarioFile(Path path, Document document) {
       Map<String, Variant> variants,
       WhiteLabel whiteLabel,
       VanDelivery vanDelivery,
+      Map<String, BikeProfile> bikeProfiles,
+      Map<String, HubProfile> hubProfiles,
       Map<String, Site> sites,
       Map<String, Chain> chains) {}
 
@@ -24,7 +29,33 @@ public record ScenarioFile(Path path, Document document) {
       @JsonProperty(required = true) double roadBufferKm,
       @JsonProperty(required = true) double bikeBufferKm,
       @JsonProperty(required = true) boolean preserveSupplyConnections,
-      @JsonProperty(required = true) boolean reuseReducedNetwork) {}
+      @JsonProperty(required = true) boolean reuseReducedNetwork,
+      Map<String, Double> bikeSpeedKmh) {
+    public Network {
+      if (bikeSpeedKmh != null) {
+        bikeSpeedKmh.forEach(
+            (key, value) -> {
+              if (!key.matches("(highway|surface):[a-z0-9_]+|incline:(up|down|flat|unknown)")
+                  || value == null || !Double.isFinite(value) || value <= 0) {
+                throw new IllegalArgumentException("Invalid network.bikeSpeedKmh " + key);
+              }
+            });
+        bikeSpeedKmh = Collections.unmodifiableMap(new TreeMap<>(bikeSpeedKmh));
+      }
+    }
+
+    public static String[] bikeClasses(org.matsim.api.core.v01.network.Link link) {
+      var value = link.getAttributes().getAttribute("bikeClass");
+      if (value instanceof String label) {
+        String[] parts = label.split("\\|", -1);
+        if (parts.length == 3 && !parts[0].isBlank() && !parts[1].isBlank() && !parts[2].isBlank()) {
+          return parts;
+        }
+      }
+      throw new IllegalArgumentException(
+          "Missing or invalid bikeClass for link " + link.getId() + ". Run classify_links.py first.");
+    }
+  }
 
   public record Routing(Integer threads, Jsprit jsprit) {}
 
@@ -59,10 +90,23 @@ public record ScenarioFile(Path path, Document document) {
       String type,
       Location location,
       Access access,
+      String profile,
+      List<String> openingHours,
+      Integer maxParcelsPerDay,
+      Integer handlingSeconds,
+      Double handlingCostPerParcelEur,
+      Integer unloadSecondsPerParcel,
+      Double fixedEurPerDay,
+      Integer reloadSeconds) {}
+
+  public record HubProfile(
       List<String> openingHours,
       int maxParcelsPerDay,
       @JsonProperty(required = true) int handlingSeconds,
-      @JsonProperty(required = true) double handlingCostPerParcelEur) {}
+      @JsonProperty(required = true) double handlingCostPerParcelEur,
+      Integer unloadSecondsPerParcel,
+      Double fixedEurPerDay,
+      Integer reloadSeconds) {}
 
   public record Location(
       String crs,
@@ -99,5 +143,6 @@ public record ScenarioFile(Path path, Document document) {
       String returnBy,
       String releaseAt,
       Double maxOneWayM,
-      Double maxTourM) {}
+      Double maxTourM,
+      String bikeProfile) {}
 }

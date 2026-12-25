@@ -11,6 +11,16 @@ import region
 
 
 class RegionTest(unittest.TestCase):
+    def test_slope_follows_link_direction_and_missing_values_are_explicit(self):
+        from classify_links import grade
+
+        self.assertEqual(grade("5%", True), "up")
+        self.assertEqual(grade("5%", False), "down")
+        self.assertEqual(grade("down", False), "up")
+        self.assertEqual(grade("0%", False), "flat")
+        self.assertEqual(grade(None, True), "unknown")
+        self.assertEqual(grade("yes", True), "unknown")
+
     def test_select_whole_ways_crossing_buffer_even_with_both_ends_outside(self):
         import shapely
 

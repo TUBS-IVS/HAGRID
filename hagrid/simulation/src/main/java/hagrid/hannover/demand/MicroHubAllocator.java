@@ -44,7 +44,29 @@ public final class MicroHubAllocator {
 
   private record Option(Wave wave, Id<Link> customer, double metres, Reason rejection) {}
 
-  private record Candidate(String parcelId, Option option) {}
+  private record Candidate(String parcelId, double kg, Option option) {}
+
+  /** First-fit screening keeps individual stops splittable. jsprit assigns actual vehicles. */
+  private static final class Loads {
+    private final int[] count;
+    private final double[] used;
+
+    Loads(int bikes) {
+      count = new int[bikes];
+      used = new double[bikes];
+    }
+
+    int take(double kg, int slots, double payload) {
+      for (int i = 0; i < used.length; i++) {
+        if (count[i] < slots && used[i] + kg <= payload + 1e-9) {
+          count[i]++;
+          used[i] += kg;
+          return i;
+        }
+      }
+      return -1;
+    }
+  }
 
   private record SearchKey(String hub, double speed) {}
 
@@ -86,9 +108,9 @@ public final class MicroHubAllocator {
     var access = new BikeAccess(bike);
     var hubs = new HashMap<String, Integer>();
     var remaining = new HashMap<Group, Integer>();
+    var loads = new HashMap<Group, Loads>();
     var searches = new HashMap<SearchKey, BikeAccess.Reach>();
     var waves = new ArrayList<Wave>();
-    var operators = new HashMap<String, HashSet<String>>();
     for (var rule : config.rules()) {
       String id = rule.hub().id();
       var group = new Group(rule.operator(), rule.sourceId(), id, rule.chainId());
@@ -98,13 +120,13 @@ public final class MicroHubAllocator {
         throw new IllegalArgumentException("Missing cargo-bike access for " + group);
       }
       int places = rule.hub().maxParcelsPerDay();
-      if (hubs.getOrDefault(id, places) != places
-          || !operators.computeIfAbsent(id, ignored -> new HashSet<>()).add(rule.operator())) {
+      if (hubs.getOrDefault(id, places) != places || remaining.containsKey(group)) {
         throw new IllegalArgumentException("Conflicting hub or wave " + group);
       }
       hubs.put(id, places);
       Fleet fleet = fleets.apply(rule);
       remaining.put(group, fleet.places(rule));
+      if (rule.bikeProfile() != null) loads.put(group, new Loads(rule.bikeCount()));
       var key = new SearchKey(id, fleet.bikeSpeedMps());
       var reach =
           searches.computeIfAbsent(
@@ -139,7 +161,7 @@ public final class MicroHubAllocator {
             if (parcel.weightKg() > rule.maxParcelKg()) {
               choices.add(
                   new Candidate(
-                      parcel.id(),
+                      parcel.id(), parcel.weightKg(),
                       new Option(wave, null, Double.POSITIVE_INFINITY, Reason.PARCEL_WEIGHT)));
               continue;
             }
@@ -152,7 +174,7 @@ public final class MicroHubAllocator {
                   ? chooseDirection(wave, nearest, windowStart, windowEnd, serviceSeconds)
                   : new Option(wave, null, Double.POSITIVE_INFINITY, Reason.NO_SERVICE_LINK);
             }
-            choices.add(new Candidate(parcel.id(), trip));
+            choices.add(new Candidate(parcel.id(), parcel.weightKg(), trip));
           }
         }
       }
@@ -178,6 +200,13 @@ public final class MicroHubAllocator {
       if (reason == null && remaining.get(group) == 0) {
         reason = Reason.FLEET_CAPACITY;
       }
+      int load = 0;
+      var profile = option.wave().rule().bikeProfile();
+      if (reason == null && profile != null) {
+        load = loads.get(group).take(candidate.kg(), option.wave().fleet().bikeCapacity(),
+            profile.payloadKg());
+        if (load < 0) reason = Reason.PAYLOAD_KG;
+      }
       if (reason != null) {
         decisions.putIfAbsent(id, Decision.reject(group, reason));
         continue;
@@ -185,7 +214,7 @@ public final class MicroHubAllocator {
       hubs.merge(group.hubId(), -1, Integer::sum);
       remaining.merge(group, -1, Integer::sum);
       decisions.put(
-          id, new Decision(group, option.customer(), option.wave().fleet().bikeCapacity(), null));
+          id, new Decision(group, option.customer(), option.wave().fleet().bikeCapacity(), null, load));
     }
     return new AllocationPlan(original, decisions);
   }
@@ -215,7 +244,8 @@ public final class MicroHubAllocator {
       } else {
         double arrival = Math.max(start, rule.releaseAt() + trip.outward().seconds());
         double latestReturn = Math.min(rule.bikeReturnBy(), rule.hub().closeSeconds());
-        if (arrival > end || arrival + service + trip.back().seconds() > latestReturn) {
+        double duration = rule.bikeProfile() == null ? service : rule.bikeProfile().serviceSeconds(1);
+        if (arrival > end || arrival + duration + trip.back().seconds() > latestReturn) {
           reason = Reason.SHIFT_TIME;
         }
       }

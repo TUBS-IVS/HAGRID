@@ -306,6 +306,12 @@ public class CarrierServiceMerger implements Runnable {
                 // Link link = subNetwork.getLinks().get(key.linkId);
                 // Link link = fullMerge ? null : subNetwork.getLinks().get(key.linkId);
                 boolean isCargo = key.skillSet.contains("cargoBike");
+                if (carrier.getAttributes().getAttribute("payloadKg") instanceof Number limit
+                        && services.stream().mapToDouble(hagrid.core.routing.BikePayload::kg).sum()
+                                > limit.doubleValue() + 1e-9) {
+                    // Preserve individually routable jobs when a combined stop is too heavy.
+                    continue;
+                }
 
                 int totalCapacity = 0, b2b = 0, b2c = 0;
                 double totalDuration = 0.0;
@@ -424,15 +430,26 @@ public class CarrierServiceMerger implements Runnable {
                     CarrierService.Builder builder = CarrierService.Builder.newInstance(
                             Id.create(newServiceId, CarrierService.class), selectedLinkId);
                     builder.setCapacityDemand(segment.capacity());
-                    builder.setServiceDuration(segment.duration());
+                    double duration = BikeLoad.duration(carrier, segment.capacity(), segment.duration());
+                    builder.setServiceDuration(duration);
                     builder.setServiceStartingTimeWindow(TimeWindow.newInstance(begin, end));
 
                     CarrierService mergedService = builder.build();
+                    if (carrier.getAttributes().getAttribute("payloadKg") != null) {
+                        var weights = metadata.get(seg).values().stream()
+                                .flatMap(row -> ((List<?>) row.get("weights")).stream()).toList();
+                        if (weights.size() != segment.capacity()) {
+                            throw new IllegalStateException("Missing weights on " + newServiceId);
+                        }
+                        mergedService.getAttributes().putAttribute("cargoKg", weights.stream()
+                                .mapToDouble(value -> Double.parseDouble(value.toString())).sum());
+                    }
                     mergedService.getAttributes().putAttribute("carrierMode", key.carrierMode);
                     mergedService.getAttributes().putAttribute("skills", String.join(",", key.skillSet));
                     mergedService.getAttributes().putAttribute("b2b", segment.b2b());
                     mergedService.getAttributes().putAttribute("b2c", segment.b2c());
-                    mergedService.getAttributes().putAttribute("serviceDuration", (int) (totalDuration * segFraction));
+                    mergedService.getAttributes().putAttribute("serviceDuration",
+                            (int) BikeLoad.duration(carrier, segment.capacity(), totalDuration * segFraction));
                     mergedService.getAttributes().putAttribute("travelDuration", (int) (timeBonus * segFraction));
                     mergedService.getAttributes().putAttribute("type", segType);
                     try {

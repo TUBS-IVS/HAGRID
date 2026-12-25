@@ -337,7 +337,31 @@ class CargoBikeTourTest {
   @ParameterizedTest
   @CsvSource({"false,false", "true,false", "false,true", "true,true"})
   void sameParcelsAcrossFourConcepts(boolean pooled, boolean bikes) throws Exception {
+    runConcept(pooled, bikes, 0);
+  }
+
+  @Test
+  void profileWorksThroughMergeXmlAndQSimWithoutBikeTemplate() throws Exception {
+    types.getVehicleTypes().remove(Id.create("ct_cep_bike", VehicleType.class));
+    runConcept(true, true, 3);
+  }
+
+  @Test
+  void payloadRequiresTwoToursEvenWhenOneBikeHasEnoughParcelSlots() throws Exception {
+    runConcept(true, true, 2);
+  }
+
+  private void runConcept(boolean pooled, boolean bikes, int payloadKg) throws Exception {
+    boolean profiled = payloadKg > 0;
     var json = new ObjectMapper().readTree(ScenarioExample.read());
+    if (profiled) {
+      ((ObjectNode) json).putObject("bikeProfiles").putObject("city")
+          .put("parcels", 40).put("payloadKg", payloadKg).put("lengthM", 2.7).put("maxSpeedKmh", 25)
+          .put("serviceSecondsPerStop", 120).put("serviceSecondsPerParcel", 5)
+          .put("fixedEurPerDay", 15).put("eurPerHour", 20).put("eurPerKm", 0.04);
+      ((ObjectNode) json.at("/chains/rad_mitte/stages/1")).put("bikeProfile", "city");
+      ((ObjectNode) json.at("/sites/mh_mitte")).put("unloadSecondsPerParcel", 5);
+    }
     var active = (ArrayNode) json.at("/run/activeVariants");
     active.removeAll().add("basis").add("white_label").add("lastenrad").add("kombiniert");
     var site = json.at("/sites/mh_mitte");
@@ -420,6 +444,25 @@ class CargoBikeTourTest {
     }
     assertThat(ids).containsExactlyInAnyOrder("a", "b", "c");
     assertThat(onBikes).isEqualTo(bikes ? 2 : 0);
+    if (profiled) {
+      var bike = carriers.getCarriers().values().stream()
+          .filter(c -> "cargobike".equals(ModeNetworks.modeOf(c))).findFirst().orElseThrow();
+      var type = bike.getCarrierCapabilities().getCarrierVehicles().values().iterator().next().getType();
+      assertThat(type.getLength()).isEqualTo(2.7);
+      assertThat(type.getMaximumVelocity()).isEqualTo(25.0 / 3.6);
+      assertThat(type.getCapacity().getOther().intValue()).isEqualTo(40);
+      assertThat(type.getCostInformation().getFixedCosts()).isEqualTo(15.0);
+      if (payloadKg == 2) {
+        assertThat(bike.getSelectedPlan().getScheduledTours()).hasSize(2);
+        assertThat(bike.getServices().values())
+            .extracting(hagrid.core.routing.BikePayload::kg).containsExactlyInAnyOrder(1.0, 2.0);
+      } else {
+        assertThat(bike.getServices().values()).singleElement().satisfies(service -> {
+          assertThat(service.getServiceDuration()).isEqualTo(130);
+          assertThat(service.getAttributes().getAttribute("cargoKg")).isEqualTo(3.0);
+        });
+      }
+    }
     var road = (Network) scenario.getScenarioElement("carFilteredNetwork");
     ConceptQSim.run(config, temp, types, road, bikes ? temp.resolve("bikes.xml") : null);
   }

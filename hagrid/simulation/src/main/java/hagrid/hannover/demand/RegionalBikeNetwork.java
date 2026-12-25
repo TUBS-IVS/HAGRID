@@ -4,6 +4,7 @@ import hagrid.core.HagridConfig;
 import hagrid.core.MicroHubRule;
 import hagrid.core.routing.ModeNetworks;
 import hagrid.hannover.HannoverPaths;
+import hagrid.hannover.pipeline.ScenarioFile;
 import hagrid.hannover.pipeline.ScenarioFileLoader;
 import java.io.IOException;
 import java.util.ArrayDeque;
@@ -11,6 +12,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.matsim.api.core.v01.Coord;
@@ -42,6 +44,7 @@ final class RegionalBikeNetwork {
                 .toList();
         clip(network, rules, options.bikeBufferKm() * 1000);
       }
+      applySpeeds(network, options.bikeSpeedKmh());
     }
     var target = new HannoverPaths(config.io()).runBikeNetwork();
     new NetworkWriter(network).write(target.toString());
@@ -52,6 +55,21 @@ final class RegionalBikeNetwork {
             original,
             target);
     return network;
+  }
+
+  static void applySpeeds(Network network, Map<String, Double> speeds) {
+    if (speeds == null || speeds.isEmpty()) return;
+    for (var link : network.getLinks().values()) {
+      String[] parts = ScenarioFile.Network.bikeClasses(link);
+      var road = speeds.get("highway:" + parts[0]);
+      var surface = speeds.get("surface:" + parts[1]);
+      var incline = speeds.get("incline:" + parts[2]);
+      if (road == null && surface == null && incline == null) continue;
+      double kmh = road == null ? link.getFreespeed() * 3.6 : road;
+      if (surface != null) kmh = Math.min(kmh, surface);
+      if (incline != null) kmh = Math.min(kmh, incline);
+      link.setFreespeed(kmh / 3.6);
+    }
   }
 
   private record Area(Id<Link> home, Coord centre, double radius, double tourLimit) {}

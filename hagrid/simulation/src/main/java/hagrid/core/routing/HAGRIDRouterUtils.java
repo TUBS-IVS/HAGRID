@@ -197,6 +197,7 @@ public class HAGRIDRouterUtils {
     public static void addRangeLimit(Carrier carrier, VehicleRoutingProblem vrp,
             StateManager states, ConstraintManager constraints) {
         if (carrier == null) return;
+        BikePayload.constrain(carrier, constraints);
         var limit = carrier.getAttributes().getAttribute("maxTourM");
         if (limit == null) return;
         if (!(limit instanceof Number metres) || !Double.isFinite(metres.doubleValue())

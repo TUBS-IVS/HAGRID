@@ -74,6 +74,23 @@ class RegionalBikeNetworkTest {
   }
 
   @Test
+  void profileUsesRoadSpeedAndTheMostRestrictiveAvailableSurfaceAndGradeCap() {
+    link("home", 0, 10);
+    link("back", 10, 0);
+    var link = network.getLinks().get(Id.createLinkId("home"));
+    link.getAttributes().putAttribute("bikeClass", "path|gravel|up");
+    var back = network.getLinks().get(Id.createLinkId("back"));
+    back.getAttributes().putAttribute("bikeClass", "residential|unknown|unknown");
+    RegionalBikeNetwork.applySpeeds(network,
+        java.util.Map.of("highway:path", 16.0, "surface:gravel", 12.0, "incline:up", 9.0));
+    assertThat(link.getFreespeed()).isEqualTo(2.5);
+    assertThat(back.getFreespeed()).isEqualTo(5.0);
+    back.getAttributes().removeAttribute("bikeClass");
+    assertThatThrownBy(() -> RegionalBikeNetwork.applySpeeds(network,
+        java.util.Map.of("surface:gravel", 12.0))).hasMessageContaining("bikeClass");
+  }
+
+  @Test
   void reconnectsBothDirectionsOfAnIslandInsideTheBufferUsingOnlyRealLinks() {
     link("home", 0, 10);
     link("back", 10, 0);
