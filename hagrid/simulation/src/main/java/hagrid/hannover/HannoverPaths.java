@@ -1,10 +1,12 @@
 package hagrid.hannover;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import hagrid.core.HagridPaths;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -57,6 +59,19 @@ public final class HannoverPaths {
     public String cargobikeNetworkFile() {
         if (paths.getRunId() != null && Files.isRegularFile(runBikeNetwork())) {
             return runBikeNetwork().toString();
+        }
+        if (paths.getRunId() != null) {
+            Path manifest = paths.runDir().resolve("scenario.json");
+            if (Files.isRegularFile(manifest)) {
+                try {
+                    var network = new ObjectMapper().readTree(manifest.toFile()).path("network");
+                    if (network.hasNonNull("bicycle") || network.path("bikeSpeedKmh").size() > 0) {
+                        throw new IllegalStateException("Missing prepared bike network " + runBikeNetwork());
+                    }
+                } catch (IOException e) {
+                    throw new UncheckedIOException("Cannot read " + manifest, e);
+                }
+            }
         }
         String override = System.getProperty("hagrid.network.cargobike");
         if (override != null) return override;

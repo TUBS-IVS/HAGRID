@@ -18,6 +18,22 @@
   <url>http://www.example.com</url>
 
   <dependencies>
+    <!-- Only the speed calculator is needed. HAGRID supplies its own SUMO graph. -->
+    <dependency>
+      <groupId>org.matsim.contrib</groupId>
+      <artifactId>bicycle</artifactId>
+      <version>${matsim.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>org.matsim.contrib</groupId>
+          <artifactId>osm</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>org.geotools</groupId>
+          <artifactId>gt-geotiff</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
     <dependency>
       <groupId>org.matsim</groupId>
       <artifactId>matsim</artifactId>

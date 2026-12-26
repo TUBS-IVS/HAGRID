@@ -80,9 +80,95 @@ auf dem Van. `lastenrad` ist die optionale Variante mit getrennten Betreibern.
    Vorbereitung der nächsten Lieferung können parallel stattfinden. Eine dynamische
    Wiederverwendung früh zurückkehrender Räder ist nicht modelliert.
 
-## Wegarten, Belag und Steigung
+## MATSim Bicycle auf dem SUMO-Radnetz
 
-Ohne `network.bikeSpeedKmh` bleibt die Geschwindigkeit aus dem Netz erhalten.
+SUMO 1.25 bestimmt die befahrbaren Verbindungen. `classify_links.py` fügt
+OSM-Merkmale und auf Wunsch eine Höhe je Knoten hinzu. Es prüft die Prüfsummen
+des Exports und des zugehörigen OSM-Auszugs. Es liest das bestehende MATSim-XML
+und erhält die gerichteten Verbindungen und die von SUMO abgeleiteten
+Abbiegebeziehungen. Alle zusätzlichen Dateien erhalten einen neuen Namen.
+
+### Netz mit Höhen erzeugen
+
+Die [Netzanleitung](region-hannover.md) beschreibt die Erzeugung von
+`highways.osm.pbf`, `audit.json` und dem Radnetz. Für das Höhenraster ist
+zusätzlich Rasterio erforderlich (getestet mit 1.4.3). Ein lokales, einbandiges
+GeoTIFF in EPSG:25832 muss jeden Knoten einschließlich Puffer abdecken.
+Die Höhen müssen nach Skalierung und Offset in Metern vorliegen. Raster ohne
+Einheitenangabe werden als Meter gelesen. Die Interpolation zwischen den
+Zellmittelpunkten ist bilinear. Am äußeren halben Pixel gilt der Wert am Rand.
+Lücken, ungültige Werte oder falsche Projektionen brechen den Import ab.
+
+```powershell
+$out = '.superpowers/hannover-bike-125'
+python -B runs/hannover/bike/classify_links.py --highways "$out/highways.osm.pbf" --network "$out/hagrid/hannover-cargobike.xml.gz" --elevation "D:/data/hoehen.tif" --output "$out/hannover-bicycle.xml.gz"
+```
+
+Ohne `--elevation` wird nur klassifiziert. HAGRID akzeptiert diesen Fall bei
+`requireElevation: false`. Vorhandene Z-Koordinaten werden auch dann berücksichtigt.
+Ein Wechsel zwischen Knoten mit und ohne Höhen auf demselben Link ist unzulässig.
+
+### Szenario aktivieren
+
+In einer Kopie der [Profildatei](hannover-profiles.json) den Abschnitt
+`network` wie folgt setzen. Einen neuen Laufnamen oder ein neues
+Ausgabeverzeichnis wählen. Die Datei enthält alle übrigen Einstellungen für
+White Label, Quellen und Radflotten.
+
+```json
+{
+  "network": {
+    "reductionEnabled": true,
+    "roadBufferKm": 10,
+    "bikeBufferKm": 3,
+    "preserveSupplyConnections": true,
+    "reuseReducedNetwork": true,
+    "bicycle": {
+      "referenceSpeedKmh": 15,
+      "requireElevation": true
+    }
+  }
+}
+```
+
+Beim [Start von Step A](../cargobike-microhubs.md) die JVM-Option
+`-Dhagrid.network.cargobike=<absoluter Pfad zu hannover-bicycle.xml.gz>`
+angeben und mit `--validate-only` beginnen. Das unveränderte Ausgangsnetz
+ohne Klassifikation führt im Bicycle-Modus zu einem Eingabefehler.
+Step B verwendet die vorbereitete Datei im Netzwerkordner des Laufs.
+Bei fehlender Datei gibt es für konfigurierte Geschwindigkeitsmodelle einen
+Fehler, damit keine unkorrigierten Fahrzeiten in die Simulation gelangen.
+
+### Wirkung und Grenzen
+
+- Die [Fahrzeitfunktion](https://github.com/matsim-org/matsim-libs/blob/2025.0/contribs/bicycle/src/main/java/org/matsim/contrib/bicycle/BicycleTravelTime.java)
+  und der [Geschwindigkeitsrechner](https://github.com/matsim-org/matsim-libs/blob/2025.0/contribs/bicycle/src/main/java/org/matsim/contrib/bicycle/BicycleLinkSpeedCalculatorDefaultImpl.java#L46-L91)
+  von MATSim Bicycle 2025.0 laufen nach dem Netzzuschnitt. Das Ergebnis in m/s
+  wird im Netz gespeichert. Es gilt für die Reichweitenprüfung, die
+  Transportkosten von jsprit und die zulässige freie Fahrt in QSim.
+  Die tatsächlichen Zeiten in QSim können durch Warteschlangen, Zeitschritte und
+  die Abwicklung am Stopp abweichen. Bei der Neuplanung bleiben längere beobachtete
+  Zeiten wirksam.
+- Das Referenztempo ist die gemeinsame Annahme für das Netz. Die ursprüngliche
+  Linkgeschwindigkeit und das Fahrzeugmaximum sind zusätzliche Obergrenzen.
+  Bei neutralem Belag, 5 % Anstieg und 15 km/h Referenztempo ergeben sich
+  11,25 km/h bergauf und 15 km/h bergab. Das Modell berücksichtigt keine
+  Gewichtsänderung während einer Tour. Ein langsames Fahrzeug begrenzt das Tempo
+  nach der Berechnung. Es erhält keine eigene Steigungskurve.
+- `bikeClass` liefert Wegart und Belag. Fehlende Beläge sind neutral, der
+  OSM-Wert zur Steigung bleibt zur Kontrolle erhalten. Im Bicycle-Modus zählen
+  die Z-Koordinaten. Auf `cycleway` setzt der Contrib 2025.0 den Belagsfaktor auf
+  eins. Das Netz kann auch native `type`- und `surface`-Attribute statt `bikeClass`
+  und einen positiven `bicycleInfrastructureSpeedFactor` enthalten.
+- Das Personenverkehrs-Scoring und eine zweite Anwendung des Bicycle-Modells
+  in QSim bleiben ausgeschaltet. Fahrzeiten im Gelände sind Modellannahmen.
+  Besonders bei Brücken, Tunneln und kurzen Rampen sollte die Fahrbahnhöhe
+  unabhängig geprüft werden.
+
+## Manuelle Geschwindigkeiten für bestehende Szenarien
+
+`network.bikeSpeedKmh` und `network.bicycle` schließen sich aus.
+Ohne beide Einstellungen bleibt die freie Geschwindigkeit des Eingabenetzes erhalten.
 Optional das unveränderte [SUMO-1.25-Netz](region-hannover.md) mit seinem
 `audit.json` und genau dem ursprünglichen OSM-Ausschnitt ergänzen. Das Skript
 prüft beide Prüfsummen und erzeugt eine neue Datei mit unveränderten Link-IDs.
@@ -100,7 +186,7 @@ Die folgende optionale Ergänzung in `network` zeigt frei gewählte Beispielwert
 
 Die Wegart bestimmt das Ausgangstempo. Belag und Neigung können es begrenzen.
 Die Fahrzeughöchstgeschwindigkeit gilt weiter. Die Neigung stammt aus dem
-richtungsabhängigen OSM-Tag `incline`. Es gibt kein Höhenmodell. Fehlende Werte
+richtungsabhängigen OSM-Tag `incline`. Manuelle Regeln ignorieren Höhen. Fehlende Werte
 bleiben `unknown`, Steigung und Gefälle werden auf dem Rückweg vertauscht.
 Die Regeln gelten für das gemeinsame Netz aller Varianten. Für einen Vergleich
 zweier Netzannahmen getrennte Ausgabeverzeichnisse verwenden.

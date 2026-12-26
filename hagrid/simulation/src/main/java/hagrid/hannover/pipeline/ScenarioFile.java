@@ -1,5 +1,6 @@
 package hagrid.hannover.pipeline;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import hagrid.core.BikeProfile;
 import hagrid.core.MicroHub;
@@ -24,15 +25,29 @@ public record ScenarioFile(Path path, Document document) {
       Map<String, Site> sites,
       Map<String, Chain> chains) {}
 
+  public record Bicycle(
+      @JsonProperty(required = true) double referenceSpeedKmh,
+      @JsonProperty(required = true) boolean requireElevation) {
+    public Bicycle {
+      if (!Double.isFinite(referenceSpeedKmh) || referenceSpeedKmh <= 0) {
+        throw new IllegalArgumentException("Invalid network.bicycle.referenceSpeedKmh");
+      }
+    }
+  }
+
   public record Network(
       @JsonProperty(required = true) boolean reductionEnabled,
       @JsonProperty(required = true) double roadBufferKm,
       @JsonProperty(required = true) double bikeBufferKm,
       @JsonProperty(required = true) boolean preserveSupplyConnections,
       @JsonProperty(required = true) boolean reuseReducedNetwork,
-      Map<String, Double> bikeSpeedKmh) {
+      Map<String, Double> bikeSpeedKmh,
+      @JsonInclude(JsonInclude.Include.NON_NULL) Bicycle bicycle) {
     public Network {
       if (bikeSpeedKmh != null) {
+        if (bicycle != null) {
+          throw new IllegalArgumentException("Choose network.bicycle or network.bikeSpeedKmh");
+        }
         bikeSpeedKmh.forEach(
             (key, value) -> {
               if (!key.matches("(highway|surface):[a-z0-9_]+|incline:(up|down|flat|unknown)")

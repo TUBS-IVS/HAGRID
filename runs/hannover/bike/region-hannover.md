@@ -39,6 +39,11 @@ Zugangslinks und Konfiguration vor der Planung prüfen. Ohne
 [Radprofil](profile.md) benötigt der Fuhrpark den Fahrzeugtyp `ct_cep_bike`.
 Mit Profil erzeugt HAGRID den Typ je Kette aus der Szenariodatei.
 
+Für [MATSim Bicycle mit Höhen](profile.md#matsim-bicycle-auf-dem-sumo-radnetz)
+das geprüfte Netz anschließend klassifizieren. Der Vergleich mit dem
+[Bicycle-Prüflauf](../../../docs/superpowers/plans/2026-12-26-hagrid-bicycle.md) dokumentiert die
+Datenquelle, die Netzkontrolle und den durchgängigen Versuch.
+
 ## Datengrundlage und Regeln
 
 - © [OpenStreetMap-Mitwirkende](https://www.openstreetmap.org/copyright),

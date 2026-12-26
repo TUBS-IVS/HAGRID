@@ -18,8 +18,10 @@ import hagrid.core.simulation.ConceptQSim;
 import hagrid.core.util.Delivery;
 import hagrid.core.util.HAGRIDSummary;
 import hagrid.core.util.Hub;
+import hagrid.hannover.BicycleSpeeds;
 import hagrid.hannover.HannoverPaths;
 import hagrid.hannover.pipeline.ScenarioExample;
+import hagrid.hannover.pipeline.ScenarioFile;
 import hagrid.hannover.pipeline.ScenarioFileLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -234,8 +236,21 @@ class CargoBikeTourTest {
   }
 
   private void loadBikeNetwork() {
+    loadBikeNetwork(false);
+  }
+
+  private void loadBikeNetwork(boolean elevated) {
     var bikes = NetworkUtils.createNetwork();
     ring(bikes, "cargobike");
+    if (elevated) {
+      for (var node : bikes.getNodes().values()) {
+        var xy = node.getCoord();
+        node.setCoord(new Coord(xy.getX(), xy.getY(), xy.getY() * 0.05));
+      }
+      bikes.getLinks().values().forEach(link ->
+          link.getAttributes().putAttribute("bikeClass", "path|asphalt|unknown"));
+      BicycleSpeeds.apply(bikes, new ScenarioFile.Bicycle(15, true));
+    }
     Path path = temp.resolve("bikes.xml");
     new NetworkWriter(bikes).write(path.toString());
     var roads = (Network) scenario.getScenarioElement("carFilteredNetwork");
@@ -344,6 +359,20 @@ class CargoBikeTourTest {
   void profileWorksThroughMergeXmlAndQSimWithoutBikeTemplate() throws Exception {
     types.getVehicleTypes().remove(Id.create("ct_cep_bike", VehicleType.class));
     runConcept(true, true, 3);
+    // At 15 km/h and 5% uphill the Contrib gives 3.125 m/s, i.e. 32 s on 100 m.
+    var events = org.matsim.core.events.EventsUtils.createEventsManager();
+    var link = Id.createLinkId("cargobike_1");
+    var times = new ArrayList<Double>();
+    events.addHandler((org.matsim.api.core.v01.events.handler.LinkEnterEventHandler) event -> {
+      if (event.getLinkId().equals(link)) times.add(event.getTime());
+    });
+    events.addHandler((org.matsim.api.core.v01.events.handler.LinkLeaveEventHandler) event -> {
+      if (event.getLinkId().equals(link)) times.add(event.getTime());
+    });
+    new org.matsim.core.events.MatsimEventsReader(events)
+        .readFile(temp.resolve("qsim/ITERS/it.26/26.events.xml.gz").toString());
+    assertThat(times).hasSize(2);
+    assertThat(times.getLast() - times.getFirst()).isBetween(32.0, 33.0);
   }
 
   @Test
@@ -409,7 +438,7 @@ class CargoBikeTourTest {
       config.setProviderVehicleSizes(provider, List.of("2_l"));
       config.setProviderDispatchHours(provider, List.of(9));
     }
-    if (bikes) loadBikeNetwork();
+    if (bikes) loadBikeNetwork(profiled);
     var planning = injector.getInstance(MicroHubPlanning.class);
     planning.prepare(true, true);
     injector.getInstance(CarrierGenerator.class).run();

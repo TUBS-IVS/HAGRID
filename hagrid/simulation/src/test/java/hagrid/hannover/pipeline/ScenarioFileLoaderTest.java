@@ -27,6 +27,23 @@ class ScenarioFileLoaderTest {
   }
 
   @Test
+  void bicycleContribIsExplicitAndCannotStackWithManualSpeeds() throws Exception {
+    var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+    var root = mapper.readTree(ScenarioExample.read());
+    var network = (com.fasterxml.jackson.databind.node.ObjectNode) root.get("network");
+    var model = network.putObject("bicycle").put("referenceSpeedKmh", 15)
+        .put("requireElevation", true);
+    load(root.toString());
+    network.putObject("bikeSpeedKmh").put("incline:up", 8);
+    assertThatThrownBy(() -> load(root.toString())).hasMessageContaining("bikeSpeedKmh");
+    network.remove("bikeSpeedKmh");
+    model.put("referenceSpeedKmh", 0);
+    assertThatThrownBy(() -> load(root.toString())).hasMessageContaining("referenceSpeedKmh");
+    model.put("referenceSpeedKmh", 15).remove("requireElevation");
+    assertThatThrownBy(() -> load(root.toString())).hasMessageContaining("requireElevation");
+  }
+
+  @Test
   void resolvesProfilesWithoutChangingTheLegacyScenario() throws Exception {
     var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
     var root = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(ScenarioExample.read());

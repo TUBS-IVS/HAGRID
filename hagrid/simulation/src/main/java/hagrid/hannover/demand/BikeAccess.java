@@ -63,8 +63,15 @@ final class BikeAccess {
   }
 
   static double distance(Link link, Coord point) {
+    // Keep the same horizontal distance calculation and tie breaking on opposite links.
     return CoordUtils.distancePointLinesegment(
-        link.getFromNode().getCoord(), link.getToNode().getCoord(), point);
+        horizontal(link.getFromNode().getCoord()),
+        horizontal(link.getToNode().getCoord()),
+        horizontal(point));
+  }
+
+  private static Coord horizontal(Coord coord) {
+    return coord.hasZ() ? new Coord(coord.getX(), coord.getY()) : coord;
   }
 
   record Path(double metres, double seconds) {

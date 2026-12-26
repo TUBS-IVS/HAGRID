@@ -16,6 +16,7 @@ import hagrid.core.HagridConfig;
 import hagrid.core.MicroHub;
 import hagrid.core.MicroHubRule;
 import hagrid.core.WhiteLabelConfig;
+import hagrid.hannover.BicycleSpeeds;
 import hagrid.hannover.pipeline.ScenarioFile.Chain;
 import hagrid.hannover.pipeline.ScenarioFile.Document;
 import hagrid.hannover.pipeline.ScenarioFile.Routing;
@@ -305,9 +306,9 @@ public final class ScenarioFileLoader {
     if (!hubs.isEmpty()) {
       Path bike = config.cargoBikeNetwork();
       check(Files.isRegularFile(bike), "network.cargobike", bike);
-      var speeds = experiment.scenarios().getFirst().experiment().network().bikeSpeedKmh();
-      validateAccess(bike, "cargobike", hubs.values(), speeds != null && !speeds.isEmpty());
-      validateAccess(car, "car", hubs.values(), false);
+      var network = experiment.scenarios().getFirst().experiment().network();
+      validateAccess(bike, "cargobike", hubs.values(), network);
+      validateAccess(car, "car", hubs.values(), network);
     }
   }
 
@@ -353,10 +354,13 @@ public final class ScenarioFileLoader {
   }
 
   private static void validateAccess(
-      Path file, String mode, Collection<MicroHub> hubs, boolean requireBikeClasses) {
+      Path file, String mode, Collection<MicroHub> hubs, ScenarioFile.Network options) {
     var network = NetworkUtils.createNetwork();
     new MatsimNetworkReader(network).readFile(file.toString());
-    if (requireBikeClasses) {
+    if (mode.equals("cargobike") && options.bicycle() != null) {
+      BicycleSpeeds.validate(network, options.bicycle());
+    } else if (mode.equals("cargobike") && options.bikeSpeedKmh() != null
+        && !options.bikeSpeedKmh().isEmpty()) {
       for (var link : network.getLinks().values()) {
         if (link.getAllowedModes().contains(mode)) ScenarioFile.Network.bikeClasses(link);
       }

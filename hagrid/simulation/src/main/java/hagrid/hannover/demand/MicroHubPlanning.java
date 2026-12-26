@@ -21,7 +21,6 @@ import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.Scenario;
 import org.matsim.api.core.v01.TransportMode;
 import org.matsim.api.core.v01.network.Link;
-import org.matsim.core.utils.geometry.CoordUtils;
 import org.matsim.freight.carriers.Carrier;
 import org.matsim.freight.carriers.CarrierCapabilities.FleetSize;
 import org.matsim.freight.carriers.CarrierVehicle;
@@ -190,9 +189,7 @@ public final class MicroHubPlanning {
       Id<Link> match = null;
       for (var link : links.values()) {
         if (!link.getAllowedModes().contains(mode)) continue;
-        double distance =
-            CoordUtils.distancePointLinesegment(
-                link.getFromNode().getCoord(), link.getToNode().getCoord(), point);
+        double distance = BikeAccess.distance(link, point);
         if (distance < best
             || (distance == best && (match == null || link.getId().compareTo(match) < 0))) {
           best = distance;

@@ -3,6 +3,7 @@ package hagrid.hannover.demand;
 import hagrid.core.HagridConfig;
 import hagrid.core.MicroHubRule;
 import hagrid.core.routing.ModeNetworks;
+import hagrid.hannover.BicycleSpeeds;
 import hagrid.hannover.HannoverPaths;
 import hagrid.hannover.pipeline.ScenarioFile;
 import hagrid.hannover.pipeline.ScenarioFileLoader;
@@ -44,7 +45,11 @@ final class RegionalBikeNetwork {
                 .toList();
         clip(network, rules, options.bikeBufferKm() * 1000);
       }
-      applySpeeds(network, options.bikeSpeedKmh());
+      if (options.bicycle() != null) {
+        BicycleSpeeds.apply(network, options.bicycle());
+      } else {
+        applySpeeds(network, options.bikeSpeedKmh());
+      }
     }
     var target = new HannoverPaths(config.io()).runBikeNetwork();
     new NetworkWriter(network).write(target.toString());
