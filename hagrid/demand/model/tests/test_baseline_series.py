@@ -262,7 +262,7 @@ def test_provider_priors_follow_notebook_05_dynamic_bounds_and_hit_every_b2b_tar
         assert (q >= rows.lower.to_numpy() - 1e-12).all() and (q <= rows.upper.to_numpy() + 1e-12).all()
 
 
-def _scenario(policy="legacy_assumptions", curve="logistic", chain=2025, name="saettigung"):
+def _scenario(policy="legacy_assumptions", curve="logistic", chain=2025, name="saturation"):
     return {"name": name, "policy": policy, "curve": curve, "chain_year": chain}
 
 
@@ -281,7 +281,7 @@ def test_apply_volume_scenario_chains_at_basis_level():
     assert out.loc[2035, "value"] == pytest.approx(expected)
     assert out.loc[2035, "status"] == "scenario_projection" and out.loc[2035, "curve"] == "legacy_assumptions/logistic"
     assert out.loc[2024, "status"] == basis.loc[2024, "status"] and out.loc[2024, "value"] == basis.loc[2024, "value"]
-    assert (out.scenario == "saettigung").all()
+    assert (out.scenario == "saturation").all()
 
 
 def test_build_series_without_scenario_is_unchanged():

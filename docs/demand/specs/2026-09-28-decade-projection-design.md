@@ -56,7 +56,7 @@ Dashboard erklärt jede Zahl regelbasiert aus den Annahmen.
 Neuer optionaler Config-Block (Schlüssel wird in `config.py::_KEYS` aufgenommen):
 
 ```json
-"volume_scenario": {"name": "saettigung", "policy": "legacy_assumptions", "curve": "logistic", "chain_year": 2025}
+"volume_scenario": {"name": "saturation", "policy": "legacy_assumptions", "curve": "logistic", "chain_year": 2025}
 ```
 
 - `policy` ∈ {`observed_only`, `legacy_assumptions`}, `curve` ∈ {`linear`, `logistic`, `exponential`},
@@ -75,7 +75,7 @@ Neuer optionaler Config-Block (Schlüssel wird in `config.py::_KEYS` aufgenommen
   Sättigung 5,258 (+20 %, ≈ 1,9 %/a), Boom 6,446 (+48 %, ≈ 4,0 %/a). Regionale Wachstumsfaktoren gegenüber 2021
   (4,51): 1,234 / 1,166 / 1,429.
 
-Drei Lauf-Configs in `hagrid/demand/model/configs/`: `decade-trend.json` (kein Szenarioblock), `decade-saettigung.json`,
+Drei Lauf-Configs in `hagrid/demand/model/configs/`: `decade-trend.json` (kein Szenarioblock), `decade-saturation.json`,
 `decade-boom.json`; alle mit `years: [2025..2035]`, `output_dir: "../../runs"`, `dates` nach R7 (explizit, per
 `date.fromisocalendar` erzeugt), sonst identisch zu `baseline-daily.json`.
 
@@ -139,7 +139,7 @@ Ablauf (Vorpass, **vor** der Tagesschleife, damit das Stop-Register vollständig
 
 - `build_decade_dashboard_data(runs: dict[str, Path]) -> dict` (Szenarioname → Laufordner; der erste ist das
   Basisszenario) und `write_decade_dashboard(runs, out_html) -> Path`; CLI
-  `python -m hagrid_demand baseline decade-dashboard --run trend=<dir> --run saettigung=<dir> --run boom=<dir> --out <html>`.
+  `python -m hagrid_demand baseline decade-dashboard --run trend=<dir> --run saturation=<dir> --run boom=<dir> --out <html>`.
   Fehlt ein Lauf ein Jahr, wird es in der Payload als fehlend markiert (kein Abbruch, solange das Basisszenario
   vollständig ist).
 - Payload (Variable `D` im Template, JSON ohne NaN):
@@ -167,7 +167,7 @@ Ablauf (Vorpass, **vor** der Tagesschleife, damit das Stop-Register vollständig
 
 ### 4.5 Orchestrierung
 
-`runs/hannover/run_demand_decade.bat [szenarien…]` (Standard: `trend saettigung boom`): je Szenario
+`runs/hannover/run_demand_decade.bat [szenarien…]` (Standard: `trend saturation boom`): je Szenario
 `python -m hagrid_demand baseline run --config hagrid\demand\model\configs\decade-<szenario>.json --run-id decade-<szenario>`,
 danach das Dekaden-Dashboard nach `hagrid\demand\runs\decade_dashboard.html`. Kein xcopy nach `hagrid/simulation`
 (bei Bedarf `run_demand_year.bat`-Logik nutzen). Läufe sequentiell (R9).

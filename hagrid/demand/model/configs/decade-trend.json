@@ -257,6 +257,6 @@
   "osm_boundaries": "../../input/hannover/osm/osm_boundaries_region_hannover_2021.parquet",
   "land_use": {
     "enabled": true,
-    "variant": "prognose"
+    "variant": "forecast"
   }
 }

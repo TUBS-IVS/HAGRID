@@ -26,7 +26,7 @@ def test_comparison_days_follow_the_iso_rule_and_avoid_holidays():
 
 @pytest.mark.parametrize("name, export_years, scenario", [
     ("trend", list(range(2025, 2036)), None),
-    ("saettigung", [2030, 2035], ("legacy_assumptions", "logistic")),
+    ("saturation", [2030, 2035], ("legacy_assumptions", "logistic")),
     ("boom", [2030, 2035], ("legacy_assumptions", "exponential")),
 ])
 def test_decade_configs_load_and_export_the_comparison_days(name, export_years, scenario):
@@ -49,11 +49,15 @@ def test_baseline_daily_config_writes_the_annual_store():
 
 
 @pytest.mark.parametrize("name, variant, export_years, scenario", [
-    ("trend", "prognose", list(range(2025, 2036)), None),
-    ("saettigung", "prognose", [2030, 2035], "saettigung"),
-    ("boom", "prognose", [2030, 2035], "boom"),
-    ("trend-innen", "innenentwicklung", [2030, 2035], None),
-    ("trend-suburban", "suburbanisierung", [2030, 2035], None),
+    ("trend", "forecast", list(range(2025, 2036)), None),
+    ("saturation", "forecast", [2030, 2035], "saturation"),
+    ("boom", "forecast", [2030, 2035], "boom"),
+    ("trend-infill", "infill", [2030, 2035], None),
+    ("trend-suburban", "suburban", [2030, 2035], None),
+    ("saturation-infill", "infill", [2030, 2035], "saturation"),
+    ("saturation-suburban", "suburban", [2030, 2035], "saturation"),
+    ("boom-infill", "infill", [2030, 2035], "boom"),
+    ("boom-suburban", "suburban", [2030, 2035], "boom"),
 ])
 def test_decade_configs_enable_land_use(name, variant, export_years, scenario):
     from hagrid_demand.baseline.comparison_days import comparison_days

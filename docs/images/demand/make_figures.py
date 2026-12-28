@@ -5,7 +5,7 @@ the reader's colour scheme with a ``<picture>`` element. From the repository roo
 
     python docs/images/demand/make_figures.py --dashboard hagrid/demand/runs/decade_dashboard.html --out docs/images/demand
 
-The dashboard is built by ``runs/hannover/run_demand_decade.bat`` (scenarios trend, saettigung, boom, trend-innen,
+The dashboard is built by ``runs/hannover/run_demand_decade.bat`` (scenarios trend, saturation, boom, trend-infill,
 trend-suburban); its first scenario is the primary one.
 """
 
@@ -38,7 +38,7 @@ THEMES = {
              "blue": ["#0d366b", "#104281", "#184f95", "#256abf", "#3987e5", "#6da7ec", "#b7d3f6"],
              "red": ["#7a2e2d", "#f07f78"]},
 }
-SCENARIOS = [("trend", "Trend"), ("saettigung", "Saturation"), ("boom", "Boom")]
+SCENARIOS = [("trend", "Trend"), ("saturation", "Saturation"), ("boom", "Boom")]
 LABEL = dict(SCENARIOS)
 DPI = 150
 WIDTH = 12.
@@ -256,6 +256,8 @@ def volume_scenarios(payload: dict, theme: dict, out: Path, mode: str) -> Path:
     left.text(years[0] + .2, .25, "projection", color=theme["muted"], fontsize=8)
     reference = next((item.get("reference") for item in payload["meta"]["scenarios"] if item.get("reference")), None)
     for index, (key, label) in enumerate(SCENARIOS):
+        if key == "saturation" and key not in payload["annual"]:
+            key = "saettigung"
         series = national["scenarios"].get(key)
         if not series:
             continue
@@ -371,6 +373,8 @@ def pickup_network(payload: dict, region: Region, theme: dict, out: Path, mode: 
     ax.legend(loc="lower left", fontsize=8.5, labelcolor=theme["ink2"], handletextpad=.3, borderaxespad=1.)
     chart = fig.add_axes([.67, .2, .24, .55])
     for index, (key, label) in enumerate(SCENARIOS):
+        if key == "saturation" and key not in payload["annual"]:
+            key = "saettigung"
         annual = payload["annual"].get(key) or {}
         values = [sum(annual[str(year)]["network"]["points"].values()) if annual.get(str(year)) else np.nan for year in years]
         chart.plot(years, values, color=theme["series"][index], linewidth=2.2, marker="o", markersize=3.5, clip_on=False)

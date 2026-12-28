@@ -26,7 +26,12 @@ _AREA_KEYS = {"name", "district_id", "residents", "start_year", "ramp_years", "g
 
 def load_land_use_inputs() -> dict:
     """The packaged forecast table, propensity curve, firm rates, development areas, variants and defaults."""
-    return json.loads(_DATA.read_text(encoding="utf-8"))
+    inputs = json.loads(_DATA.read_text(encoding="utf-8"))
+    # Retain variant names used by existing run configurations.
+    variants = inputs["variants"]
+    variants.update(prognose=variants["forecast"], innenentwicklung=variants["infill"],
+                    suburbanisierung=variants["suburban"])
+    return inputs
 
 
 def _geometry_ok(geometry: object) -> bool:

@@ -45,7 +45,7 @@
 - [ ] **Schritt 1: Tests schreiben (RED)** in `tests/test_baseline_series.py`:
 
 ```python
-def _scenario(policy="legacy_assumptions", curve="logistic", chain=2025, name="saettigung"):
+def _scenario(policy="legacy_assumptions", curve="logistic", chain=2025, name="saturation"):
     return {"name": name, "policy": policy, "curve": curve, "chain_year": chain}
 
 def test_apply_volume_scenario_chains_at_basis_level():
@@ -59,7 +59,7 @@ def test_apply_volume_scenario_chains_at_basis_level():
     assert out.loc[2035, "value"] == pytest.approx(expected)
     assert out.loc[2035, "status"] == "scenario_projection" and out.loc[2035, "curve"] == "legacy_assumptions/logistic"
     assert out.loc[2024, "status"] == basis.set_index("year").loc[2024, "status"]
-    assert (out.scenario == "saettigung").all()
+    assert (out.scenario == "saturation").all()
 
 def test_build_series_without_scenario_is_unchanged():
     years = [2021, 2025]
@@ -163,7 +163,7 @@ def apply_volume_scenario(basis, policy_frame, scenario):
 ### Task 3: Szenario-Configs, Mehrjahres-Dashboards, Lauf-Skript
 
 **Files:**
-- Create: `configs/decade-trend.json`, `configs/decade-saettigung.json`, `configs/decade-boom.json`
+- Create: `configs/decade-trend.json`, `configs/decade-saturation.json`, `configs/decade-boom.json`
 - Modify: `src/hagrid_demand/baseline/workflow.py` (Laufende: Jahres-Dashboards je Jahr)
 - Create: `runs/hannover/run_demand_decade.bat`
 - Test: `tests/test_baseline_workflow.py` (`test_decade_configs_load_and_dates_follow_iso_rule`)
@@ -171,10 +171,10 @@ def apply_volume_scenario(basis, policy_frame, scenario):
 **Interfaces:**
 - Produces: `comparable_dates(years: Iterable[int]) -> list[str]` in `src/hagrid_demand/baseline/calendar_days.py`? — **Nein**: explizite `dates` in den Configs; der Test rechnet die Regel nach: `date.fromisocalendar(y, 19, 5)`, `(y, 19, 6)`, `(y, 20, 1..6)`.
 
-- [ ] **Schritt 1:** Configs aus `baseline-daily.json` ableiten (`years: [2025..2035]`, `dates` nach R7: trend alle Jahre, Varianten nur 2030/2035; `volume_scenario` nur in saettigung/boom; `assumptions` um einen Satz zum Szenario ergänzen).
+- [ ] **Schritt 1:** Configs aus `baseline-daily.json` ableiten (`years: [2025..2035]`, `dates` nach R7: trend alle Jahre, Varianten nur 2030/2035; `volume_scenario` nur in saturation/boom; `assumptions` um einen Satz zum Szenario ergänzen).
 - [ ] **Schritt 2:** Test: alle drei laden über `load_baseline_config`, `dates` je Jahr = Regel, `volume_scenario.name` passt zum Dateinamen.
 - [ ] **Schritt 3:** Laufende (`write_annual_dashboard`-Aufruf am Ende von `run_baseline`): bei `len(years) > 1` je Jahr `annual_dashboard_<jahr>.html` (`year=` Parameter), zusätzlich wie bisher `annual_dashboard.html`.
-- [ ] **Schritt 4:** `run_demand_decade.bat` (Muster `run_demand_year.bat`; Argumente = Szenarienliste, Standard `trend saettigung boom`; danach `python -m hagrid_demand baseline decade-dashboard --run trend=hagrid\demand\runs\decade-trend ... --out hagrid\demand\runs\decade_dashboard.html`, der Aufruf existiert nach Task 4).
+- [ ] **Schritt 4:** `run_demand_decade.bat` (Muster `run_demand_year.bat`; Argumente = Szenarienliste, Standard `trend saturation boom`; danach `python -m hagrid_demand baseline decade-dashboard --run trend=hagrid\demand\runs\decade-trend ... --out hagrid\demand\runs\decade_dashboard.html`, der Aufruf existiert nach Task 4).
 - [ ] **Schritt 5:** Commit `feat(demand): decade scenario configs, per-year dashboards and run script`.
 
 ---

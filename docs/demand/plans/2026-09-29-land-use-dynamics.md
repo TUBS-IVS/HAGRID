@@ -65,8 +65,8 @@ Faktoren, und alle Stop-Konsumenten lesen ein gemeinsames Stop-Register (Referen
     Seelze-Süd (44, 700), Langenhagen-Mitte (39, 400), Godshorn (39, 400), Kaltenweide (39, 400),
     Garbsen Berenbostel/Mitte (34, 800). Geometrie für alle außer Kronsberg-Süd per `{"center": [x, y], "radius_m": 400}`
     in EPSG:25832 — Schritt 4 bestimmt die Zentren.
-  - `variants`: `{"prognose": {"city": 0.0, "umland": 0.0}, "innenentwicklung": {"city": 0.001, "umland": -0.001}, "suburbanisierung": {"city": -0.001, "umland": 0.001}}`.
-  - `defaults`: `{"enabled": true, "base_year": 2025, "variant": "prognose", "cohort_shift": 0.7, "new_firm_share": 0.3, "grid_m": 50, "persons": null}`
+  - `variants`: `{"forecast": {"city": 0.0, "umland": 0.0}, "infill": {"city": 0.001, "umland": -0.001}, "suburban": {"city": -0.001, "umland": 0.001}}`.
+  - `defaults`: `{"enabled": true, "base_year": 2025, "variant": "forecast", "cohort_shift": 0.7, "new_firm_share": 0.3, "grid_m": 50, "persons": null}`
     (`persons` = Pfad zur Personendatei; `null` = `<input_dir>/persons_total.csv`).
 
 - [ ] **Schritt 1: Tests (RED)** — `test_land_use_inputs_cover_the_forecast` (49 Modelleinheiten; Summe `pop_2024` = 1.203.486,
@@ -229,15 +229,15 @@ propensity_index_d(y) = (sum_a N p_y / sum_a N)(y) / (sum_a N p_base / sum_a N)(
 
 ### Task 5: Configs, Grenzdatei, Doku
 
-**Files:** Modify `configs/decade-{trend,saettigung,boom}.json`; Create `configs/decade-trend-innen.json`,
+**Files:** Modify `configs/decade-{trend,saturation,boom}.json`; Create `configs/decade-trend-infill.json`,
 `configs/decade-trend-suburban.json`; Modify `hagrid/demand/model/README.md`, `hagrid/demand/README.md`,
-`runs/hannover/run_demand_decade.bat` (Szenarioliste darf `trend-innen trend-suburban` enthalten);
+`runs/hannover/run_demand_decade.bat` (Szenarioliste darf `trend-infill trend-suburban` enthalten);
 Test `tests/test_decade_configs.py`.
 
 - [ ] **Schritt 1:** Test (RED) `test_decade_configs_enable_land_use` (alle fünf Configs laden; `land_use.variant` passend; `osm_boundaries`
   zeigt auf `../../input/hannover/osm/osm_boundaries_region_hannover_2021.parquet`; Varianten-Configs ohne `volume_scenario`,
   `dates` nur 2030/2035).
-- [ ] **Schritt 2:** Configs ergänzen (`"land_use": {"enabled": true, "variant": "prognose"}` bzw. `innenentwicklung`/`suburbanisierung`,
+- [ ] **Schritt 2:** Configs ergänzen (`"land_use": {"enabled": true, "variant": "forecast"}` bzw. `infill`/`suburban`,
   `"osm_boundaries": ...`), Varianten-Configs aus `decade-trend.json` ableiten.
 - [ ] **Schritt 3:** README-Abschnitt „Landnutzungsdynamik“ (Quellen mit Tabellenangaben, Formeln, Parameter, Varianten, Ausgaben,
   Befehl `osm-boundaries`), Verweis in `hagrid/demand/README.md`.
@@ -269,10 +269,10 @@ Test `tests/test_decade_dashboard.py`, `tests/decade_fixtures.py` (Fixture schre
 
 ### Task 7: Läufe und Abnahme
 
-- [ ] **Schritt 1:** `runs\hannover\run_demand_decade.bat trend saettigung boom trend-innen trend-suburban` (vorher alte `decade-*`-Läufe
+- [ ] **Schritt 1:** `runs\hannover\run_demand_decade.bat trend saturation boom trend-infill trend-suburban` (vorher alte `decade-*`-Läufe
   umbenennen/löschen; sequentiell, ≈ 30 min je Lauf).
 - [ ] **Schritt 2: Abnahme** (Skript in `scratchpad/decade/check_land_use.py`): je Bezirk Modellpersonen-Index 2034 gegen Prognose
-  (Abweichung ≤ 0,1 Prozentpunkte bei `prognose`), 2025 bitgleich zu den Läufen ohne Landnutzung (`stop_daily` 2025, `plz_daily` 2025),
+  (Abweichung ≤ 0,1 Prozentpunkte bei `forecast`), 2025 bitgleich zu den Läufen ohne Landnutzung (`stop_daily` 2025, `plz_daily` 2025),
   Jahressummen exakt, neue Standorte ab Eröffnungsjahr mit Sendungen, Abholnetz wächst am Kronsberg/Wasserstadt.
 - [ ] **Schritt 3:** Dekaden-Dashboard neu bauen (alle fünf Läufe), Artefakt „Hannover Parcel Decade“ als neue Version veröffentlichen.
 - [ ] **Schritt 4:** Gesamtsuite, finaler Review (frischer Reviewer auf dem stärksten Modell), Fixes, Bericht; Push nur nach Freigabe.

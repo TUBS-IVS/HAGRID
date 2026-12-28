@@ -35,7 +35,7 @@ implementation plans are in [`docs/demand/`](../../docs/demand/).
 
 ## Multi-Year Projection
 
-`years` can hold several years. The configurations `model/configs/decade-{trend,saettigung,boom}.json` simulate 2025–2035
+`years` can hold several years. The configurations `model/configs/decade-{trend,saturation,boom}.json` simulate 2025–2035
 with different growth of the national parcel volume, chained at the 2025 level, and a pickup network that grows with the
 demand (new parcel lockers, boxes and counters at supermarkets, fuel stations and kiosks). Every run writes an annual
 dashboard per year, and all scenarios together feed one decade dashboard. Details and assumptions:
@@ -44,7 +44,7 @@ dashboard per year, and all scenarios together feed one decade dashboard. Detail
 With `land_use`, persons and firms are redistributed as well. Persons follow the official population forecast 2025–2035
 per forecast district, the age mix ages with a cohort effect on the online propensity, and firms grow by industry.
 Development areas (Kronsberg-Süd, Wasserstadt Limmer and others) and new firms become sites of their own.
-`decade-<scenario>-innen.json` and `decade-<scenario>-suburban.json` run every volume scenario (trend, saettigung, boom)
+`decade-<scenario>-infill.json` and `decade-<scenario>-suburban.json` run every volume scenario (trend, saturation, boom)
 with the infill and the suburban variant.
 Details: [`model/README.md`](model/README.md#land-use-dynamics-20252035).
 

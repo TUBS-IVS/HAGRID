@@ -158,12 +158,12 @@ def test_decade_payload_marks_missing_years(tmp_path):
 
     runs = {"trend": write_decade_run(tmp_path, "decade-trend"),
             "boom": write_decade_run(tmp_path, "decade-boom", years=(2025,), scenario=BOOM),
-            "saettigung": tmp_path / "not-run"}
+            "saturation": tmp_path / "not-run"}
     data = build_decade_dashboard_data(runs)
     assert [scenario["missing_years"] for scenario in data["meta"]["scenarios"]] == [[], [2026], [2025, 2026]]
     assert data["annual"]["boom"]["2025"] is not None and data["annual"]["boom"]["2026"] is None
     assert data["calendar"]["boom"]["2026"] is None and data["plz"]["values"]["boom"]["2026"] is None
-    assert data["weekday"]["boom"]["2026"] is None and data["annual"]["saettigung"] == {"2025": None, "2026": None}
+    assert data["weekday"]["boom"]["2026"] is None and data["annual"]["saturation"] == {"2025": None, "2026": None}
     json.dumps(data, allow_nan=False)
 
 
@@ -324,7 +324,7 @@ def test_structure_payload_from_land_use_files(tmp_path):
     assert (development["name"], development["district_id"], development["residents"]) == ("Neubau", "A", {"2025": 0.0, "2026": 10.0})
     assert development["parcels_per_day"]["2025"] == 0.0 and development["parcels_per_day"]["2026"] > 1.   # expected demand
     assert block["age"]["bands"][0] == "0-4" and block["age"]["persons"]["2025"][0] == pytest.approx(10.)
-    assert block["meta"]["variant"] == "prognose"
+    assert block["meta"]["variant"] == "forecast"
 
 
 def test_structure_payload_is_null_without_land_use(payload):
@@ -398,6 +398,7 @@ def test_structure_payload_shares_identical_shapes_and_sites(tmp_path):
 def test_scenario_labels_cover_every_volume_and_land_use_variant():
     from hagrid_demand.baseline.decade_dashboard import LABELS
 
-    for volume, word in (("trend", "Trend"), ("saettigung", "Saturation"), ("boom", "Boom")):
+    assert LABELS["saettigung-innen"] == LABELS["saturation-infill"]
+    for volume, word in (("trend", "Trend"), ("saturation", "Saturation"), ("boom", "Boom")):
         assert LABELS[volume] == word
-        assert LABELS[f"{volume}-innen"] == f"{word} · infill" and LABELS[f"{volume}-suburban"] == f"{word} · suburban"
+        assert LABELS[f"{volume}-infill"] == f"{word} · infill" and LABELS[f"{volume}-suburban"] == f"{word} · suburban"

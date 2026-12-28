@@ -1373,7 +1373,7 @@ git commit -m "chore(restructure): static run-script check (module, jar, main cl
 
 **Files:**
 - Modify: `README.md` (Titel Zeile 1, Abschnitt 2 Zeilen 52–90, Setup Zeilen 112–130, Abschnitt 4 Zeilen 132–160)
-- Modify: `docs/BACKLOG.md` (12 Treffer), `docs/DATA-LAUSITZ.md` (6), `docs/CHECKLIST-emissions.md` (2), `docs/obsidian/HAGRID-Projektzusammenfassung.md` (2), `analysis/common/run-monitoring/RUNBOOK.md` (Zeile 62)
+- Modify: `docs/BACKLOG.md` (12 Treffer), `docs/DATA-LAUSITZ.md` (6), `docs/CHECKLIST-emissions.md` (2), `docs/obsidian/hagrid-project-summary.md` (2), `analysis/common/run-monitoring/RUNBOOK.md` (Zeile 62)
 
 - [ ] **Step 1: README**
 
@@ -1405,7 +1405,7 @@ Abschnitt 4 „Installation“ (Zeile 132 ff.): `cd ParcelDemandScenarioGenerato
 - [ ] **Step 2: Lebende Docs mechanisch nachziehen — jede Fundstelle einzeln ansehen**
 
 ```powershell
-git grep -n -E 'parcel-demand-2-matsim-pipeline|hagrid-input|analysis/kpi|analysis/hannover-sweep|hagrid/integrated|hagrid\.integrated' -- docs/BACKLOG.md docs/DATA-LAUSITZ.md docs/CHECKLIST-emissions.md docs/obsidian/HAGRID-Projektzusammenfassung.md analysis/common/run-monitoring/RUNBOOK.md
+git grep -n -E 'parcel-demand-2-matsim-pipeline|hagrid-input|analysis/kpi|analysis/hannover-sweep|hagrid/integrated|hagrid\.integrated' -- docs/BACKLOG.md docs/DATA-LAUSITZ.md docs/CHECKLIST-emissions.md docs/obsidian/hagrid-project-summary.md analysis/common/run-monitoring/RUNBOOK.md
 ```
 Ersetzungsregeln (nur Repo-Pfade, keine Laufordner, keine Zitate von Dateinamen aus `hagrid-matsim-output`):
 - `parcel-demand-2-matsim-pipeline/analysis/kpi` → `analysis/lausitz/kpi`; `…/analysis/hannover-sweep` → `analysis/hannover/sweep`; `…/analysis/run-monitoring` → `analysis/common/run-monitoring`

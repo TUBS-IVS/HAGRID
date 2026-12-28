@@ -74,9 +74,12 @@ analysis/hannover/notebooks/emission_maps
 analysis/hannover/notebooks/emission_maps_cum
 
 output/*
-analysis/hannover/notebooks/*
+analysis/hannover/notebooks/**
 !analysis/hannover/notebooks/*.py
 !analysis/hannover/notebooks/*.ipynb
+!analysis/hannover/notebooks/journal-of-transport-geography-paper/
+!analysis/hannover/notebooks/journal-of-transport-geography-paper/figures-and-tables/
+!analysis/hannover/notebooks/journal-of-transport-geography-paper/figures-and-tables/jotg_table3_result_area_type_*.csv
 !.gitignore
 
 # Exclude vs code settings

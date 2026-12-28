@@ -64,7 +64,7 @@ Prognosebezirken (aus dem Tabellenanhang der Prognose; Stadtteile, die dort nich
 | L6 | Neigung: Destatis-Kurve je Altersgruppe; `cohort_shift` ∈ [0, 1] mischt zwischen Alterseffekt (0: die Kurve bleibt) und Kohorteneffekt (1: jede Person behält ihre Neigung beim Altern). Standard 0,7. | Ein Parameter, belegt durch den Anstieg der 55- bis 74-Jährigen von 66 % (2021) auf 73 % (2024). | Wirkung nur relativ zwischen Bezirken. |
 | L7 | Alterung je Bezirk ohne Mikrosimulation: das Histogramm von 2025 altert jährlich um ein Jahr und überlebt je Alter mit 1 − q(a) der Destatis-Sterbetafel 2021/23 (seit Nachtrag 10), junge Jahrgänge werden mit der Altersverteilung von 2025 aufgefüllt, dann wird auf die Bezirksbevölkerung des Jahres skaliert. | Die amtliche Prognose rechnet Geburten, Sterbefälle und Wanderung schon; wir brauchen nur die Altersmischung. | Leicht überschätzte Alterung in Zuzugsgebieten. |
 | L8 | Firmen: Wachstum je WZ-Abschnitt (Standard Q +1,5 %/a, J/M/N +1,0 %/a, H +1,0 %/a, G 0,0 %/a, C −0,5 %/a, sonst +0,5 %/a); `new_firm_share` 0,3 des Beschäftigtenzuwachses entsteht als neue Betriebe in OSM-Gewerbe- und Industrieflächen. | Belegt durch die Regionsentwicklung (+0,5 bis +1,5 %/a) und die Branchentrends. | Annahmen konfigurierbar. |
-| L9 | Varianten als Jahresraten-Offsets: `innenentwicklung` +0,1 Prozentpunkte/a für städtische Bezirke, −0,1 für das Umland (nach 10 Jahren ±1 Prozentpunkt), `suburbanisierung` umgekehrt; danach auf die Regionssumme der Prognose normiert. | Dieselbe Mechanik, fast ohne Mehraufwand. | Offsets sind Konfiguration. |
+| L9 | Varianten als Jahresraten-Offsets: `infill` +0,1 Prozentpunkte/a für städtische Bezirke, −0,1 für das Umland (nach 10 Jahren ±1 Prozentpunkt), `suburban` umgekehrt; danach auf die Regionssumme der Prognose normiert. | Dieselbe Mechanik, fast ohne Mehraufwand. | Offsets sind Konfiguration. |
 | L10 | Kein Java, keine Haushaltsbildung, kein Einkommen, kein Wohnungsmodell. | Schlank halten. | — |
 
 ## 5. Architektur
@@ -135,20 +135,20 @@ Reine Funktionen, jede einzeln getestet:
 ### 5.5 Konfiguration und Ausgaben
 
 ```json
-"land_use": {"enabled": true, "base_year": 2025, "variant": "prognose", "cohort_shift": 0.7,
+"land_use": {"enabled": true, "base_year": 2025, "variant": "forecast", "cohort_shift": 0.7,
              "new_firm_share": 0.3, "grid_m": 50,
              "developments": "standard", "firm_rates": "standard"}
 ```
 
-- Defaults und Quellen in `data/land_use.json`; Varianten `prognose | innenentwicklung | suburbanisierung`,
+- Defaults und Quellen in `data/land_use.json`; Varianten `forecast | infill | suburban`,
   `enabled: false` = heutiges Verhalten.
 - Ausgaben: `land_use_districts.parquet` (year, district_id, name, kind, population_index, propensity_index,
   persons_model, employees_model), `land_use_factors.parquet` (year, site_id, factor), `land_use_sites.parquet`
   (neue Standorte mit Geometrie, Art, Eröffnungsjahr, Einwohner/Beschäftigte je Jahr), Statusblock `land_use` in
   `daily_status.json`.
 - Stage-Hash: `land_use`-Block, `data/land_use.json`, `osm_boundaries` und `land_use.py` gehen in den Daily-Hash ein.
-- Neue Szenario-Configs sind nicht nötig: die drei `decade-*.json` bekommen den Block (Variante `prognose`);
-  Varianten als eigene Configs `decade-trend-innen.json`, `decade-trend-suburban.json` (nur Trendvolumen).
+- Neue Szenario-Configs sind nicht nötig: die drei `decade-*.json` bekommen den Block (Variante `forecast`);
+  Varianten als eigene Configs `decade-trend-infill.json`, `decade-trend-suburban.json` (nur Trendvolumen).
 
 ### 5.6 Dekaden-Dashboard
 

@@ -183,7 +183,7 @@
   "notebook_output_dir": "../../input/hannover/notebook-output",
   "annual_store": true,
   "volume_scenario": {
-    "name": "saettigung",
+    "name": "saturation",
     "policy": "legacy_assumptions",
     "curve": "logistic",
     "chain_year": 2025
@@ -191,6 +191,6 @@
   "osm_boundaries": "../../input/hannover/osm/osm_boundaries_region_hannover_2021.parquet",
   "land_use": {
     "enabled": true,
-    "variant": "prognose"
+    "variant": "forecast"
   }
 }

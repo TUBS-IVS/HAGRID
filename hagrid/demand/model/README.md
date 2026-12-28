@@ -181,7 +181,7 @@ every carrier delivers part of its B2C parcels to pickup points instead of the d
    Klein & Steinhardt 2026, table 2): 60 % leave the compartment on the day of delivery, 20 % on the next day and 20 % on
    the second day, including removal by the operator at the end of the deadline. This is a literature-based model
    assumption, not a local measurement (Hovi et al. 2023: about 60 % within one day; Morganti et al. 2014: 70 % within 24 h;
-   discussion in [`Paketstationen_Abholzeiten_Literatur_und_Modellannahmen.md`](../../../docs/demand/demand-audit/Paketstationen_Abholzeiten_Literatur_und_Modellannahmen.md),
+   discussion in [`parcel-locker-pickup-times-literature-and-model-assumptions.md`](../../../docs/demand/demand-audit/parcel-locker-pickup-times-literature-and-model-assumptions.md),
    German). A compartment stays occupied until it is released and is free again on the next day; pickups also happen on
    Sundays and public holidays. The OSM context of a station shifts the dwell time (`pickup_context_factor`, after the mean
    pickup times in Hovi et al. 2023: supermarket 30.5 h, transport hub 34.5 h, overall 31.6 h): `retail` (a shop within
@@ -259,9 +259,9 @@ built per year, and the annual store keeps all years. The run configurations for
 | Configuration | `volume_scenario` | National 2035 (bn) | Factor 2035/2025 | Exported days |
 |---|---|---|---|---|
 | `configs/decade-trend.json` | none (linear fit of the observed series, the default path) | 5.57 | 1.27 (≈ 2.5 %/a) | eight comparison days per year |
-| `configs/decade-saettigung.json` | `legacy_assumptions` / `logistic` | 5.26 | 1.20 (≈ 1.9 %/a) | 2030 and 2035 |
+| `configs/decade-saturation.json` | `legacy_assumptions` / `logistic` | 5.26 | 1.20 (≈ 1.9 %/a) | 2030 and 2035 |
 | `configs/decade-boom.json` | `legacy_assumptions` / `exponential` | 6.45 | 1.48 (≈ 4.0 %/a) | 2030 and 2035 |
-| `configs/decade-<scenario>-innen.json`, `configs/decade-<scenario>-suburban.json` (trend, saettigung, boom) | as the volume scenario, with the land-use variants infill and suburban | as the scenario | as the scenario | 2030 and 2035 |
+| `configs/decade-<scenario>-infill.json`, `configs/decade-<scenario>-suburban.json` (trend, saturation, boom) | as the volume scenario, with the land-use variants infill and suburban | as the scenario | as the scenario | 2030 and 2035 |
 
 `configs/baseline-daily.json` writes the annual store (`annual_store: true`, like the accepted year runs). The year run then
 simulates every day, the pickup points fill up from January, and a single exported day differs minimally from a run without
@@ -297,7 +297,7 @@ year), `out_of_home_inputs.json` (the resolved out-of-home inputs of the run, wh
 `daily_status.json` → `temporal.out_of_home.network_growth` (target, additions, candidates and shortfall per year and
 group), `annual_dashboard.html` (last year) and `annual_dashboard_<year>.html` for every year.
 
-**Decade dashboard.** `python -m hagrid_demand baseline decade-dashboard --run trend=<run> --run saettigung=<run>
+**Decade dashboard.** `python -m hagrid_demand baseline decade-dashboard --run trend=<run> --run saturation=<run>
 --run boom=<run> --out decade_dashboard.html` (`decade_dashboard.py`, template `templates/decade_dashboard.html`,
 standalone without a CDN) shows the volume fan, carrier and channel shifts, a postcode map with a year slider, growth
 hotspots, network growth and utilisation, the calendar carpet and the assumptions. The first `--run` is the base scenario
@@ -311,7 +311,7 @@ and its compartment queue keeps its parcels across New Year. Published stages an
 with one fixed random number per POI and network group (exponential-race sampling), so the scenarios share one ranking and
 differ only in how far down it they go.
 
-**Run.** `runs\hannover\run_demand_decade.bat [trend trend-innen trend-suburban saettigung saettigung-innen saettigung-suburban boom boom-innen boom-suburban]` runs the scenarios one
+**Run.** `runs\hannover\run_demand_decade.bat [trend trend-infill trend-suburban saturation saturation-infill saturation-suburban boom boom-infill boom-suburban]` runs the scenarios one
 after another (about 30 minutes each, the trend configuration with eight exported days per year about 80 minutes;
 about 0.5 GB of details per year plus about 45 MB per exported day) and then writes
 `hagrid\demand\runs\decade_dashboard.html`.
@@ -336,8 +336,8 @@ do not change, and the base year 2025 stays bit-identical to a run without land 
 
 **Calculation** (`land_use.py`), base year `base_year = 2025`:
 
-- **District index:** linear between 2024 and 2034, then at the mean annual rate. The variants `innenentwicklung` (infill)
-  and `suburbanisierung` (suburban) shift the annual growth of the city and the surrounding towns by ±0.1 percentage points
+- **District index:** linear between 2024 and 2034, then at the mean annual rate. The variants `infill`
+  and `suburban` shift the annual growth of the city and the surrounding towns by ±0.1 percentage points
   and are rescaled to the regional total of the forecast every year.
 - **Existing stock:** `E_d(y) = max(0, P_d · Index_d(y) − R_d(y)) / P_d`. `P_d` are the model persons of the district and
   `R_d(y)` the residents of the development areas who have moved in, in model persons (forecast residents × model/forecast
@@ -374,7 +374,7 @@ do not change, and the base year 2025 stays bit-identical to a run without land 
 
 ```json
 "osm_boundaries": "../../input/hannover/osm/osm_boundaries_region_hannover_2021.parquet",
-"land_use": {"enabled": true, "variant": "prognose", "cohort_shift": 1.0, "new_firm_share": 0.3}
+"land_use": {"enabled": true, "variant": "forecast", "cohort_shift": 1.0, "new_firm_share": 0.3}
 ```
 
 Further keys: `base_year`, `grid_m`, `persons` and `landuse` (file names relative to `input_dir`), `developments`,
@@ -390,7 +390,7 @@ employees), the comparison of model and forecast, the propensity curve by age an
 change, density and land-use effect. It adds the growth from year to year, the city share per scenario, the decomposition
 of every district change into more parcels overall and redistribution by land use, and the first year of every milestone.
 
-The decade runs `decade-{trend,saettigung,boom}` use the variant `prognose`. `decade-<scenario>-innen` and
+The decade runs `decade-{trend,saturation,boom}` use the variant `forecast`. `decade-<scenario>-infill` and
 `decade-<scenario>-suburban` run each volume scenario with the two variants (3 x 3 runs); they export MATSim days for
 2030 and 2035 only. A variant moves the city share by the same amount in every volume scenario (2035: 44.3 % with the
 forecast, 44.7 % infill, 43.9 % suburban), since land use only redistributes the regional volume.

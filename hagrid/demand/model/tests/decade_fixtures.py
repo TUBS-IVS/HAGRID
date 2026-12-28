@@ -257,7 +257,7 @@ def write_land_use_files(run: Path, years=(2025, 2026)) -> None:
     pd.DataFrame({"year": [last, last], "site_id": ["lu:res:neubau:0", "lu:res:neubau:1"], "segment": "private",
                   "annual_expected": [303., 303.]}).to_parquet(run / "annual_projection.parquet", index=False)
     status = json.loads((run / "daily_status.json").read_text(encoding="utf-8"))
-    status["land_use"] = {"variant": "prognose", "base_year": first, "cohort_shift": 0.7, "new_firm_share": 0.3, "districts": 2,
+    status["land_use"] = {"variant": "forecast", "base_year": first, "cohort_shift": 0.7, "new_firm_share": 0.3, "districts": 2,
                           "clamped": [], "new_sites": {str(last): 3}, "development_sites": 2, "new_firms": 1, "developments": ["Neubau"]}
     _json(run / "daily_status.json", status)
 

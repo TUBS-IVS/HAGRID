@@ -746,15 +746,15 @@
   ]
  },
  "variants": {
-  "prognose": {
+  "forecast": {
    "city": 0.0,
    "umland": 0.0
   },
-  "innenentwicklung": {
+  "infill": {
    "city": 0.001,
    "umland": -0.001
   },
-  "suburbanisierung": {
+  "suburban": {
    "city": -0.001,
    "umland": 0.001
   }
@@ -762,7 +762,7 @@
  "defaults": {
   "enabled": true,
   "base_year": 2025,
-  "variant": "prognose",
+  "variant": "forecast",
   "cohort_shift": 1.0,
   "new_firm_share": 0.3,
   "grid_m": 50,

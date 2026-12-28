@@ -69,7 +69,7 @@
     "Exported days per year: Fri/Sat of ISO week 19 and Mon-Sat of ISO week 20 (the eight ParcelDemandScenarioGenerator days); a day on a public holiday moves to the same weekday one week later.",
     "Szenario Saettigung: logistischer Fit unter den Notebook-Annahmen 2024-2028, am Niveau 2025 verkettet, 2035 = 5,26 Mrd.",
     "Pickup network grows with out-of-home demand (elasticity 0.7) at retail and fuel-station POIs; see out_of_home.json network_growth.",
-    "Land use variant Innenentwicklung: city districts +0.1 pp/a, Umland -0.1 pp/a around the forecast, rescaled to the regional forecast total; saturation volume."
+    "Land use variant Suburbanisierung: city districts -0.1 pp/a, Umland +0.1 pp/a around the forecast, rescaled to the regional forecast total; saturation volume."
   ],
   "years": [
     2025,
@@ -183,7 +183,7 @@
   "notebook_output_dir": "../../input/hannover/notebook-output",
   "annual_store": true,
   "volume_scenario": {
-    "name": "saettigung",
+    "name": "saturation",
     "policy": "legacy_assumptions",
     "curve": "logistic",
     "chain_year": 2025
@@ -191,6 +191,6 @@
   "osm_boundaries": "../../input/hannover/osm/osm_boundaries_region_hannover_2021.parquet",
   "land_use": {
     "enabled": true,
-    "variant": "innenentwicklung"
+    "variant": "suburban"
   }
 }
