@@ -54,6 +54,11 @@ public class CarrierVehicleFactory {
 
     CarrierVehicle createCEPVehicle(Id<Link> homeId, String depot, int startTime,
             int maxRouteDuration, String size, int readyAt) {
+        return createCEPVehicle(homeId, depot, startTime, maxRouteDuration, size, readyAt, null);
+    }
+
+    CarrierVehicle createCEPVehicle(Id<Link> homeId, String depot, int startTime,
+            int maxRouteDuration, String size, int readyAt, hagrid.core.Overtime.Schedule overtime) {
         String suffix = String.valueOf(startTime);
 
         // Determine vehicle type based on size
@@ -72,8 +77,14 @@ public class CarrierVehicleFactory {
         double timeWithShift = Math.max(readyAt, calculateTimeWithShift(startTime, timeShift));
         vBuilder.setEarliestStart(timeWithShift);
 
-        // Calculate end time with max route duration and 1-hour buffer
+        // Preserve the one-hour dispatch buffer. The tour limit starts at actual departure.
+        String type = vehicleType.getId().toString();
         double end = calculateEndTime(timeWithShift, maxRouteDuration);
+        if (overtime != null && overtime.rule(type) != null) {
+            double availability = overtime.returnLimit(type, true);
+            end = overtime.flexible() ? Math.min(24 * 3600, timeWithShift + availability + 3600)
+                    : calculateEndTime(timeWithShift, availability);
+        }
         vBuilder.setLatestEnd(end);
 
         return vBuilder.build();
@@ -94,8 +105,10 @@ public class CarrierVehicleFactory {
         return supplyVehicle(carrierId, homeId, early, start, window.end());
     }
 
-    CarrierVehicle createSupplyVehicle(String carrierId, Id<Link> homeId, WhiteLabelStage stage) {
-        return supplyVehicle(carrierId, homeId, stage == WhiteLabelStage.TRANSFER, stage.start(), stage.end());
+    CarrierVehicle createSupplyVehicle(String carrierId, Id<Link> homeId, WhiteLabelStage stage,
+            WhiteLabelStage.TransferWindow transfer) {
+        return supplyVehicle(carrierId, homeId, stage == WhiteLabelStage.TRANSFER,
+                stage.planningStart(transfer), stage.planningEnd(transfer));
     }
 
     private CarrierVehicle supplyVehicle(String carrierId, Id<Link> homeId, boolean early, int start, int end) {
@@ -386,7 +399,7 @@ public class CarrierVehicleFactory {
      * @param maxRouteDuration The maximum route duration in seconds.
      * @return The calculated end time in seconds.
      */
-    private static double calculateEndTime(double timeWithShift, int maxRouteDuration) {
+    private static double calculateEndTime(double timeWithShift, double maxRouteDuration) {
         double end = timeWithShift + maxRouteDuration + (1 * 60 * 60); // Adding 1-hour buffer
         return Math.min(end, 21 * 60 * 60); // Cap end time at 21:00:00
     }

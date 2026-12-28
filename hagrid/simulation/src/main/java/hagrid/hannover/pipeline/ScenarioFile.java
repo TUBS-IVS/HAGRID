@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import hagrid.core.BikeProfile;
 import hagrid.core.MicroHub;
+import hagrid.core.Overtime;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
@@ -19,8 +20,15 @@ public record ScenarioFile(Path path, Document document) {
       Run run,
       Map<String, Variant> variants,
       WhiteLabel whiteLabel,
+      Map<String, WhiteLabel> cooperations,
+      Map<String, hagrid.core.DeliveryRecovery> destinationRules,
+      // Input to prepare_shops.py. The simulation consumes its resolved destinationRules.
+      com.fasterxml.jackson.databind.node.ObjectNode shopPreparation,
+      String defaultOvertimeProfile,
+      Map<String, OvertimeProfile> overtimeProfiles,
       VanDelivery vanDelivery,
       Map<String, BikeProfile> bikeProfiles,
+      Map<String, BikeProfile> vehicleProfiles,
       Map<String, HubProfile> hubProfiles,
       Map<String, Site> sites,
       Map<String, Chain> chains) {}
@@ -84,7 +92,8 @@ public record ScenarioFile(Path path, Document document) {
       Planning planning,
       Simulation simulation) {}
 
-  public record Planning(Integer jspritIterations, Boolean routingCache, Boolean mergeServices) {}
+  public record Planning(Integer jspritIterations, Boolean routingCache, Boolean mergeServices,
+      hagrid.core.WhiteLabelStage.TransferWindow transfer) {}
 
   public record Simulation(
       Integer maxIterations,
@@ -93,7 +102,32 @@ public record ScenarioFile(Path path, Document document) {
       Boolean writeDashboard) {}
 
   public record Variant(
-      @JsonProperty(required = true) boolean whiteLabel, List<String> activeChains) {}
+      Boolean whiteLabel, List<String> activeChains, List<String> activeCooperations,
+      List<String> activeDestinationRules, String overtimeProfile) {}
+
+  public record OvertimeProfile(
+      Boolean flexible, Overtime.Rule defaultRule, Map<String, Map<String, OvertimeOverride>> byProvider) {}
+
+  /** Each override changes only the supplied fields of the less specific rule. */
+  public record OvertimeOverride(
+      Double regularHours, Double secondTierHours, Double maxHours,
+      Double firstPercent, Double secondPercent, Double hourlyRateEur, Integer shopBufferMinutes) {
+    Overtime.Rule apply(Overtime.Rule base) {
+      if (regularHours == null && secondTierHours == null && maxHours == null
+          && firstPercent == null && secondPercent == null && hourlyRateEur == null
+          && shopBufferMinutes == null) {
+        throw new IllegalArgumentException("Empty overtime override");
+      }
+      return new Overtime.Rule(
+          regularHours == null ? base.regularHours() : regularHours,
+          secondTierHours == null ? base.secondTierHours() : secondTierHours,
+          maxHours == null ? base.maxHours() : maxHours,
+          firstPercent == null ? base.firstPercent() : firstPercent,
+          secondPercent == null ? base.secondPercent() : secondPercent,
+          hourlyRateEur == null ? base.hourlyRateEur() : hourlyRateEur,
+          shopBufferMinutes == null ? base.shopBufferMinutes() : shopBufferMinutes);
+    }
+  }
 
   public record WhiteLabel(
       List<String> providers, String transshipmentHubId, Double costPerParcelEur) {}
@@ -159,5 +193,6 @@ public record ScenarioFile(Path path, Document document) {
       String releaseAt,
       Double maxOneWayM,
       Double maxTourM,
-      String bikeProfile) {}
+      String bikeProfile,
+      String vehicleProfile) {}
 }

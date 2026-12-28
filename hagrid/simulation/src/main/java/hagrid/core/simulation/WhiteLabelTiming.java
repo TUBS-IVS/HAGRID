@@ -71,9 +71,11 @@ final class WhiteLabelTiming implements CarrierTourStartEventHandler, CarrierTou
                 if (start == null || end == null) {
                     throw new IllegalStateException("White Label " + stage + " missing start or end for " + key);
                 }
-                if (!(stage.start() <= start && start <= end && end <= stage.end())) {
+                double earliest = stage == WhiteLabelStage.TRANSFER
+                        ? tour.getVehicle().getEarliestStartTime() : stage.start();
+                if (!(earliest <= start && start <= end && end <= stage.end())) {
                     throw new IllegalStateException("White Label " + stage + " " + key + " ran from " + start
-                            + " to " + end + " s, expected " + stage.start() + " to " + stage.end() + " s");
+                            + " to " + end + " s, expected " + earliest + " to " + stage.end() + " s");
                 }
             }
         }

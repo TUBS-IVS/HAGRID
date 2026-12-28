@@ -67,10 +67,16 @@ public final class RoutingSolutions {
       Carrier carrier, CarrierPlan plan, VRPTransportCosts costs) {
     if (!coversAllJobs(carrier, plan)) return false;
     NetworkRouter.routePlan(plan, costs);
+    return isScheduleFeasible(carrier, plan, costs);
+  }
+
+  /** Check already routed times, including waiting, service and the return to base. */
+  public static boolean isScheduleFeasible(Carrier carrier, CarrierPlan plan, VRPTransportCosts costs) {
     return scheduleError(carrier, plan, costs) == null;
   }
 
   private static String scheduleError(Carrier carrier, CarrierPlan plan, VRPTransportCosts costs) {
+    var overtime = hagrid.core.Overtime.forCarrier(carrier);
     Object limit = carrier.getAttributes().getAttribute("maxTourM");
     Object payload = carrier.getAttributes().getAttribute("payloadKg");
     boolean finiteWave = limit != null
@@ -129,7 +135,8 @@ public final class RoutingSolutions {
         return "parcel capacity exceeded for " + vehicle.getId();
       }
       double deadline =
-          Math.min(vehicle.getLatestEndTime(), departure + HAGRIDRouterUtils.MAXROUTEDURATION);
+          Math.min(vehicle.getLatestEndTime(), departure
+              + overtime.limit(vehicle.getType().getId().toString(), HAGRIDRouterUtils.MAXROUTEDURATION));
       if (!Double.isFinite(time) || time > deadline + 1e-6) {
         return "return of " + vehicle.getId() + " at " + time + " exceeds deadline " + deadline;
       }
@@ -223,7 +230,8 @@ public final class RoutingSolutions {
     return normalizedSkills(expected).equals(normalizedSkills(actual));
   }
 
-  private static Set<String> normalizedSkills(Collection<String> skills) {
+  /** jsprit treats skills as a case-insensitive set, including when restoring a cache entry. */
+  public static Set<String> normalizedSkills(Collection<String> skills) {
     var result = new HashSet<String>();
     for (String skill : skills) result.add(skill.trim().toLowerCase(java.util.Locale.ROOT));
     return result;

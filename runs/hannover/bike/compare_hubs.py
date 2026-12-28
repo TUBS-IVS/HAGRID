@@ -18,7 +18,7 @@ def nonnegative(value):
 
 
 def infrastructure(rules):
-    """Charge a physical site once and reserve profiled bikes once per operator/day."""
+    """Charge a physical site once and reserve profiled vehicles once per operator/day."""
     sites, fleets = {}, {}
     for rule in rules:
         hub = rule["hub"]
@@ -26,7 +26,7 @@ def infrastructure(rules):
         sites[key] = nonnegative(hub.get("fixedEurPerDay", 0))
         bike = rule.get("bikeProfile")
         if bike:
-            fleets[key, rule["operator"]] = rule["bikeCount"] * nonnegative(bike["fixedEurPerDay"])
+            fleets[key, rule["operator"], rule.get("deliveryVehicleSize", "bike")] = rule["bikeCount"] * nonnegative(bike["fixedEurPerDay"])
     return sum(sites.values()), sum(fleets.values())
 
 
@@ -35,10 +35,10 @@ def attrs(element):
             for entry in element.findall("{*}attributes/{*}attribute")}
 
 
-def costs(path, allocation):
+def costs(path, allocation, recovered=False):
     def assignment(parcel):
-        if parcel["mode"] == "cargobike":
-            return ("cargobike", parcel["hub"], parcel["operator"], parcel["chain"], parcel["source"])
+        if parcel["mode"] == "cargobike" or ("chain" in parcel and "reserveReason" not in parcel):
+            return (parcel["mode"], parcel["hub"], parcel["operator"], parcel["chain"], parcel["source"])
         return (parcel["mode"],)
 
     expected = {p["id"]: assignment(p) for p in allocation["parcels"]}
@@ -59,7 +59,7 @@ def costs(path, allocation):
             if not services and not plans:
                 continue
             if (len(plans) != 1 or int(data.get("unassignedParcels", "0"))
-                    or int(data.get("unassignedJobs", "0")) or int(data.get("missedParcels", "0"))):
+                    or int(data.get("unassignedJobs", "0")) or (not recovered and int(data.get("missedParcels", "0")))):
                 raise ValueError(f"Incomplete plan for {carrier.get('id')}")
             tours = plans[0].findall("{*}tour")
             performed = [act.attrib["serviceId"] for tour in tours
@@ -77,12 +77,13 @@ def costs(path, allocation):
                 route = (mode,)
                 if mode == "cargobike":
                     bike_m += metres
+                else:
+                    van_m += metres
+                if mode == "cargobike" or "waveId" in data:
                     fleet = (data["hubId"], data["operator"], data["waveId"])
                     route = (mode, *fleet, data["sourceId"])
                     if fleet in profiles:
                         charge -= nonnegative(data["costFix"])
-                else:
-                    van_m += metres
                 for service in services:
                     for key in json.loads(attrs(service)["parcelIds"]):
                         if key in delivered:
@@ -96,15 +97,18 @@ def costs(path, allocation):
     if not count or delivered != expected:
         raise ValueError("QSim parcel IDs, modes or waves differ from allocation")
     hub, fleet = infrastructure(rules)
+    _, vans = infrastructure([rule for rule in rules
+                              if rule.get("deliveryVehicleSize", "bike") != "bike"])
     return dict(tours=count, bikeKm=round(bike_m / 1000, 6), vanKm=round(van_m / 1000, 6),
                 supplyKm=round(supply_m / 1000, 6), travelHours=round(seconds / 3600, 6),
-                hubFixedEur=hub, reservedBikeEur=fleet, handlingEur=handling,
+                hubFixedEur=hub, reservedBikeEur=fleet - vans, reservedVanEur=vans, handlingEur=handling,
                 whiteLabelEur=transfer, costEur=round(total + hub + fleet + transfer, 6))
 
 
 def check_handovers(parcels, timing):
     expected = Counter((p["source"], p["hub"], p["operator"], p["chain"], p["segment"])
-                       for p in parcels if p["mode"] == "cargobike")
+                       for p in parcels if p["mode"] == "cargobike"
+                       or ("chain" in p and "reserveReason" not in p))
     actual = Counter()
     seen = set()
     for row in timing["groups"]:
@@ -120,28 +124,92 @@ def check_handovers(parcels, timing):
         raise ValueError("Missing or incomplete handovers")
 
 
+def verify_outcomes(qsim, destinations):
+    """Match actual delivery and recovery events to the original package IDs."""
+    summary = json.loads((qsim / "parcel-outcomes.json").read_text(encoding="utf-8"))
+    if summary["returned"]:
+        raise ValueError(f"Unserved parcels returned to depot: {summary['returned']}")
+    first, pending, follow = set(), {}, set()
+    counts = Counter()
+    with gzip.open(qsim / "parcel-events.jsonl.gz", "rt", encoding="utf-8") as events:
+        for line in events:
+            event = json.loads(line)
+            phase = event["phase"]
+            if phase not in ("delivery", "shop", "retry", "returned"):
+                continue
+            if phase == "returned":
+                raise ValueError("Unserved parcels returned to depot")
+            if phase != "delivery":
+                counts["extraStops"] += 1
+            failed = set(event["failed"])
+            if not failed <= set(event["parcelIds"]):
+                raise ValueError("Unknown failed parcel")
+            for key in event["parcelIds"]:
+                if phase == "delivery":
+                    if key in first:
+                        raise ValueError(f"Duplicate delivery attempt for {key}")
+                    if event["link"] != destinations.get(key):
+                        raise ValueError(f"Wrong customer link for {key}")
+                    first.add(key)
+                    if key in failed:
+                        pending[key] = (event["vehicle"], event["seconds"])
+                    else:
+                        counts["firstDelivered"] += 1
+                else:
+                    if (phase != summary["policy"] or key in follow or key not in pending or key in failed
+                            or (phase == "retry" and event["link"] != destinations.get(key))
+                            or (phase == "shop" and not event["shop"])
+                            or pending[key][0] != event["vehicle"] or pending[key][1] > event["seconds"]):
+                        raise ValueError(f"Invalid recovery for {key}")
+                    follow.add(key)
+                    counts[phase + "Delivered"] += 1
+    if (first != set(destinations) or set(pending) != follow
+            or summary["parcels"] != len(destinations) or any(
+                counts[k] != summary[k] for k in ("firstDelivered", "shopDelivered",
+                                                 "retryDelivered", "extraStops"))):
+        raise ValueError("Unverified parcel outcomes")
+    return {k: summary[k] for k in ("policy", "firstDelivered", "shopDelivered",
+                                    "retryDelivered", "extraStops")}
+
+
 def read_case(name, allocation_path, qsim):
     allocation = json.loads(Path(allocation_path).read_text(encoding="utf-8"))
     qsim = Path(qsim)
-    if not allocation["bikeRoutingEnabled"]:
+    if not allocation.get("routingEnabled", allocation.get("bikeRoutingEnabled")):
         raise ValueError(f"{name}: routing disabled")
     parcels = allocation["parcels"]
-    demand = {p["id"]: (p["provider"], p["segment"], p["weightKg"]) for p in parcels}
+    scope = tuple(allocation.get(k) for k in ("date", "comparisonSeed", "windowStart", "windowEnd"))
+    demand = {p["id"]: (p["provider"], p["segment"], p["weightKg"], p.get("originalStop"),
+                        p.get("x"), p.get("y"), p.get("stopType"), scope) for p in parcels}
+    hub_vans = sum(p["mode"] == "car" and "chain" in p and "reserveReason" not in p for p in parcels)
     bikes = sum(p["mode"] == "cargobike" for p in parcels)
     reserve = sum("reserveReason" in p for p in parcels)
     if (not demand or len(demand) != len(parcels) or bikes != allocation["bikeParcels"]
             or reserve != allocation["reserveParcels"]
-            or bikes + reserve + allocation["regularVanParcels"] != len(parcels)):
+            or hub_vans != allocation.get("hubVanParcels", 0)
+            or bikes + hub_vans + reserve + allocation["regularVanParcels"] != len(parcels)):
         raise ValueError(f"{name}: inconsistent or empty demand")
-    if bikes:
+    if bikes or hub_vans:
         timing = json.loads((qsim / "microhub-timing.json").read_text(encoding="utf-8"))
         check_handovers(parcels, timing)
-    result = costs(qsim / "output_carriers.xml.gz", allocation)
+    recovery = {}
+    if "routingEnabled" in allocation:
+        recovery = verify_outcomes(qsim, {p["id"]: p["customerLink"] for p in parcels})
+    # With a verified event ledger, missedParcels is only a statistical prediction.
+    # Older files without events still need the conservative carrier check.
+    filename = "output_carriers.xml.gz"
+    files = [p for p in qsim.iterdir() if p.is_file()
+             and (p.name == filename or p.name.endswith("." + filename))]
+    if len(files) != 1:
+        raise ValueError(f"{name}: expected exactly one carrier output in {qsim}, found {len(files)}")
+    result = costs(files[0], allocation,
+                   recovery.get("policy") in ("disabled", "shop", "retry"))
     capacity = {r["hub"]["id"]: r["hub"]["maxParcelsPerDay"] for r in allocation["rules"]}
-    fleet = {(r["hub"]["id"], r["operator"]): r["bikeCount"] for r in allocation["rules"]}
+    fleet = {(r["hub"]["id"], r["operator"], r.get("deliveryVehicleSize", "bike")):
+             r["bikeCount"] for r in allocation["rules"]}
     return dict(name=name, demand=demand, parcels=len(demand), bike=bikes,
                 van=len(demand) - bikes, reserve=reserve, sites=len(capacity),
-                capacity=sum(capacity.values()), fleet=sum(fleet.values()), **result)
+                capacity=sum(capacity.values()), fleet=sum(fleet.values()), **recovery, **result)
 
 
 def rank(rows):

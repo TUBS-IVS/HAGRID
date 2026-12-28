@@ -74,7 +74,7 @@ Beobachtungen weiter berücksichtigen.
 ## Region Hannover am 26.12.2026
 
 Ausgangsdaten © [OpenStreetMap-Mitwirkende](https://www.openstreetmap.org/copyright)
-unter ODbL 1.0, siehe [SUMO-Export 1.25.0](../../../runs/hannover/bike/region-hannover.md).
+unter ODbL 1.0, siehe [SUMO-Export 1.25.0](../../../runs/hannover/bike/hannover-region.md).
 Höhen aus [LGLN (2026), DGM1](https://lgln-geodaten.niedersachsen.de/startseite/geodaten_karten/3d_geobasisdaten/dgm/digitale-gelandemodelle-dgm-143150.html)
 unter [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 Bearbeitung für den Versuch mit folgendem Verfahren.
@@ -159,3 +159,120 @@ anderer Prozesse an der Kapazität der vier CPUs während des Versuchs an.
   enthält Bicycle 2025.0 und jsprit 1.8. Für einen kontrollierten Vergleich
   größerer Varianten zuerst die steilen Abschnitte im jeweiligen Einzugsgebiet
   sichten und die Referenzgeschwindigkeit anhand von Lastenradfahrten prüfen.
+
+## Technische Prüfungen für den regionalen Vergleich
+
+Die fachliche Reihenfolge und der Ausbau der Szenariodatei stehen im
+[gemeinsamen Umsetzungsplan](2026-12-24-hagrid-jsprit18-logistics.md#gemeinsamer-umsetzungsplan).
+Die folgenden Prüffälle ergänzen die Netzprüfung (01) und die
+Höhenaufbereitung (02). Die Nummern beziehen sich auf die Messreihe.
+Die Ergebnisse des [Profilversuchs](2026-12-24-hagrid-profile.md) und
+die bisherigen Grundvarianten bilden die Vergleichsbasis.
+
+### Zugänge, Paketbilanz und regionale Abnahme
+
+**Stand 28.12.2026.** Der [Regionalvergleich mit Messdaten](../../../runs/hannover/benchmark-acceptance-region-2026-12-28.md)
+dokumentiert die vier Grundvarianten, die Zeitkontrolle in Anderten und die
+Wiederverwendung von 1.512 Carrier-Plänen. Die Messung trennt Planung und
+Simulation. Eine vollständige Aufteilung der Zeit auf alle internen Schritte
+und ein Vergleich jedes Hubwegs im vollständigen und gekürzten Netz stehen aus.
+
+- [ ] **03 · Hubzugänge und Reichweite prüfen.** Vorprüfung und Planung
+  verwenden jetzt beide `MicroHubPlanning.resolve`. Mit zwei
+  Gegenrichtungen aus Linden, einer Distanz genau am Suchradius und einem
+  gesperrten Zugang prüfen, ob Vorprüfung und Planung denselben zulässigen
+  Link finden. Bei Abweichung die Auflösung vereinheitlichen. Feste Link-IDs
+  beibehalten. Für die Standorte auch Hin- und Rückwege im vollständigen
+  SUMO-Netz und im Zuschnitt mit 3 km Puffer vergleichen. Jede durch den
+  Zuschnitt verlorene Verbindung und jede zusätzliche Van-Reserve ausweisen.
+- [x] **04 · Eine vergleichbare Paketbilanz für vier Konzepte herstellen.**
+  [compare_hubs.py](../../../runs/hannover/bike/compare_hubs.py) prüft
+  auch reine Van-Läufe mit der Paketbilanz aus QSim. Der Vergleich der Nachfrage erfasst ID, Anbieter,
+  B2B/B2C und Gewicht. Für reine Van-Läufe die tatsächlich zugestellten
+  Pakete aus den vorhandenen Ergebnissen erfassen. Vor der Bündelung
+  zusätzlich Originalziel und Zeitfenster je Paket sowie Tag und Nachfrage-Seed
+  abgleichen. Je Lauf die Zuordnung bis zum ausgeführten Service nachweisen.
+  Ein Test mit identischen IDs und geändertem Ziel muss den Vergleich ablehnen.
+  Fehlende Nachweise dürfen weder als null Kosten noch als Erfolg gelten.
+- [x] **05 · Regionalen Referenzlauf aufbauen.** Die vier
+  [Grundvarianten](../../../runs/hannover/cargobike-microhubs.md)
+  `baseline`, `white_label`, `cargo_bike` und `combined` mit identischer
+  Nachfrage für alle 21 Gemeinden konfigurieren. Die
+  [zentrale Konfiguration](../../../runs/hannover/logistics-concepts.json)
+  enthält die vier Varianten mit und ohne White Label bzw. Linden. Vor
+  dem Vergleich die je Betreiber reservierte Gesamtflotte offenlegen.
+  Zunächst mit
+  begrenzter Nachfrage den gesamten Ablauf prüfen. Danach je Grundvariante
+  Step A, XML, Step B, QSim und Neuplanung mit kaltem und wiederverwendetem
+  Cache messen. Die 201.725 Pakete aus dem damaligen Basislauf sind ein
+  Kontrollwert bei gleichen Eingaben. Die tatsächlich gefilterte Paketliste
+  pro Versuch festhalten. Die technische Prüfung kann mit gekennzeichneten
+  Teststandorten erfolgen.
+
+### Rechenzeit und Speicherverbrauch
+
+- [ ] **06 · Zeit und Speicher je Arbeitsschritt messen.** Im normalen
+  Szenariostart Dateiprüfung, Lesen, Zuschnitt, Bicycle-Berechnung,
+  XML-Ausgabe, Zuteilung, jsprit und QSim zeitlich trennen. Prozessspitze
+  in MiB, CPU-Zeit, Fremdlast und Gesamtzeit einschließlich JVM-Start erfassen.
+  Bei einer auffälligen Spitze mit einem getrennten Java-Flight-Recorder-Lauf
+  die größten verbleibenden Objekte und Allokationen bestimmen.
+  Der Pilot aus Linden misst den separaten Szenariocheck nicht mit.
+- [ ] **07 · Nur belegte Engpässe einzeln beheben.** Zuerst prüfen, wie viel
+  das Einlesen des Radnetzes in `ScenarioFileLoader.validateAccess` und
+  erneut in `RegionalBikeNetwork.prepare` kostet. Dann bei gleichartigen
+  Varianten messen, ob sich die fertige Netzdatei wiederverwenden lässt.
+  Nur bei gleichem Quellnetz samt Höhen und Belägen, Zuschnitt, Zugängen,
+  Regeln und Berechnungsstand zulassen. Einen geänderten Parameter und
+  eine unvollständige Datei als Gegenproben verwenden. Jeder Lauf erhält
+  ein eigenes veränderliches Netz. Zusätzliche Kopien oder ein dauerhaft
+  gehaltenes Vollnetz können den RAM-Vorteil aufheben. Bei belegtem
+  Speicherengpass die Lebensdauer der größten Objekte getrennt verkürzen.
+  Bereits umgesetzte statische Wegkosten, gemeinsamer Worker-Pool und
+  Reichweitensuche je Hub und Tempo bleiben erhalten. jsprit 1.8 unverändert.
+
+**Entscheidung je technischem Eingriff.** Bestand und Änderung abwechselnd
+auf denselben Kernen mit gleichen Eingaben, Seeds, Heap, Threads, Iterationen
+und Cachebedingungen laufen lassen. Keine gleichzeitigen Vergleichsläufe.
+Die Routing-Stichprobe mit 73 Carriern und 4.982 Services dient als Kontrolle
+bei Änderungen am gemeinsamen Routing. Für Radänderungen den betroffenen
+Radfall prüfen. Maßgeblich ist der gesamte betroffene Ablauf. Nur übernehmen,
+wenn der Vorteil die Streuung der Kontrollen übersteigt und weder die andere
+Ressource noch die Qualität messbar schlechter wird. Bei rein technischen
+Änderungen müssen Fahrzeuge, Stopps, Linkfolgen, Zeiten, Kosten und
+Suchiterationen gleich bleiben. Bei einer Abweichung die erste betroffene
+Stufe isolieren. Bei einer Speichergrenze den unvollständigen Lauf mit
+erreichtem Stand dokumentieren. Keine verdeckte Reduktion der Suchqualität.
+
+### Radbetrieb und lokale Daten
+
+- [ ] **08 · Annahmen für Hannover überprüfen.** Die 439 auffälligen Links
+  nach Nutzung und Nähe zu Hubs sortieren. Brücken, Unterführungen,
+  Oberflächen, Schranken und Breiten auf den betroffenen Wegen prüfen.
+  Fahrt, Stopp, Umschlag und Nachladen getrennt mit lokalen Beobachtungen
+  abgleichen. Liefern die Fahrten belastbare Unterschiede nach Beladung oder
+  Antrieb, Profile getrennt testen. Das Linklimit von rund 15 km/h im
+  SUMO-Export bei der Auswertung beachten. Bestätigte Standortflächen,
+  Flotten, Personal-, Fahrzeug- und Flächenkosten von Annahmen trennen.
+  Ohne Messdaten Bandbreiten und die Empfindlichkeit der Rangfolge ausweisen.
+- [ ] **09 · Zuteilung und Flotte einzeln testen.** Am gleichen Standort
+  zunächst 40 gegen 60 Plätze, dann Radzahl, Gebiet und zweite Welle
+  einzeln variieren. Prüfen, wann Paketgewicht, Schicht, Reichweite,
+  Umschlag oder die feste Packreihenfolge Radzustellungen verhindern.
+  Bei `SHIFT_TIME` mit einem kurzen langsamen und einem längeren schnellen
+  Weg prüfen, ob ein zulässiger Weg innerhalb beider Distanzgrenzen übersehen
+  wird. Änderungen an der Zuteilung getrennt vom Netzmodell messen.
+  Eine zusätzliche Welle muss Zubringer, Bearbeitung und erneute Verfügbarkeit
+  der Räder berücksichtigen. Tagesmiete jedes reservierten Rads genau einmal zählen.
+
+**Entscheidung je Logistikkonzept.** Jede Sendung muss genau einmal zugestellt
+werden. Doppelzählungen, fehlende Services, falsche Verkehrsmodi,
+Kapazitätsverstöße, verfrühte Abfahrten und liegen gebliebene Fahrzeuge
+schließen eine Variante aus. Vorabend, Zubringer, Entladung, Bearbeitung,
+Radfreigabe und Rückkehr anhand der Ereignisse belegen. Für gültige Varianten
+Gesamtkosten und Euro je zugestelltem Paket, Touren und Kilometer je Stufe,
+Fahr- und Arbeitszeit, Auslastung und Van-Reserve nach Ursache ausweisen.
+Die bisherige Rangfolge nach Kosten, Van-Paketen und Reserve um die
+motorisierten Kilometer einschließlich Versorgung ergänzend auswerten.
+Ein Rad ersetzt erst dann motorisierte Kilometer im Gesamtsystem, wenn die
+eingesparten Strecken auch den zusätzlichen Zubringer ausgleichen.

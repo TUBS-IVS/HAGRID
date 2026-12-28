@@ -18,18 +18,18 @@ import org.matsim.api.core.v01.network.Link;
 import org.matsim.api.core.v01.network.Node;
 import org.matsim.core.utils.geometry.CoordUtils;
 
-/** Nearest permitted service edges and bounded distance trees on a directed cargo-bike network. */
+/** Nearest permitted service edges and bounded distance trees on a directed delivery network. */
 final class BikeAccess {
   private final STRtree index = new STRtree();
 
   BikeAccess(ModeRoutingContext bike) {
-    if (!ModeNetworks.CARGO_BIKE.equals(bike.mode()) || bike.serviceLinks().isEmpty()) {
-      throw new IllegalArgumentException("Expected a cargo-bike network with service links");
+    if (bike.serviceLinks().isEmpty()) {
+      throw new IllegalArgumentException("Expected a delivery network with service links");
     }
     for (Link link : bike.serviceLinks().values()) {
       if (!link.getAllowedModes().contains(bike.mode())
           || !bike.network().getLinks().containsKey(link.getId())) {
-        throw new IllegalArgumentException("Invalid cargo-bike service link " + link.getId());
+        throw new IllegalArgumentException("Invalid service link " + link.getId());
       }
       Coord a = link.getFromNode().getCoord();
       Coord b = link.getToNode().getCoord();
@@ -79,7 +79,7 @@ final class BikeAccess {
       double length = link.getLength();
       double velocity = Math.min(link.getFreespeed(), speed);
       if (!(velocity > 0) || !Double.isFinite(length) || length < 0) {
-        throw new IllegalArgumentException("Invalid bike link " + link.getId());
+        throw new IllegalArgumentException("Invalid delivery link " + link.getId());
       }
       return new Path(metres + length, seconds + length / velocity);
     }
@@ -95,12 +95,18 @@ final class BikeAccess {
   static final class Reach {
     private static final Path ZERO = new Path(0, 0);
     private final Link hub;
+    private final String mode;
     private final double speed;
     private final Map<Node, Path> forward;
     private final Map<Node, Path> reverse;
     private Set<Node> canReturn;
 
     Reach(Link hub, double speed, double limit) {
+      this(hub, speed, limit, ModeNetworks.CARGO_BIKE);
+    }
+
+    Reach(Link hub, double speed, double limit, String mode) {
+      this.mode = mode;
       this.hub = hub;
       this.speed = speed;
       forward = search(hub.getToNode(), false, limit);
@@ -127,7 +133,7 @@ final class BikeAccess {
         canReturn.add(hub.getFromNode());
         while (!queue.isEmpty()) {
           for (var link : queue.remove().getInLinks().values()) {
-            if (link.getAllowedModes().contains(ModeNetworks.CARGO_BIKE)
+            if (link.getAllowedModes().contains(mode)
                 && canReturn.add(link.getFromNode())) {
               queue.add(link.getFromNode());
             }
@@ -153,7 +159,7 @@ final class BikeAccess {
         }
         var edges = backwards ? current.node().getInLinks() : current.node().getOutLinks();
         for (Link link : edges.values()) {
-          if (!link.getAllowedModes().contains(ModeNetworks.CARGO_BIKE)) {
+          if (!link.getAllowedModes().contains(mode)) {
             continue;
           }
           Node next = backwards ? link.getFromNode() : link.getToNode();

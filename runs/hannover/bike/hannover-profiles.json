@@ -11,11 +11,11 @@
     "activeVariants": [
       "wl_linden_40",
       "wl_linden_60",
-      "wl_linden_wellen",
-      "wl_zwei_hubs"
+      "wl_linden_waves",
+      "wl_two_hubs"
     ],
     "date": "2025-05-13",
-    "area": "region_hannover",
+    "area": "hannover_region",
     "comparisonSeed": 42,
     "planning": {
       "jspritIterations": 8,
@@ -42,25 +42,25 @@
         "linden60"
       ]
     },
-    "wl_linden_wellen": {
+    "wl_linden_waves": {
       "whiteLabel": true,
       "activeChains": [
-        "frueh",
-        "spaet"
+        "early",
+        "late"
       ]
     },
-    "wl_zwei_hubs": {
+    "wl_two_hubs": {
       "whiteLabel": true,
       "activeChains": [
         "linden40",
         "mitte40"
       ]
     },
-    "basis": {
+    "baseline": {
       "whiteLabel": false,
       "activeChains": []
     },
-    "lastenrad": {
+    "cargo_bike": {
       "whiteLabel": false,
       "activeChains": [
         "linden40"
@@ -186,28 +186,28 @@
         "dhl": {
           "sourceId": "dhl_hannover_anderten",
           "vehicleCounts": {
-            "zubringer": 1,
-            "zustellung": 1
+            "feeder": 1,
+            "delivery": 1
           }
         },
         "hermes": {
           "sourceId": "hermes_langenhagen",
           "vehicleCounts": {
-            "zubringer": 1,
-            "zustellung": 1
+            "feeder": 1,
+            "delivery": 1
           }
         },
         "wl": {
           "sourceId": "dhl_hannover_anderten",
           "vehicleCounts": {
-            "zubringer": 2,
-            "zustellung": 2
+            "feeder": 2,
+            "delivery": 2
           }
         }
       },
       "stages": [
         {
-          "id": "zubringer",
+          "id": "feeder",
           "type": "feeder",
           "mode": "car",
           "vehicleSize": "160_l",
@@ -217,7 +217,7 @@
           "returnBy": "09:15"
         },
         {
-          "id": "zustellung",
+          "id": "delivery",
           "type": "delivery",
           "mode": "cargobike",
           "vehicleSize": "bike",
@@ -254,28 +254,28 @@
         "dhl": {
           "sourceId": "dhl_hannover_anderten",
           "vehicleCounts": {
-            "zubringer": 1,
-            "zustellung": 1
+            "feeder": 1,
+            "delivery": 1
           }
         },
         "hermes": {
           "sourceId": "hermes_langenhagen",
           "vehicleCounts": {
-            "zubringer": 1,
-            "zustellung": 1
+            "feeder": 1,
+            "delivery": 1
           }
         },
         "wl": {
           "sourceId": "dhl_hannover_anderten",
           "vehicleCounts": {
-            "zubringer": 2,
-            "zustellung": 2
+            "feeder": 2,
+            "delivery": 2
           }
         }
       },
       "stages": [
         {
-          "id": "zubringer",
+          "id": "feeder",
           "type": "feeder",
           "mode": "car",
           "vehicleSize": "160_l",
@@ -285,7 +285,7 @@
           "returnBy": "09:15"
         },
         {
-          "id": "zustellung",
+          "id": "delivery",
           "type": "delivery",
           "mode": "cargobike",
           "vehicleSize": "bike",
@@ -322,28 +322,28 @@
         "dhl": {
           "sourceId": "dhl_hannover_anderten",
           "vehicleCounts": {
-            "zubringer": 1,
-            "zustellung": 1
+            "feeder": 1,
+            "delivery": 1
           }
         },
         "hermes": {
           "sourceId": "hermes_langenhagen",
           "vehicleCounts": {
-            "zubringer": 1,
-            "zustellung": 1
+            "feeder": 1,
+            "delivery": 1
           }
         },
         "wl": {
           "sourceId": "dhl_hannover_anderten",
           "vehicleCounts": {
-            "zubringer": 2,
-            "zustellung": 2
+            "feeder": 2,
+            "delivery": 2
           }
         }
       },
       "stages": [
         {
-          "id": "zubringer",
+          "id": "feeder",
           "type": "feeder",
           "mode": "car",
           "vehicleSize": "160_l",
@@ -353,7 +353,7 @@
           "returnBy": "09:15"
         },
         {
-          "id": "zustellung",
+          "id": "delivery",
           "type": "delivery",
           "mode": "cargobike",
           "vehicleSize": "bike",
@@ -366,7 +366,7 @@
       ],
       "fallback": "vanDelivery"
     },
-    "frueh": {
+    "early": {
       "priority": 1,
       "eligibility": {
         "providers": [
@@ -390,28 +390,28 @@
         "dhl": {
           "sourceId": "dhl_hannover_anderten",
           "vehicleCounts": {
-            "zubringer": 1,
-            "zustellung": 1
+            "feeder": 1,
+            "delivery": 1
           }
         },
         "hermes": {
           "sourceId": "hermes_langenhagen",
           "vehicleCounts": {
-            "zubringer": 1,
-            "zustellung": 1
+            "feeder": 1,
+            "delivery": 1
           }
         },
         "wl": {
           "sourceId": "dhl_hannover_anderten",
           "vehicleCounts": {
-            "zubringer": 2,
-            "zustellung": 2
+            "feeder": 2,
+            "delivery": 2
           }
         }
       },
       "stages": [
         {
-          "id": "zubringer",
+          "id": "feeder",
           "type": "feeder",
           "mode": "car",
           "vehicleSize": "160_l",
@@ -421,7 +421,7 @@
           "returnBy": "09:15"
         },
         {
-          "id": "zustellung",
+          "id": "delivery",
           "type": "delivery",
           "mode": "cargobike",
           "vehicleSize": "bike",
@@ -434,7 +434,7 @@
       ],
       "fallback": "vanDelivery"
     },
-    "spaet": {
+    "late": {
       "priority": 2,
       "eligibility": {
         "providers": [
@@ -458,28 +458,28 @@
         "dhl": {
           "sourceId": "dhl_hannover_anderten",
           "vehicleCounts": {
-            "zubringer": 1,
-            "zustellung": 1
+            "feeder": 1,
+            "delivery": 1
           }
         },
         "hermes": {
           "sourceId": "hermes_langenhagen",
           "vehicleCounts": {
-            "zubringer": 1,
-            "zustellung": 1
+            "feeder": 1,
+            "delivery": 1
           }
         },
         "wl": {
           "sourceId": "dhl_hannover_anderten",
           "vehicleCounts": {
-            "zubringer": 2,
-            "zustellung": 2
+            "feeder": 2,
+            "delivery": 2
           }
         }
       },
       "stages": [
         {
-          "id": "zubringer",
+          "id": "feeder",
           "type": "feeder",
           "mode": "car",
           "vehicleSize": "160_l",
@@ -489,7 +489,7 @@
           "returnBy": "12:30"
         },
         {
-          "id": "zustellung",
+          "id": "delivery",
           "type": "delivery",
           "mode": "cargobike",
           "vehicleSize": "bike",

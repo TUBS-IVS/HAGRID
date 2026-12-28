@@ -1,0 +1,70 @@
+{
+  "recovery": {
+    "action": "shop",
+    "maxStops": 2,
+    "maxDetourSeconds": 900,
+    "absenceProbability": 0.1,
+    "retryAbsenceProbability": 0,
+    "retryDelaySeconds": 0,
+    "serviceSeconds": 120
+  },
+  "shop": {
+    "opensAt": 28800,
+    "closesAt": 68400,
+    "capacityParcels": 50
+  },
+  "maxWalkSnapM": 150,
+  "maxVehicleSnapM": {
+    "car": 150,
+    "cargobike": 100
+  },
+  "defaults": {
+    "allowFallback": true,
+    "minAdditionalParcels": 3,
+    "maxShopDistanceM": 1500,
+    "maxDetourSeconds": 900,
+    "reserveSeconds": 600,
+    "serviceSeconds": 120,
+    "secondsPerParcel": 10
+  },
+  "providerRules": {
+    "dhl": {
+      "acceptedNetworks": [
+        "dhl",
+        "hermes"
+      ]
+    },
+    "hermes": {
+      "acceptedNetworks": [
+        "dhl",
+        "hermes"
+      ]
+    },
+    "amazon": {
+      "acceptedNetworks": [
+        "dhl",
+        "hermes"
+      ]
+    },
+    "gls": {
+      "acceptedNetworks": [
+        "gls"
+      ]
+    },
+    "dpd": {
+      "acceptedNetworks": [
+        "dpd"
+      ]
+    },
+    "fedex": {
+      "acceptedNetworks": [
+        "fedex"
+      ]
+    },
+    "ups": {
+      "acceptedNetworks": [
+        "ups"
+      ]
+    }
+  }
+}

@@ -157,6 +157,53 @@ class ParallelRoutingTest {
 
   @Test
   @ResourceLock(Resources.SYSTEM_PROPERTIES)
+  void cachePreservesFractionalTimesButRejectsChangedServiceDurations(@TempDir Path temp) {
+    var saved = (java.util.Properties) System.getProperties().clone();
+    try {
+      System.setProperty("hagrid.router.cache.dir", temp.toString());
+      var config = new HagridConfig();
+      var costs = CarrierRouter.createNetworkCosts(network, types);
+      for (int pass = 0; pass < 3; pass++) {
+        double seconds = pass == 2 ? 637.875 : 637.4594648518746;
+        var fresh = group("fractional", seconds, 123.8125);
+        var router = new Router(ThreadingType.FIXED_THREAD_POOL, null, config, types);
+        router.routeCarriers(fresh, costs, network, "delivery");
+        assertEquals(pass == 1 ? 0 : 2, router.getMetrics().size());
+        for (var c : fresh.getCarriers().values()) {
+          var tour = c.getSelectedPlan().getScheduledTours().iterator().next();
+          assertEquals(123.8125, tour.getVehicle().getEarliestStartTime());
+          assertTrue(tour.getDeparture() >= 123.8125);
+          assertEquals(0, c.getAttributes().getAttribute("unassignedParcels"));
+          assertTrue(c.getAttributes().getAttribute("uTurnPenaltyStepA") instanceof Double);
+          assertTrue(RoutingSolutions.coversAllJobs(c, c.getSelectedPlan()));
+        }
+      }
+    } finally {
+      System.setProperties(saved);
+    }
+  }
+
+  @Test
+  @ResourceLock(Resources.SYSTEM_PROPERTIES)
+  void equivalentVehicleSkillsSurviveJspritNormalization(@TempDir Path temp) {
+    var saved = (java.util.Properties) System.getProperties().clone();
+    try {
+      System.setProperty("hagrid.router.cache.dir", temp.toString());
+      var config = new HagridConfig();
+      var costs = CarrierRouter.createNetworkCosts(network, types);
+      for (int pass = 0; pass < 3; pass++) {
+        CarriersUtils.setSkills(van, Set.of(pass == 2 ? "another" : "cargoBike"));
+        var router = new Router(ThreadingType.FIXED_THREAD_POOL, null, config, types);
+        router.routeCarriers(group("skills"), costs, network, "delivery");
+        assertEquals(pass == 1 ? 0 : 2, router.getMetrics().size());
+      }
+    } finally {
+      System.setProperties(saved);
+    }
+  }
+
+  @Test
+  @ResourceLock(Resources.SYSTEM_PROPERTIES)
   void oneStatusClockForAllCarriers(@TempDir Path temp) throws Exception {
     var file = temp.resolve("status.csv");
     var status = new CarrierRoutingStatusLogger(file);
@@ -243,16 +290,20 @@ class ParallelRoutingTest {
   }
 
   private Carriers group(String kind) {
+    return group(kind, 0, 0);
+  }
+
+  private Carriers group(String kind, double duration, double start) {
     var carriers = new Carriers();
     for (int i = 0; i < 2; i++) {
       var c = CarriersUtils.createCarrier(Id.create(kind + i, Carrier.class));
       c.getCarrierCapabilities().setFleetSize(CarrierCapabilities.FleetSize.INFINITE);
       CarriersUtils.addCarrierVehicle(c, CarrierVehicle.Builder
           .newInstance(Id.createVehicleId("v" + i), Id.createLinkId("depot"), van)
-          .setEarliestStart(0).setLatestEnd(40000).build());
+          .setEarliestStart(start).setLatestEnd(40000).build());
       CarriersUtils.addService(c, CarrierService.Builder
           .newInstance(Id.create("s" + i, CarrierService.class), Id.createLinkId("stop"))
-          .setCapacityDemand(1).build());
+          .setCapacityDemand(1).setServiceDuration(duration).build());
       carriers.addCarrier(c);
     }
     return carriers;

@@ -144,6 +144,7 @@ class PlannedVehicle(NamedTuple):
     type_id: str
     stage: str
     mode: str
+    overtime_eur: float | None = None
 
 
 def classify_vehicle(vehicle_id: str, fleet: dict[str, PlannedVehicle] | None = None) -> str:

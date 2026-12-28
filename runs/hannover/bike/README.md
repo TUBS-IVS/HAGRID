@@ -1,7 +1,7 @@
 # Radnetze für HAGRID
 
 Für die Region Hannover mit allen 21 Gemeinden und 3 km Puffer gilt
-die [Anleitung zum Regionalnetz mit SUMO 1.25.0](region-hannover.md).
+die [Anleitung zum Regionalnetz mit SUMO 1.25.0](hannover-region.md).
 
 ## Geprüfter Radnetzausschnitt am Almstadtweg
 

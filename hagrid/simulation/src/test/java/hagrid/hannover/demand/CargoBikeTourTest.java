@@ -380,7 +380,168 @@ class CargoBikeTourTest {
     runConcept(true, true, 2);
   }
 
+  @Test
+  void retryUsesSameBikeAndVanAndNeverAddsAFurtherAttempt() throws Exception {
+    config.setRecovery(new hagrid.core.DeliveryRecovery("retry", 1, 0, 60, 1800, 2, 60, Map.of()));
+    runConcept(true, true, 0);
+    var result = new ObjectMapper().readTree(temp.resolve("qsim/parcel-outcomes.json").toFile());
+    assertThat(result.get("retryDelivered").asInt()).isEqualTo(3);
+    assertThat(result.get("returned").asInt()).isZero();
+    assertThat(result.get("extraStops").asInt()).isEqualTo(2);
+  }
+
+  @Test
+  void aFailedRetryGoesBackToTheDepot() throws Exception {
+    config.setRecovery(new hagrid.core.DeliveryRecovery("retry", 1, 1, 60, 1800, 2, 60, Map.of()));
+    runConcept(true, true, 0, true);
+    var result = new ObjectMapper().readTree(temp.resolve("qsim/parcel-outcomes.json").toFile());
+    assertThat(result.get("retryDelivered").asInt()).isZero();
+    assertThat(result.get("returned").asInt()).isEqualTo(3);
+    assertThat(result.get("extraStops").asInt()).isEqualTo(2);
+  }
+
+  @Test
+  void noExtraStopWhenTheServiceAloneExceedsTheBudget() throws Exception {
+    config.setRecovery(new hagrid.core.DeliveryRecovery("retry", 1, 0, 60, 1, 2, 60, Map.of()));
+    runConcept(true, true, 0, true);
+    var result = new ObjectMapper().readTree(temp.resolve("qsim/parcel-outcomes.json").toFile());
+    assertThat(result.get("returned").asInt()).isEqualTo(3);
+    assertThat(result.get("extraStops").asInt()).isZero();
+  }
+
+  @Test
+  void aFullShopDoesNotLoseParcels() throws Exception {
+    config.setRecovery(new hagrid.core.DeliveryRecovery("shop", 1, 0, 0, 1800, 2, 60,
+        Map.of("shop", new hagrid.core.DeliveryRecovery.Shop(
+            Map.of("car", "car_3"), 0, 86400, 1))));
+    runConcept(true, false, 0);
+    var result = new ObjectMapper().readTree(temp.resolve("qsim/parcel-outcomes.json").toFile());
+    assertThat(result.get("shopDelivered").asInt()).isEqualTo(1);
+    assertThat(result.get("returned").asInt()).isEqualTo(2);
+    assertThat(result.get("extraStops").asInt()).isOne();
+  }
+
+  @Test
+  void shopReturnsCanUseOvertimeButMustRespectTheLimitFromActualDeparture() throws Exception {
+    // Compressed thresholds exercise both tiers in a tiny network. A 30-minute
+    // shop service alone would consume the entire shift after the regular stop.
+    config.setOvertime(new hagrid.core.Overtime(Map.of("*", Map.of("*",
+        new hagrid.core.Overtime.Rule(0.001, 0.002, 0.5, 25, 50, 20.0)))));
+    config.setRecovery(new hagrid.core.DeliveryRecovery("shop", 1, 0, 0, 2400, 2, 1800,
+        Map.of("shop", new hagrid.core.DeliveryRecovery.Shop(
+            Map.of("car", "car_3"), 0, 86400, 3)), 1500));
+    runConcept(true, true, 0, true);
+    var result = new ObjectMapper().readTree(temp.resolve("qsim/parcel-outcomes.json").toFile());
+    assertThat(result.get("shopDelivered").asInt()).isZero();
+    assertThat(result.get("returned").asInt()).isEqualTo(3);
+  }
+
+  @Test
+  void affordableShopReturnUsesOvertimeOnBothDeliveryVehicles() throws Exception {
+    config.setOvertime(new hagrid.core.Overtime(Map.of("*", Map.of("*",
+        new hagrid.core.Overtime.Rule(0.001, 0.002, 0.5, 25, 50, 20.0)))));
+    assertSharedShopVisit();
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(ints = {0, 30})
+  void onlyTheShopBufferAllowsTheLongHandover(int minutes) throws Exception {
+    // Regular trips fit in 15 minutes. A 20-minute handover requires the buffer.
+    config.setOvertime(new hagrid.core.Overtime(Map.of("*", Map.of("*",
+        new hagrid.core.Overtime.Rule(0.25, 0.5, 1, 25, 50, 20.0, minutes))), false));
+    config.setRecovery(new hagrid.core.DeliveryRecovery("shop", 1, 0, 0, 1800, 2, 1200,
+        Map.of("shop", new hagrid.core.DeliveryRecovery.Shop(
+            Map.of("car", "car_3"), 0, 86400, 3)), 1500));
+    runConcept(true, true, 0, true);
+    var result = new ObjectMapper().readTree(temp.resolve("qsim/parcel-outcomes.json").toFile());
+    assertThat(result.get("shopDelivered").asInt()).isEqualTo(minutes == 0 ? 0 : 3);
+    assertThat(result.get("returned").asInt()).isEqualTo(minutes == 0 ? 3 : 0);
+  }
+
+  @Test
+  void failedHomeParcelsShareOneShopVisitPerVehicle() throws Exception {
+    assertSharedShopVisit();
+  }
+
+  private void assertSharedShopVisit() throws Exception {
+    config.setRecovery(new hagrid.core.DeliveryRecovery("shop", 1, 0, 0, 1800, 2, 60,
+        Map.of("shop", new hagrid.core.DeliveryRecovery.Shop(
+            Map.of("car", "car_3"), 0, 86400, 3)), 1500));
+    runConcept(true, true, 0, true);
+    var result = new ObjectMapper().readTree(temp.resolve("qsim/parcel-outcomes.json").toFile());
+    assertThat(result.get("parcels").asInt()).isEqualTo(3);
+    assertThat(result.get("shopDelivered").asInt()).isEqualTo(3);
+    assertThat(result.get("returned").asInt()).isZero();
+    assertThat(result.get("extraStops").asInt()).isEqualTo(2);
+  }
+
+  @Test
+  void providerWithoutShopAccessReturnsToDepotEvenOnPooledTour() throws Exception {
+    var contract = new hagrid.core.DeliveryRecovery.ProviderRule(
+        List.of("shop"), true, 3, 1500, 900, 600, 120, 10, 1.0);
+    config.setRecovery(new hagrid.core.DeliveryRecovery("shop", 1, 0, 0, 900, 2, 120,
+        Map.of("shop", new hagrid.core.DeliveryRecovery.Shop(
+            Map.of("car", "car_3"), 0, 86400, 50, Map.of("test", 800))),
+        null, Map.of("dhl", contract)));
+    runConcept(true, true, 0, true);
+    var result = new ObjectMapper().readTree(temp.resolve("qsim/parcel-outcomes.json").toFile());
+    assertThat(result.get("shopDelivered").asInt()).isEqualTo(2);
+    assertThat(result.get("returned").asInt()).isOne();
+    assertThat(result.get("extraStops").asInt()).isOne();
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+      "3_l, 1, true, 1, 86400, 0, 3, 2",
+      "3_l, 1, true, 3, 86400, 0, 1, 1",
+      "3_l, 1, false, 1, 86400, 0, 1, 1",
+      "3_l, 1, true, 3, 1, 0, 3, 1",
+      "3_l, 1, true, 1, 86400, 86400, 0, 0",
+      "2_l, 2, true, 3, 1, 0, 3, 2"
+  })
+  void providerFallbackRespectsCapacityClosingTimeMinimumAndShift(
+      String vanSize, int tours, boolean fallback, int minimum, int closing, int reserve,
+      int accepted, int stops)
+      throws Exception {
+    var contract = new hagrid.core.DeliveryRecovery.ProviderRule(
+        List.of("primary", "backup"), fallback, minimum, 1500, 900, reserve, 120, 10, null);
+    var primary = new hagrid.core.DeliveryRecovery.Shop(
+        Map.of("car", "car_3"), 0, closing, 1, Map.of("test", 100));
+    var backup = new hagrid.core.DeliveryRecovery.Shop(
+        Map.of("car", "car_1"), 0, 86400, 50, Map.of("test", 500));
+    config.setRecovery(new hagrid.core.DeliveryRecovery("shop", 1, 0, 0, 900, 2, 120,
+        Map.of("primary", primary, "backup", backup), null,
+        Map.of("dhl", contract, "hermes", contract)));
+    runConcept(true, false, 0, false, vanSize);
+    var plans = new ObjectMapper().readTree(temp.resolve("qsim/shop-plans.json").toFile());
+    assertThat(plans.size()).isEqualTo(tours);
+    var result = new ObjectMapper().readTree(temp.resolve("qsim/parcel-outcomes.json").toFile());
+    assertThat(result.get("shopDelivered").asInt()).isEqualTo(accepted);
+    assertThat(result.get("returned").asInt()).isEqualTo(3 - accepted);
+    assertThat(result.get("extraStops").asInt()).isEqualTo(stops);
+  }
+
+  @Test
+  void roadHubRunsWithNamedCooperationAndNoBikeGraph() throws Exception {
+    runConcept(true, true, 0, true);
+    assertThat(Files.isRegularFile(temp.resolve("qsim/microhub-timing.json"))).isTrue();
+    var report = new ObjectMapper().readTree(
+        config.io().summaryDir().resolve("microhub-allocation.json").toFile());
+    assertThat(report.path("hubVanParcels").asInt()).isEqualTo(2);
+    assertThat(report.path("bikeParcels").asInt()).isZero();
+  }
+
   private void runConcept(boolean pooled, boolean bikes, int payloadKg) throws Exception {
+    runConcept(pooled, bikes, payloadKg, false);
+  }
+
+  private void runConcept(boolean pooled, boolean bikes, int payloadKg, boolean roadHub)
+      throws Exception {
+    runConcept(pooled, bikes, payloadKg, roadHub, "2_l");
+  }
+
+  private void runConcept(boolean pooled, boolean bikes, int payloadKg, boolean roadHub,
+      String vanSize) throws Exception {
     boolean profiled = payloadKg > 0;
     var json = new ObjectMapper().readTree(ScenarioExample.read());
     if (profiled) {
@@ -388,19 +549,44 @@ class CargoBikeTourTest {
           .put("parcels", 40).put("payloadKg", payloadKg).put("lengthM", 2.7).put("maxSpeedKmh", 25)
           .put("serviceSecondsPerStop", 120).put("serviceSecondsPerParcel", 5)
           .put("fixedEurPerDay", 15).put("eurPerHour", 20).put("eurPerKm", 0.04);
-      ((ObjectNode) json.at("/chains/rad_mitte/stages/1")).put("bikeProfile", "city");
+      ((ObjectNode) json.at("/chains/bike_mitte/stages/1")).put("bikeProfile", "city");
       ((ObjectNode) json.at("/sites/mh_mitte")).put("unloadSecondsPerParcel", 5);
     }
     var active = (ArrayNode) json.at("/run/activeVariants");
-    active.removeAll().add("basis").add("white_label").add("lastenrad").add("kombiniert");
+    active.removeAll().add("baseline").add("white_label").add("cargo_bike").add("combined");
     var site = json.at("/sites/mh_mitte");
     var location = (ObjectNode) site.get("location");
     location.put("x", 50).put("y", 0);
     var roadAccess = (ObjectNode) site.at("/access/car");
     roadAccess.removeAll().put("linkId", "car_1");
+    if (roadHub) {
+      var doc = (ObjectNode) json;
+      doc.put("schemaVersion", 2);
+      doc.putObject("cooperations").set("alliance", doc.remove("whiteLabel"));
+      doc.withObject("/variants").forEach(v -> {
+        var groups = ((ObjectNode) v).putArray("activeCooperations");
+        if (((ObjectNode) v).remove("whiteLabel").asBoolean()) groups.add("alliance");
+      });
+      ((ObjectNode) site.get("access")).remove("cargobike");
+      ((ObjectNode) doc.at("/chains/bike_mitte/stages/1"))
+          .put("mode", "car").put("vehicleSize", "electricVan").put("vehicleProfile", "ev2");
+      doc.putObject("vehicleProfiles").putObject("ev2")
+          .put("parcels", 2).put("payloadKg", 100).put("lengthM", 5.5).put("maxSpeedKmh", 30)
+          .put("serviceSecondsPerStop", 120).put("serviceSecondsPerParcel", 0)
+          .put("fixedEurPerDay", 30).put("eurPerHour", 20).put("eurPerKm", 0.15);
+      if (config.recovery() != null) {
+        doc.putObject("destinationRules").set("failed", new ObjectMapper().valueToTree(config.recovery()));
+        ((ObjectNode) doc.at("/variants/combined")).putArray("activeDestinationRules").add("failed");
+      }
+    }
     var file = Files.writeString(temp.resolve("scenario.json"), json.toString());
     var variants = ScenarioFileLoader.resolve(ScenarioFileLoader.read(file)).scenarios();
     var variant = variants.get((pooled ? 1 : 0) + (bikes ? 2 : 0));
+    assertThat(RegionalNetwork.settings(file).roadBufferKm()).isEqualTo(10);
+    if (roadHub) {
+      assertThat(variant.recovery()).isEqualTo(config.recovery());
+      config.setRecovery(variant.recovery());
+    }
     var concept = variant.getConcepts().getFirst();
     config.setConcept(concept);
     config.setWhiteLabel(variant.getWhiteLabel(concept));
@@ -435,10 +621,16 @@ class CargoBikeTourTest {
       ((HAGRIDSummary) scenario.getScenarioElement("summary")).setTotalDeliveries(2);
     }
     for (String provider : List.of("wl", "dhl", "hermes")) {
-      config.setProviderVehicleSizes(provider, List.of("2_l"));
+      config.setProviderVehicleSizes(provider, List.of(vanSize));
       config.setProviderDispatchHours(provider, List.of(9));
     }
-    if (bikes) loadBikeNetwork(profiled);
+    if (bikes && !roadHub) loadBikeNetwork(profiled);
+    if (!bikes || roadHub) {
+      config.network().setScenarioFile(file);
+      var roads = (Network) scenario.getScenarioElement("carFilteredNetwork");
+      ModeNetworks.planningOnNetworks(
+          scenario, roads, roads, null, CarrierRouter::createNetworkCosts);
+    }
     var planning = injector.getInstance(MicroHubPlanning.class);
     planning.prepare(true, true);
     injector.getInstance(CarrierGenerator.class).run();
@@ -472,7 +664,17 @@ class CargoBikeTourTest {
       }
     }
     assertThat(ids).containsExactlyInAnyOrder("a", "b", "c");
-    assertThat(onBikes).isEqualTo(bikes ? 2 : 0);
+    assertThat(onBikes).isEqualTo(bikes && !roadHub ? 2 : 0);
+    if (roadHub) {
+      assertThat(carriers.getCarriers().values().stream()
+          .flatMap(carrier -> carrier.getCarrierCapabilities().getCarrierVehicles().values().stream())
+          .map(vehicle -> vehicle.getType()))
+          .anySatisfy(type -> {
+            assertThat(type.getEngineInformation().getAttributes().getAttribute("fuelType"))
+                .isEqualTo("electricity");
+            assertThat(type.getCostInformation().getFixedCosts()).isEqualTo(30);
+          });
+    }
     if (profiled) {
       var bike = carriers.getCarriers().values().stream()
           .filter(c -> "cargobike".equals(ModeNetworks.modeOf(c))).findFirst().orElseThrow();
@@ -493,6 +695,6 @@ class CargoBikeTourTest {
       }
     }
     var road = (Network) scenario.getScenarioElement("carFilteredNetwork");
-    ConceptQSim.run(config, temp, types, road, bikes ? temp.resolve("bikes.xml") : null);
+    ConceptQSim.run(config, temp, types, road, bikes && !roadHub ? temp.resolve("bikes.xml") : null);
   }
 }

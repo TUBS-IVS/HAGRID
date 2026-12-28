@@ -31,6 +31,10 @@ public final class MicroHubFeederGenerator {
 
   /** Register the same vehicle type for allocation, routing and the final vehicle file. */
   public static VehicleType vehicleType(CarrierVehicleTypes types, String vehicleSize) {
+    return roadType(types, vehicleSize, true);
+  }
+
+  static VehicleType roadType(CarrierVehicleTypes types, String vehicleSize, boolean supply) {
     String size = vehicleSize.trim().toLowerCase(Locale.ROOT);
     var match = SIZE.matcher(size);
     if (!match.matches()) {
@@ -50,7 +54,7 @@ public final class MicroHubFeederGenerator {
     if (capacity <= 0 || capacity != (int) capacity) {
       throw new IllegalArgumentException("Invalid feeder capacity for " + templateId);
     }
-    var id = Id.create("microhub_feeder_" + size, VehicleType.class);
+    var id = Id.create((supply ? "microhub_feeder_" : "microhub_van_") + size, VehicleType.class);
     return types
         .getVehicleTypes()
         .computeIfAbsent(
@@ -77,7 +81,7 @@ public final class MicroHubFeederGenerator {
               type.getCapacity().setStandingRoom(template.getCapacity().getStandingRoom());
               type.getCapacity().setOther(capacity);
               type.setNetworkMode("car");
-              CarriersUtils.setSkills(type, Set.of("supply"));
+              CarriersUtils.setSkills(type, Set.of(supply ? "supply" : "conventional"));
               return type;
             });
   }

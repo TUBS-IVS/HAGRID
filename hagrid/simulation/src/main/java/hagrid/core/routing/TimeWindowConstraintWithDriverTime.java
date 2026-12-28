@@ -39,27 +39,34 @@ public class TimeWindowConstraintWithDriverTime implements HardActivityConstrain
 		
 		private final VehicleRoutingTransportCosts routingCosts;
 		
-		private final double maxDriverTime;
+		private final TourDuration duration;
 		
 		public TimeWindowConstraintWithDriverTime(RouteAndActivityStateGetter states, VehicleRoutingTransportCosts routingCosts, double maxDriverTime) {
-			super();
+			this(states, routingCosts, new TourDuration(maxDriverTime));
+		}
+
+		TimeWindowConstraintWithDriverTime(RouteAndActivityStateGetter states,
+				VehicleRoutingTransportCosts routingCosts, TourDuration duration) {
 			this.states = states;
 			this.routingCosts = routingCosts;
-			this.maxDriverTime=maxDriverTime;
+			this.duration = duration;
 		}
 
 		@Override
 		public ConstraintsStatus fulfilled(JobInsertionContext iFacts, TourActivity prevAct, TourActivity newAct, TourActivity nextAct, double prevActDepTime) {
 			
+		if (duration.changesVehicleType(iFacts)) {
+			return checkInsertion(iFacts, prevAct, newAct);
+		}
 		Double stored = states.getRouteState(iFacts.getRoute(), StateIds.LATEST_ARR_AT_DEPOT, Double.class);
 		double latestArrival;
 		if (prevAct instanceof Start || stored == null) {
 			double departure = DepartureTimeReScheduler.departureForWindow(routingCosts,
 					iFacts.getNewVehicle(), iFacts.getNewDriver(), newAct, iFacts.getNewDepTime());
-			latestArrival = Math.min(iFacts.getNewVehicle().getLatestArrival(), departure + maxDriverTime);
+			latestArrival = Math.min(iFacts.getNewVehicle().getLatestArrival(), departure + duration.limit(iFacts.getNewVehicle()));
 			// A changed deadline invalidates the stored latest starts of subsequent stops.
 			if (prevAct instanceof Start && stored != null && latestArrival != stored) {
-				return checkNewFirstStop(iFacts, newAct, departure, latestArrival);
+				return checkInsertion(iFacts, prevAct, newAct);
 			}
 		} else {
 			latestArrival = stored;
@@ -143,25 +150,10 @@ public class TimeWindowConstraintWithDriverTime implements HardActivityConstrain
 			return ConstraintsStatus.FULFILLED;
 		}
 
-	private ConstraintsStatus checkNewFirstStop(JobInsertionContext context, TourActivity first,
-			double departure, double deadline) {
-		var vehicle = context.getNewVehicle();
-		var previous = vehicle.getStartLocation();
-		var remaining = context.getRoute().getActivities();
-		double time = departure;
-		for (int i = -1; i < remaining.size(); i++) {
-			TourActivity stop = i < 0 ? first : remaining.get(i);
-			time += routingCosts.getTransportTime(previous, stop.getLocation(), time, context.getNewDriver(), vehicle);
-			if (time > stop.getTheoreticalLatestOperationStartTime() || time > deadline) {
-				return ConstraintsStatus.NOT_FULFILLED;
-			}
-			time = CalculationUtils.getActivityEndTime(time, stop);
-			previous = stop.getLocation();
-		}
-		if (vehicle.isReturnToDepot()) {
-			time += routingCosts.getTransportTime(previous, vehicle.getEndLocation(), time, context.getNewDriver(), vehicle);
-		}
-		return time <= deadline ? ConstraintsStatus.FULFILLED : ConstraintsStatus.NOT_FULFILLED;
+	private ConstraintsStatus checkInsertion(JobInsertionContext context, TourActivity previous,
+			TourActivity added) {
+		return duration.replay(context, previous, added, routingCosts) <= duration.limit(context.getNewVehicle())
+				? ConstraintsStatus.FULFILLED : ConstraintsStatus.NOT_FULFILLED;
 	}
 
 		private double getLatestActStartOfNext(TourActivity nextAct, double latestVehicleArrival) {

@@ -37,6 +37,30 @@ public class HagridConfig {
     
     private CargoBikeConfig cargoBike = CargoBikeConfig.disabled();
     private Long comparisonSeed;
+    private Overtime overtime = Overtime.STANDARD;
+
+    public Overtime overtime() {
+      return overtime;
+    }
+
+    public void setOvertime(Overtime value) {
+      overtime = value;
+    }
+
+    private DeliveryRecovery recovery;
+
+    public DeliveryRecovery recovery() {
+      return recovery;
+    }
+
+    public void setRecovery(DeliveryRecovery rule) {
+      recovery = rule;
+    }
+
+    /** Versioned scenarios require a parcel ledger even when no hub chain is selected. */
+    public boolean trackParcels() {
+      return cargoBike.enabled() || network().getScenarioFile() != null;
+    }
 
     public CargoBikeConfig cargoBike() {
       return cargoBike;
@@ -567,6 +591,13 @@ public class HagridConfig {
      * Configuration for supply/long-haul vehicles (hub-to-hub transport).
      */
     public static class SupplyConfig {
+        private WhiteLabelStage.TransferWindow transfer = WhiteLabelStage.TransferWindow.DEFAULT;
+
+        public WhiteLabelStage.TransferWindow transfer() { return transfer; }
+        public void setTransfer(WhiteLabelStage.TransferWindow value) {
+            transfer = java.util.Objects.requireNonNull(value);
+        }
+
         
         private int vehicleCapacity = 2000;
         private int durationPerStopSeconds = 1800;  // 30 minutes

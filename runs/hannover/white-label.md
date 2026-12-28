@@ -38,7 +38,7 @@ HAGRID simuliert einen wiederkehrenden Verkehrstag. In den Carrier-Dateien und d
 | Stufe (`whiteLabelStage`) | Versatz | Zeitfenster |
 |---|---:|---|
 | `INBOUND` | −1 | Eingang ab 20 Uhr, Rückkehr bis Mitternacht. Gilt auch für die direkte Belieferung der Depots. |
-| `TRANSFER` | 0 | Bei gewähltem Hub von 06:00 bis 07:45 Uhr. Die Entladung und Rückfahrt müssen in dieses Fenster passen. |
+| `TRANSFER` | 0 | Bei gewähltem Hub standardmäßig von 06:00 bis 07:45 Uhr. Das [Hannover-Beispiel](logistics-concepts.md) erlaubt den Start ab 05:30 Uhr und reserviert 30 Minuten für Verzögerungen. Die tatsächliche Rückkehr bleibt spätestens um 07:45 Uhr fällig. |
 | `DELIVERY` | 0 | Bei gewähltem Hub frühestens 07:45 Uhr, auch für lokal zugestellte Pakete. Spätere Abfahrten und die Kundenzeitfenster bleiben erhalten. Ohne Hub gelten die normalen Zustellzeiten. |
 
 Die Uhrzeit 07:45 ist eine gemeinsame Freigabe für die Zustellflotte. Auch wenn der erste Lkw bereits früher zurück ist, wartet die Flotte bis zu dieser Freigabe. Für den Weitertransport wählt HAGRID zwischen den Depots die schnellste Straßenverbindung nach den Geschwindigkeiten im Netz und der Lkw-Höchstgeschwindigkeit. Dadurch kann die Fahrstrecke länger werden. jsprit bewertet die gewählten Wege mit den Kosten der Flotte. Die Zustellung und die übrigen Anbieter behalten ihre gewohnte Routenwahl.

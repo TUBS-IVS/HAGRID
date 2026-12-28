@@ -167,6 +167,34 @@ class TestCalculateCosts:
         calculate_costs(sample_df)
         assert set(sample_df.columns) == original_cols
 
+    def test_recorded_premium_per_driver_replaces_duration_estimate(self, sample_df):
+        import xml.etree.ElementTree as ET
+        from hagrid_output_analysis.parsers import parse_carriers_from_xml
+
+        root = ET.fromstring("""
+        <carriers xmlns="http://www.matsim.org/files/dtd">
+          <carrier id="dhl">
+            <attributes>
+              <attribute name="hagridOvertime">{"types":{}}</attribute>
+              <attribute name="overtimeByVehicle">
+                {"freight_dhl_veh_size_m_1":5.0,"freight_dhl_veh_size_l_2":0.0}
+              </attribute>
+            </attributes>
+            <plan selected="true"><tour vehicleId="size_m"/><tour vehicleId="size_l"/></plan>
+          </carrier>
+        </carriers>
+        """)
+        fleet = {}
+        parse_carriers_from_xml(root, fleet=fleet)
+        result = calculate_costs(sample_df, fleet=fleet)
+        assert result["overtime_cost"].tolist() == [5.0, 0.0]
+        root.find(".//{*}attribute[@name='overtimeByVehicle']").text = "{}"
+        with pytest.raises(ValueError, match="missing overtime charge"):
+            parse_carriers_from_xml(root, fleet={})
+        assert result.loc[0, "vehicle_cost"] == pytest.approx(
+            result.loc[0, "vehicle_fix_cost"] + result.loc[0, "vehicle_km_cost"] + 5.0
+        )
+
     def test_overtime_logic(self, sample_df: pd.DataFrame):
         result = calculate_costs(sample_df)
         # 8h tour → 0.5h overtime; 6h tour → no overtime

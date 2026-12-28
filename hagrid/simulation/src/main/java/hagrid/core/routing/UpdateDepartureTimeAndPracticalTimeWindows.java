@@ -41,15 +41,19 @@ public class UpdateDepartureTimeAndPracticalTimeWindows implements ReverseActivi
 	
 	private TourActivity prevAct;
 	
-	private final double maxOperationTimeOfDriver;
+	private final TourDuration duration;
 
 	
 	
 	public UpdateDepartureTimeAndPracticalTimeWindows(StateManager states, VehicleRoutingTransportCosts transportCosts, double maxDriverTime) {
-		super();
+		this(states, transportCosts, new TourDuration(maxDriverTime));
+	}
+
+	UpdateDepartureTimeAndPracticalTimeWindows(StateManager states,
+			VehicleRoutingTransportCosts transportCosts, TourDuration duration) {
 		this.states = states;
 		this.transportCosts = transportCosts;
-		maxOperationTimeOfDriver = maxDriverTime;
+		this.duration = duration;
 		new StateIds(states).createStateIds();
 	}
 
@@ -57,7 +61,7 @@ public class UpdateDepartureTimeAndPracticalTimeWindows implements ReverseActivi
 	public void begin(VehicleRoute route) {
 		this.route = route;
 		double newDepartureTime = getNewDepartureTime(route);
-		double latestArrAtDepot = Math.min(route.getEnd().getTheoreticalLatestOperationStartTime(),newDepartureTime+maxOperationTimeOfDriver);
+		double latestArrAtDepot = Math.min(route.getEnd().getTheoreticalLatestOperationStartTime(),newDepartureTime + duration.limit(route.getVehicle()));
 		states.putRouteState(route, StateIds.LATEST_ARR_AT_DEPOT, latestArrAtDepot);
 		latestArrTimeAtPrevAct = latestArrAtDepot;
 		prevAct = route.getEnd();

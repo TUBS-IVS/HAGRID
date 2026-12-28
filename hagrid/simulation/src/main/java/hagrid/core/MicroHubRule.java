@@ -27,7 +27,44 @@ public record MicroHubRule(
     int bikeReturnBy,
     double maxOneWayM,
     double maxTourM,
+    BikeProfile bikeProfile,
+    String deliveryVehicleSize) {
+  public MicroHubRule(
+    String chainId,
+    int priority,
+    MicroHub hub,
+    String operator,
+    String sourceId,
+    Set<String> providers,
+    Set<String> municipalities,
+    Set<String> segments,
+    Set<String> stopTypes,
+    double maxParcelKg,
+    double maxCustomerSnapM,
+    String feederVehicleSize,
+    int feederCount,
+    int bikeCount,
+    int departAt,
+    int unloadBy,
+    int feederReturnBy,
+    int releaseAt,
+    int bikeReturnBy,
+    double maxOneWayM,
+    double maxTourM,
     BikeProfile bikeProfile) {
+    this(chainId, priority, hub, operator, sourceId, providers, municipalities, segments, stopTypes,
+        maxParcelKg, maxCustomerSnapM, feederVehicleSize, feederCount, bikeCount, departAt,
+        unloadBy, feederReturnBy, releaseAt, bikeReturnBy, maxOneWayM, maxTourM, bikeProfile, "bike");
+  }
+
+  public String deliveryMode() {
+    return "bike".equals(deliveryVehicleSize) ? "cargobike" : "car";
+  }
+
+  public boolean usesBike() {
+    return "bike".equals(deliveryVehicleSize);
+  }
+
   /** Existing Java scenarios use the XML vehicle template. */
   public MicroHubRule(
       String chainId, int priority, MicroHub hub, String operator, String sourceId,

@@ -49,15 +49,15 @@ die Radeignung ist auf die Stadt Hannover beschränkt.
 | --- | --- |
 | `wl_linden_40` | Referenz mit zwei Rädern und je 40 Plätzen in Linden |
 | `wl_linden_60` | 60 Plätze je Rad, Nutzlast und Bedienzeit bleiben gleich |
-| `wl_linden_wellen` | Dieselben zwei Räder in zwei festen Zeitfenstern mit eigenem Zubringer je Welle |
-| `wl_zwei_hubs` | Zweiter Standort mit eigener Flotte und eigener Tageskapazität |
+| `wl_linden_waves` | Dieselben zwei Räder in zwei festen Zeitfenstern mit eigenem Zubringer je Welle |
+| `wl_two_hubs` | Zweiter Standort mit eigener Flotte und eigener Tageskapazität |
 
 Die zweite Standortvariante misst den gemeinsamen Effekt von Standort und
 Zusatzkapazität. Für einen reinen Standortvergleich eine Kopie der ersten Variante
 mit nur der Kette `mitte40` anlegen. `variants.*.whiteLabel` schaltet die Bündelung.
 Die Anbieter in `whiteLabel.providers` und in der Eignungsregel einer Kette
 sind getrennte Entscheidungen. Im Beispiel wird Amazon gebündelt und bleibt
-auf dem Van. `lastenrad` ist die optionale Variante mit getrennten Betreibern.
+auf dem Van. `cargo_bike` ist die optionale Variante mit getrennten Betreibern.
 
 1. `hubProfiles` enthält die gemeinsamen Betriebszeiten, Paketgrenzen und Kosten.
    Ein Standort in `sites` kann jeden dieser Werte einzeln überschreiben.
@@ -90,7 +90,7 @@ Abbiegebeziehungen. Alle zusätzlichen Dateien erhalten einen neuen Namen.
 
 ### Netz mit Höhen erzeugen
 
-Die [Netzanleitung](region-hannover.md) beschreibt die Erzeugung von
+Die [Netzanleitung](hannover-region.md) beschreibt die Erzeugung von
 `highways.osm.pbf`, `audit.json` und dem Radnetz. Für das Höhenraster ist
 zusätzlich Rasterio erforderlich (getestet mit 1.4.3). Ein lokales, einbandiges
 GeoTIFF in EPSG:25832 muss jeden Knoten einschließlich Puffer abdecken.
@@ -169,7 +169,7 @@ Fehler, damit keine unkorrigierten Fahrzeiten in die Simulation gelangen.
 
 `network.bikeSpeedKmh` und `network.bicycle` schließen sich aus.
 Ohne beide Einstellungen bleibt die freie Geschwindigkeit des Eingabenetzes erhalten.
-Optional das unveränderte [SUMO-1.25-Netz](region-hannover.md) mit seinem
+Optional das unveränderte [SUMO-1.25-Netz](hannover-region.md) mit seinem
 `audit.json` und genau dem ursprünglichen OSM-Ausschnitt ergänzen. Das Skript
 prüft beide Prüfsummen und erzeugt eine neue Datei mit unveränderten Link-IDs.
 

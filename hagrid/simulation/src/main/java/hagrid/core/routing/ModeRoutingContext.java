@@ -45,6 +45,11 @@ public final class ModeRoutingContext {
     return serviceLinks;
   }
 
+  /** Release the provisional cost table before the remaining fleets are registered. */
+  public synchronized void fleetWillChange() {
+    costs = null;
+  }
+
   public synchronized VRPTransportCosts costs() {
     if (costs == null) {
       var created = factory.get();

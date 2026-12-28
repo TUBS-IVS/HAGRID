@@ -15,6 +15,7 @@ import hagrid.core.CargoBikeConfig;
 import hagrid.core.HagridConfig;
 import hagrid.core.MicroHub;
 import hagrid.core.MicroHubRule;
+import hagrid.core.Overtime;
 import hagrid.core.WhiteLabelConfig;
 import hagrid.hannover.BicycleSpeeds;
 import hagrid.hannover.pipeline.ScenarioFile.Chain;
@@ -139,7 +140,7 @@ public final class ScenarioFileLoader {
 
   public static ResolvedExperiment resolve(ScenarioFile file) {
     var doc = file.document();
-    check(doc.schemaVersion() == 1, "schemaVersion", doc.schemaVersion());
+    check(doc.schemaVersion() == 1 || doc.schemaVersion() == 2, "schemaVersion", doc.schemaVersion());
     var network = require(doc.network(), "network");
     nonnegative(network.roadBufferKm() * 1000, "network.roadBufferKm");
     nonnegative(network.bikeBufferKm() * 1000, "network.bikeBufferKm");
@@ -148,7 +149,7 @@ public final class ScenarioFileLoader {
     var search = Objects.requireNonNullElse(routing.jsprit(), new ScenarioFile.Jsprit(null, null));
     var run = require(doc.run(), "run");
     var planning =
-        Objects.requireNonNullElse(run.planning(), new ScenarioFile.Planning(null, null, null));
+        Objects.requireNonNullElse(run.planning(), new ScenarioFile.Planning(null, null, null, null));
     var sim =
         Objects.requireNonNullElse(
             run.simulation(), new ScenarioFile.Simulation(null, null, null, null));
@@ -171,8 +172,8 @@ public final class ScenarioFileLoader {
             !Boolean.FALSE.equals(sim.writeDashboard()));
     Set<Region> regions =
         switch (require(run.area(), "run.area")) {
-          case "region_hannover" -> EnumSet.complementOf(EnumSet.of(Region.ALL));
-          case "stadt_hannover" -> EnumSet.of(Region.HANNOVER);
+          case "hannover_region", "region_hannover" -> EnumSet.complementOf(EnumSet.of(Region.ALL));
+          case "hannover_city", "stadt_hannover" -> EnumSet.of(Region.HANNOVER);
           default -> throw new IllegalArgumentException("run.area " + run.area());
         };
     LocalDate date;
@@ -199,6 +200,8 @@ public final class ScenarioFileLoader {
     Map<String, MicroHub> hubs = new TreeMap<>();
     Map<String, BikeProfile> bikes = Objects.requireNonNullElse(doc.bikeProfiles(), Map.of());
     bikes.keySet().forEach(key -> id(key, "bikeProfiles"));
+    Map<String, BikeProfile> vans = Objects.requireNonNullElse(doc.vehicleProfiles(), Map.of());
+    vans.keySet().forEach(key -> id(key, "vehicleProfiles"));
     Map<String, ScenarioFile.HubProfile> profiles =
         Objects.requireNonNullElse(doc.hubProfiles(), Map.of());
     profiles.forEach((key, profile) -> {
@@ -209,36 +212,83 @@ public final class ScenarioFileLoader {
       doc.sites().forEach((id, site) -> hubs.put(id, hub(id, site, profiles)));
     }
     Map<String, Chain> chains = Objects.requireNonNullElse(doc.chains(), Map.of());
-    chains.forEach((id, chain) -> validateChain(id, chain, hubs, bikes));
+    chains.forEach((id, chain) -> validateChain(id, chain, hubs, bikes, vans));
+    boolean version2 = doc.schemaVersion() == 2;
+    check(version2 ? doc.whiteLabel() == null : doc.cooperations() == null,
+        "schemaVersion", "use whiteLabel in v1 and cooperations in v2");
+    Map<String, WhiteLabelConfig> groups = new TreeMap<>();
+    if (doc.cooperations() != null) {
+      doc.cooperations().forEach((key, value) -> {
+        id(key, "cooperations");
+        groups.put(key, pool(value, "cooperations." + key));
+      });
+    }
+    Map<String, hagrid.core.DeliveryRecovery> policies =
+        Objects.requireNonNullElse(doc.destinationRules(), Map.of());
+    policies.keySet().forEach(key -> id(key, "destinationRules"));
+    Map<String, Overtime> overtime = new TreeMap<>();
+    if (doc.overtimeProfiles() != null) {
+      check(version2, "schemaVersion", "overtimeProfiles require v2");
+      doc.overtimeProfiles().forEach((key, profile) -> {
+        id(key, "overtimeProfiles");
+        overtime.put(key, resolveOvertime(require(profile, "overtimeProfiles." + key)));
+      });
+    }
+    var defaultOvertime = doc.defaultOvertimeProfile() == null ? Overtime.STANDARD
+        : require(overtime.get(doc.defaultOvertimeProfile()), "defaultOvertimeProfile");
+    if (!version2) {
+      check(doc.vehicleProfiles() == null, "schemaVersion", "vehicleProfiles require v2");
+      check(doc.destinationRules() == null, "schemaVersion", "destinationRules require v2");
+      chains.forEach((key, value) ->
+          check("cargobike".equals(value.stages().getLast().mode()), "chains." + key, "schemaVersion"));
+    }
     var variants = require(doc.variants(), "variants");
     var names = new HashSet<String>();
     for (var entry : variants.entrySet()) {
       String id = entry.getKey();
       id(id, "variants");
+      var v = entry.getValue();
+      String path = "variants." + id;
+      if (v.overtimeProfile() != null) {
+        check(overtime.containsKey(v.overtimeProfile()), path + ".overtimeProfile", v.overtimeProfile());
+      }
+      if (version2) {
+        check(v.whiteLabel() == null, path, "use activeCooperations");
+        if (v.activeDestinationRules() != null) {
+          var active = unique(v.activeDestinationRules(), path + ".activeDestinationRules", true);
+          check(active.size() <= 1, path, "overlapping home delivery rules");
+          for (String key : active) {
+            check(policies.containsKey(key), path + ".activeDestinationRules", key);
+            require(run.comparisonSeed(), "run.comparisonSeed for " + key);
+          }
+        }
+        var chosen = unique(v.activeCooperations(), path + ".activeCooperations", true);
+        check(chosen.size() <= 1, path, "at most one shared operator wl per variant");
+        chosen.forEach(key -> check(groups.containsKey(key), path + ".activeCooperations", key));
+      } else {
+        check(v.whiteLabel() != null && v.activeCooperations() == null && v.activeDestinationRules() == null, path + ".whiteLabel", id);
+      }
       check(names.add(id.toLowerCase(Locale.ROOT)), "variants", id);
       for (String chain :
           unique(entry.getValue().activeChains(), "variants." + id + ".activeChains", true)) {
         check(chains.containsKey(chain), "variants." + id + ".activeChains", chain);
       }
     }
-    var group = doc.whiteLabel();
-    WhiteLabelConfig pooling = WhiteLabelConfig.OFF;
-    if (group != null) {
-      var participants = unique(group.providers(), "whiteLabel.providers", false);
-      pooling =
-          new WhiteLabelConfig(
-              List.copyOf(participants),
-              Objects.requireNonNullElse(group.transshipmentHubId(), ""),
-              Objects.requireNonNullElse(group.costPerParcelEur(), 0.0));
-    }
+    var pooling = doc.whiteLabel() == null ? WhiteLabelConfig.OFF : pool(doc.whiteLabel(), "whiteLabel");
     var scenarios = new ArrayList<ScenarioConfig>();
     for (String name : selected) {
       var variant = require(variants.get(name), "run.activeVariants " + name);
-      var wl = variant.whiteLabel() ? pooling : WhiteLabelConfig.OFF;
-      check(!variant.whiteLabel() || wl.enabled(), "whiteLabel.providers", name);
+      var wl = version2
+          ? (variant.activeCooperations().isEmpty() ? WhiteLabelConfig.OFF
+              : groups.get(variant.activeCooperations().getFirst()))
+          : (variant.whiteLabel() ? pooling : WhiteLabelConfig.OFF);
+      check(!Boolean.TRUE.equals(variant.whiteLabel()) || wl.enabled(), "whiteLabel.providers", name);
+      var active = variant.activeDestinationRules();
+      var recovery = active == null || active.isEmpty() ? null : policies.get(active.getFirst());
       var builder =
           ScenarioConfig.builder()
-              .experiment(new ScenarioConfig.Experiment(file.path(), network, simulation))
+              .experiment(new ScenarioConfig.Experiment(file.path(), network, simulation, recovery,
+                  planning.transfer(), variant.overtimeProfile() == null ? defaultOvertime : overtime.get(variant.overtimeProfile())))
               .tag(name)
               .dates(date)
               .filterRegions(regions.stream().map(Region::name).collect(Collectors.joining(",")))
@@ -253,7 +303,7 @@ public final class ScenarioFileLoader {
               .runRouting(true)
               .jspritIterations(iterations)
               .routing(routing.threads(), search.seed())
-              .cargoBike(resolveRules(variant.activeChains(), chains, hubs, wl, regions, bikes));
+              .cargoBike(resolveRules(variant.activeChains(), chains, hubs, wl, regions, bikes, vans));
       if (run.comparisonSeed() != null) builder.comparisonSeed(run.comparisonSeed());
       if (!wl.transshipmentHub().isEmpty()) builder.transshipmentHub(wl.transshipmentHub());
       scenarios.add(builder.build());
@@ -261,10 +311,45 @@ public final class ScenarioFileLoader {
     return new ResolvedExperiment(scenarios, simulation);
   }
 
+  private static WhiteLabelConfig pool(ScenarioFile.WhiteLabel group, String path) {
+    return new WhiteLabelConfig(
+        List.copyOf(unique(group.providers(), path + ".providers", false)),
+        Objects.requireNonNullElse(group.transshipmentHubId(), ""),
+        Objects.requireNonNullElse(group.costPerParcelEur(), 0.0));
+  }
+
+  private static Overtime resolveOvertime(ScenarioFile.OvertimeProfile profile) {
+    var base = require(profile.defaultRule(), "overtimeProfiles.defaultRule");
+    Map<String, Map<String, ScenarioFile.OvertimeOverride>> providers =
+        Objects.requireNonNullElse(profile.byProvider(), Map.of());
+    var rules = new TreeMap<String, Map<String, Overtime.Rule>>();
+    var defaults = new TreeMap<String, Overtime.Rule>();
+    defaults.put("*", base);
+    var vehicles = providers.getOrDefault("*", Map.of());
+    check(!vehicles.containsKey("*"), "overtimeProfiles", "use defaultRule for all vehicles");
+    vehicles.forEach((type, override) -> defaults.put(type, override.apply(base)));
+    rules.put("*", defaults);
+    providers.forEach((provider, overrides) -> {
+      check(!overrides.isEmpty(), "overtimeProfiles.byProvider", provider);
+      overrides.keySet().forEach(type -> check(!type.isBlank(), "overtimeProfiles.byProvider", type));
+      if (provider.equals("*")) return;
+      id(provider, "overtimeProfiles.byProvider");
+      var types = new TreeMap<>(defaults);
+      var common = overrides.get("*");
+      if (common != null) types.replaceAll((key, rule) -> common.apply(rule));
+      overrides.forEach((type, override) -> {
+        if (!type.equals("*")) types.put(type, override.apply(types.getOrDefault(type, types.get("*"))));
+      });
+      rules.put(provider, types);
+    });
+    return new Overtime(rules, !Boolean.FALSE.equals(profile.flexible()));
+  }
+
   /** Validate only the external resources needed by the selected variants. */
   public static void validateInputs(ResolvedExperiment experiment) throws IOException {
     var config = new HagridConfig();
     var hubs = new TreeMap<String, MicroHub>();
+    var bikeHubs = new TreeMap<String, MicroHub>();
     var sizes = new TreeSet<String>();
     var sources = new TreeSet<String>();
     for (var scenario : experiment.scenarios()) {
@@ -274,19 +359,25 @@ public final class ScenarioFileLoader {
       for (var rule : scenario.cargoBike().rules()) {
         sources.add(rule.sourceId());
         sizes.add(rule.feederVehicleSize());
-        if (rule.bikeProfile() == null) sizes.add("bike");
+        if (rule.usesBike()) bikeHubs.put(rule.hub().id(), rule.hub());
+        if (rule.bikeProfile() == null) sizes.add(rule.deliveryVehicleSize());
         hubs.put(rule.hub().id(), rule.hub());
       }
       System.out.printf(
           "%s providers=%s networks=%s threads=%d jspritSeed=%s planning=%d simulation=%d%n",
           scenario.getTag(),
           pooling,
-          scenario.cargoBike().enabled() ? "car,cargobike" : "car",
+          scenario.cargoBike().needsBikeNetwork() ? "car,cargobike" : "car",
           scenario.routing().getThreads(),
           Objects.requireNonNullElse(scenario.routing().getJspritSeed(), 4711L),
           scenario.getPipelineSettings().getJspritIterations(),
           experiment.simulation().jspritIter());
       scenario.cargoBike().rules().forEach(System.out::println);
+      if (scenario.recovery() != null) {
+        var rule = scenario.recovery();
+        System.out.println("Recovery " + rule.action() + ", shops=" + rule.shops().size()
+            + ", providers=" + (rule.providerRules() == null ? "all" : rule.providerRules().keySet()));
+      }
     }
     if (!sources.isEmpty()) validateSources(Path.of(config.getHubDataPath()), sources, experiment);
     var types = new CarrierVehicleTypes();
@@ -303,12 +394,16 @@ public final class ScenarioFileLoader {
     }
     Path car = Path.of(config.getNetworkXmlPath());
     check(Files.isRegularFile(car), "network.car", car);
-    if (!hubs.isEmpty()) {
-      Path bike = config.cargoBikeNetwork();
-      check(Files.isRegularFile(bike), "network.cargobike", bike);
+    boolean hasShops = experiment.scenarios().stream()
+        .anyMatch(scenario -> scenario.recovery() != null && !scenario.recovery().shops().isEmpty());
+    if (!hubs.isEmpty() || hasShops) {
       var network = experiment.scenarios().getFirst().experiment().network();
-      validateAccess(bike, "cargobike", hubs.values(), network);
-      validateAccess(car, "car", hubs.values(), network);
+      if (!bikeHubs.isEmpty()) {
+        Path bike = config.cargoBikeNetwork();
+        check(Files.isRegularFile(bike), "network.cargobike", bike);
+        validateAccess(bike, "cargobike", bikeHubs.values(), network, experiment);
+      }
+      validateAccess(car, "car", hubs.values(), network, experiment);
     }
   }
 
@@ -354,7 +449,8 @@ public final class ScenarioFileLoader {
   }
 
   private static void validateAccess(
-      Path file, String mode, Collection<MicroHub> hubs, ScenarioFile.Network options) {
+      Path file, String mode, Collection<MicroHub> hubs, ScenarioFile.Network options,
+      ResolvedExperiment experiment) {
     var network = NetworkUtils.createNetwork();
     new MatsimNetworkReader(network).readFile(file.toString());
     if (mode.equals("cargobike") && options.bicycle() != null) {
@@ -365,30 +461,22 @@ public final class ScenarioFileLoader {
         if (link.getAllowedModes().contains(mode)) ScenarioFile.Network.bikeClasses(link);
       }
     }
+    for (var scenario : experiment.scenarios()) {
+      if (scenario.recovery() == null) continue;
+      for (var entry : scenario.recovery().shops().entrySet()) {
+        String id = entry.getValue().links().get(mode);
+        if (id == null) continue;
+        var link = network.getLinks().get(Id.createLinkId(id));
+        check(link != null && link.getAllowedModes().contains(mode) && hasReturnPath(link, mode),
+            "shops." + entry.getKey() + ".links." + mode, id);
+      }
+    }
     for (var hub : hubs) {
       var access = mode.equals("car") ? hub.car() : hub.cargobike();
       String path = "sites." + hub.id() + ".access." + mode;
-      Link link = null;
-      if (access.linkId() != null) {
-        link = network.getLinks().get(Id.createLinkId(access.linkId()));
-      } else {
-        double best = access.maxSnapDistanceM();
-        for (var candidate : network.getLinks().values()) {
-          if (!candidate.getAllowedModes().contains(mode)) continue;
-          var a = candidate.getFromNode().getCoord();
-          var b = candidate.getToNode().getCoord();
-          double distance =
-              java.awt.geom.Line2D.ptSegDist(
-                  a.getX(), a.getY(), b.getX(), b.getY(), hub.x(), hub.y());
-          if (distance < best
-              || (distance == best
-                  && (link == null || candidate.getId().compareTo(link.getId()) < 0))) {
-            link = candidate;
-            best = distance;
-          }
-        }
-      }
-      check(link != null && link.getAllowedModes().contains(mode), path, access);
+      var id = hagrid.hannover.demand.MicroHubPlanning.resolve(
+          network.getLinks(), mode, hub, access);
+      var link = network.getLinks().get(id);
       check(hasReturnPath(link, mode), path, "no return path for " + link.getId());
       System.out.println(path + " link=" + link.getId());
     }
@@ -456,7 +544,7 @@ public final class ScenarioFileLoader {
         location.x(),
         location.y(),
         require(access.car(), path + ".access.car"),
-        require(access.cargobike(), path + ".access.cargobike"),
+        access.cargobike(),
         opening[0],
         opening[1],
         p.maxParcelsPerDay(), p.handlingSeconds(), p.handlingCostPerParcelEur(),
@@ -464,7 +552,8 @@ public final class ScenarioFileLoader {
   }
 
   private static void validateChain(
-      String id, Chain chain, Map<String, MicroHub> hubs, Map<String, BikeProfile> bikes) {
+      String id, Chain chain, Map<String, MicroHub> hubs, Map<String, BikeProfile> bikes,
+      Map<String, BikeProfile> vans) {
     id(id, "chains");
     String p = "chains." + id;
     nonnegative(chain.priority(), p + ".priority");
@@ -497,6 +586,7 @@ public final class ScenarioFileLoader {
     check("feeder".equals(feeder.type()), f + ".type", feeder.type());
     check("car".equals(feeder.mode()), f + ".mode", feeder.mode());
     vehicle(feeder.vehicleSize(), f + ".vehicleSize");
+    check(feeder.vehicleProfile() == null, f + ".vehicleProfile", feeder.vehicleProfile());
     check(feeder.bikeProfile() == null, f + ".bikeProfile", feeder.bikeProfile());
     check(
         feeder.releaseAt() == null && feeder.maxOneWayM() == null && feeder.maxTourM() == null,
@@ -506,8 +596,21 @@ public final class ScenarioFileLoader {
         require(
             hubs.get(require(feeder.toSite(), f + ".toSite")), f + ".toSite " + feeder.toSite());
     check("delivery".equals(bike.type()), b + ".type", bike.type());
-    check("cargobike".equals(bike.mode()), b + ".mode", bike.mode());
-    check("bike".equals(bike.vehicleSize()), b + ".vehicleSize", bike.vehicleSize());
+    if ("car".equals(bike.mode())) {
+      if (bike.vehicleProfile() == null) {
+        vehicle(bike.vehicleSize(), b + ".vehicleSize");
+      } else {
+        check("van".equals(bike.vehicleSize()) || "electricVan".equals(bike.vehicleSize()),
+            b + ".vehicleSize", bike.vehicleSize());
+        check(vans.containsKey(bike.vehicleProfile()), b + ".vehicleProfile", bike.vehicleProfile());
+      }
+      check(bike.bikeProfile() == null, b + ".bikeProfile", bike.bikeProfile());
+    } else {
+      check("cargobike".equals(bike.mode()), b + ".mode", bike.mode());
+      check(bike.vehicleProfile() == null, b + ".vehicleProfile", bike.vehicleProfile());
+      require(hub.cargobike(), "sites." + hub.id() + ".access.cargobike");
+      check("bike".equals(bike.vehicleSize()), b + ".vehicleSize", bike.vehicleSize());
+    }
     if (bike.bikeProfile() != null) {
       check(bikes.containsKey(bike.bikeProfile()), b + ".bikeProfile", bike.bikeProfile());
     }
@@ -555,7 +658,7 @@ public final class ScenarioFileLoader {
       Map<String, MicroHub> hubs,
       WhiteLabelConfig pooling,
       Set<Region> regions,
-      Map<String, BikeProfile> bikes) {
+      Map<String, BikeProfile> bikes, Map<String, BikeProfile> vans) {
     var rules = new ArrayList<MicroHubRule>();
     for (String id : active) {
       var chain = chains.get(id);
@@ -607,7 +710,9 @@ public final class ScenarioFileLoader {
                     seconds(bike.returnBy(), path),
                     bike.maxOneWayM(),
                     bike.maxTourM(),
-                    bike.bikeProfile() == null ? null : bikes.get(bike.bikeProfile())));
+                    bike.vehicleProfile() != null ? vans.get(bike.vehicleProfile())
+                        : bike.bikeProfile() == null ? null : bikes.get(bike.bikeProfile()),
+                    bike.vehicleSize()));
           });
     }
     return new CargoBikeConfig(rules);

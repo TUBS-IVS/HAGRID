@@ -18,6 +18,7 @@
 
 package hagrid.hannover.pipeline;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -97,12 +98,16 @@ public final class ScenarioRunner {
         scenario.getDeliveryTimeWindowEndHour()));
     run.putPOJO("whiteLabel",scenario.getWhiteLabel(concept));
     run.putPOJO("cargoBike",scenario.cargoBike());
+    if (scenario.experiment().transfer() != null) run.putPOJO("transfer", scenario.transfer());
+    run.put("parcelLedger", true);
+    if (scenario.overtime() != null) run.putPOJO("overtime", scenario.overtime());
+    if (scenario.recovery() != null) run.putPOJO("recovery", scenario.recovery());
     var inputs = run.putObject("inputs");
     Path manifest = folder.resolve("scenario.json");
     try {
       var files = new ArrayList<>(List.of(Path.of(config.getHubDataPath()), Path.of(config.getVehicleTypePath()),
           Path.of(config.getNetworkXmlPath()), Path.of(config.getFreightDemandPath())));
-      if (scenario.cargoBike().enabled()) files.add(config.cargoBikeNetwork());
+      if (scenario.cargoBike().needsBikeNetwork()) files.add(config.cargoBikeNetwork());
       for (Path path : files) {
         String key = path.toAbsolutePath().normalize().toString();
         if (Files.isRegularFile(path)) {
@@ -114,7 +119,11 @@ public final class ScenarioRunner {
       }
       String resolved = json.writerWithDefaultPrettyPrinter().writeValueAsString(run);
       if (Files.exists(manifest)) {
-        if (!Files.readString(manifest).equals(resolved)) {
+        // Map iteration order can change across JVMs. Compare JSON values, preserving array order.
+        var reader = json.reader()
+            .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+        if (!reader.readTree(Files.readString(manifest)).equals(reader.readTree(resolved))) {
           throw new IllegalStateException("Different scenario already exists in " + folder);
         }
         return;
@@ -299,6 +308,9 @@ public final class ScenarioRunner {
 		// Basic scenario settings
 		hagridConfig.setConcept(concept);
     hagridConfig.setCargoBike(scenarioConfig.cargoBike());
+    hagridConfig.setRecovery(scenarioConfig.recovery());
+    hagridConfig.setOvertime(scenarioConfig.overtime());
+    hagridConfig.supply().setTransfer(scenarioConfig.transfer());
     hagridConfig.setComparisonSeed(scenarioConfig.comparisonSeed());
     hagridConfig.routing().setOptions(scenarioConfig.routing());
     hagridConfig.network().setScenarioFile(scenarioConfig.scenarioFile());

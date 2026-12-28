@@ -84,6 +84,11 @@ public class HAGRIDSimulationModule extends AbstractModule {
 			addControlerListenerBinding().toInstance(timing);
 		}
 
+		if (scenario.getScenarioElement("parcelLedger") instanceof ParcelLedger ledger) {
+			addEventHandlerBinding().toInstance(ledger);
+			addControlerListenerBinding().toInstance(ledger);
+			addMobsimListenerBinding().toInstance(ledger);
+		}
 		var microHubs = new MicroHubTiming(carriers);
 		if (microHubs.isActive()) {
 			addEventHandlerBinding().toInstance(microHubs);

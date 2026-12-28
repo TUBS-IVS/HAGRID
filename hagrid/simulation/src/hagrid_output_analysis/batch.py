@@ -266,6 +266,7 @@ def process_single_run(
     result = calculate_costs(
         result, vtypes=vtypes,
         time_cost_per_sec=cfg.vehicle_time_cost_per_sec,
+        fleet=fleet,
     )
 
     # Spatial enrichment (coords, weights, delivery area)

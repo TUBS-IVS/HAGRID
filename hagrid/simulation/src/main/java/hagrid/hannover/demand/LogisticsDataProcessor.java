@@ -127,7 +127,7 @@ public class LogisticsDataProcessor implements Runnable {
      * @return A map of Hub objects.
      * @throws Exception If an error occurs while reading the file.
      */
-    private Map<Id<Hub>, Hub> readDataFromFile(String filename, DataType dataType) throws Exception {
+    Map<Id<Hub>, Hub> readDataFromFile(String filename, DataType dataType) throws Exception {
         Map<Id<Hub>, Hub> hubList = new HashMap<>();
         LOGGER.info("Reading data from file: {}", filename);
 
@@ -148,6 +148,11 @@ public class LogisticsDataProcessor implements Runnable {
 
         LOGGER.info("Read {} entries from file: {}", hubList.size(), filename);
         return hubList;
+    }
+
+    private Id<Link> roadAccess(Coord point) {
+        Network roads = HAGRIDUtils.getScenarioElementAs("carFilteredNetwork", scenario);
+        return NetworkUtils.getNearestLinkExactly(roads, point).getId();
     }
 
     /**
@@ -180,7 +185,7 @@ public class LogisticsDataProcessor implements Runnable {
 
                 hubCoord = GeoUtils.transformIfNeeded(new Coord(x, y));
 
-                linkId = NetworkUtils.getNearestLinkExactly(scenario.getNetwork(), hubCoord).getId();
+                linkId = roadAccess(hubCoord);
                 hub = new Hub(id, company, hubCoord);
                 hub.setType(dataSplit[4]);
                 hub.setLink(linkId);
@@ -205,7 +210,7 @@ public class LogisticsDataProcessor implements Runnable {
                 company = fileName.substring(0, fileName.indexOf('_')).toLowerCase();
 
                 hubCoord = GeoUtils.transformIfNeeded(new Coord(x, y));
-                linkId = NetworkUtils.getNearestLinkExactly(scenario.getNetwork(), hubCoord).getId();
+                linkId = roadAccess(hubCoord);
                 hub = new Hub(id, company, hubCoord);
                 hub.setLink(linkId);
                 break;
@@ -219,7 +224,7 @@ public class LogisticsDataProcessor implements Runnable {
                     company = "dhl";
 
                     hubCoord = GeoUtils.transformIfNeeded(new Coord(x, y));
-                    linkId = NetworkUtils.getNearestLinkExactly(scenario.getNetwork(), hubCoord).getId();
+                    linkId = roadAccess(hubCoord);
                     hub = new Hub(id, company, hubCoord);
                     hub.setLink(linkId);
                     hub.setAddress(dataSplit[3] + dataSplit[4]);
@@ -297,7 +302,7 @@ public class LogisticsDataProcessor implements Runnable {
     /**
      * Enum representing the types of data that can be processed.
      */
-    private enum DataType {
+    enum DataType {
         HUB,
         SHIPPING_POINT,
         PARCEL_LOCKER

@@ -2,7 +2,7 @@ package hagrid.core;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 
-/** One cargo cycle. Monetary inputs are in euros, times in seconds unless noted. */
+/** Operating profile of a last-mile vehicle. Monetary inputs are in euros, times in seconds unless noted. */
 public record BikeProfile(
     int parcels,
     double payloadKg,

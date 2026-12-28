@@ -106,8 +106,8 @@ public final class PipelineExecutor {
 		timed(timing, "Demand Processing",       this::runDemandProcessing);
 		timed(timing, "Delivery Generation",     this::runDeliveryGeneration);
 		var hubs = injector.getInstance(MicroHubPlanning.class);
-		if (injector.getInstance(hagrid.core.HagridConfig.class).cargoBike().enabled()) {
-			timed(timing, "Bike allocation and planning", () -> hubs.prepare(applyServiceSimplifier, runRouting));
+		if (injector.getInstance(hagrid.core.HagridConfig.class).trackParcels()) {
+			timed(timing, "Parcel allocation and hub planning", () -> hubs.prepare(applyServiceSimplifier, runRouting));
 		}
 		timed(timing, "Carrier Generation",      this::runCarrierGeneration);
 		timed(timing, "Supply Generation",       this::runSupplyGeneration);

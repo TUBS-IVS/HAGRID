@@ -113,7 +113,8 @@ public class HAGRIDRouterUtils {
     public static VehicleRoutingAlgorithm configureAlgorithm(VehicleRoutingProblem vrp, int serviceCount,
             int jspritIterations, Network network, double uTurnPenaltyCost, Long seed, Carrier carrier) {
         StateManager stateManager = new StateManager(vrp);
-        ConstraintManager constraintManager = createConstraints(vrp, stateManager, MAXROUTEDURATION);
+        var duration = TourDuration.forCarrier(carrier);
+        ConstraintManager constraintManager = createConstraints(vrp, stateManager, duration);
         addRangeLimit(carrier, vrp, stateManager, constraintManager);
 
         // Soft U-turn penalty: discourages reverse-link maneuvers in route solutions
@@ -179,6 +180,7 @@ public class HAGRIDRouterUtils {
             builder.setRandom(new Random(seed));
         }
 
+        duration.configure(builder, vrp);
         VehicleRoutingAlgorithm algorithm = builder.buildAlgorithm();
 
         int iterations = Math.max(1, jspritIterations);
@@ -187,7 +189,7 @@ public class HAGRIDRouterUtils {
         algorithm.setMaxIterations(iterations);
         algorithm.addTerminationCriterion(new IterationWithoutImprovementTermination(termination));
         algorithm.getAlgorithmListeners().addListener(new StopWatch(), VehicleRoutingAlgorithmListeners.Priority.HIGH);
-        algorithm.addListener(new DepartureTimeReScheduler(MAXROUTEDURATION));
+        algorithm.addListener(new DepartureTimeReScheduler(duration));
   
 
         return algorithm;
@@ -216,17 +218,25 @@ public class HAGRIDRouterUtils {
     /** Register HAGRID rules only. Jsprit.Builder adds the standard constraints and state updaters. */
     public static ConstraintManager createConstraints(
             VehicleRoutingProblem vrp, StateManager stateManager, int maxRouteDurationSeconds) {
+        return createConstraints(vrp, stateManager, new TourDuration(maxRouteDurationSeconds));
+    }
+
+    public static ConstraintManager createConstraints(
+            VehicleRoutingProblem vrp, StateManager stateManager, TourDuration duration) {
         ConstraintManager constraintManager = new ConstraintManager(vrp, stateManager);
         stateManager.addStateUpdater(new RouteRealStartTimeMemorizer(stateManager, vrp.getTransportCosts()));
         stateManager.addStateUpdater(new OpenRouteStateVerifier());
         stateManager.addStateUpdater(new UpdateDepartureTimeAndPracticalTimeWindows(stateManager,
-                vrp.getTransportCosts(), maxRouteDurationSeconds));
+                vrp.getTransportCosts(), duration));
 
+        var limit = new MaxRouteDurationConstraint(duration, stateManager, vrp.getTransportCosts());
+        constraintManager.addConstraint(limit, Priority.CRITICAL);
+        if (duration.flexible()) {
+            constraintManager.addConstraint(
+                    (com.graphhopper.jsprit.core.problem.constraint.SoftActivityConstraint) limit::marginalCost);
+        }
         constraintManager.addConstraint(
-                new MaxRouteDurationConstraint(maxRouteDurationSeconds, stateManager, vrp.getTransportCosts()),
-                Priority.CRITICAL);
-        constraintManager.addConstraint(
-                new TimeWindowConstraintWithDriverTime(stateManager, vrp.getTransportCosts(), maxRouteDurationSeconds),
+                new TimeWindowConstraintWithDriverTime(stateManager, vrp.getTransportCosts(), duration),
                 Priority.CRITICAL);
         constraintManager.addConstraint(new ServiceDeliveriesFirstConstraint(),
                 ConstraintManager.Priority.CRITICAL);

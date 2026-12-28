@@ -17,6 +17,8 @@ public class Delivery {
 
   private final HashMap<String, Integer> supplyDistribution;
   private String id;
+  private String originalStopId;
+  private String customerLinkId;
   private Coord coordinate;
   private String provider;
   private int amount;

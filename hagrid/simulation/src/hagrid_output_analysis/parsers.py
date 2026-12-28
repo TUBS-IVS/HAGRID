@@ -380,12 +380,17 @@ def parse_carriers_from_xml(
             bike = mode == "cargobike" or "ct_cep_50_bike" in types.values()
             stage = "supply" if not bike and "supply" in carrier_id else "delivery"
         if fleet is not None:
+            charges = json.loads(attrs["overtimeByVehicle"]) if "overtimeByVehicle" in attrs else {}
             for plan_xml in carrier_xml.findall(".//m:plan[@selected='true']", ns):
                 for index, tour in enumerate(plan_xml.findall(".//m:tour", ns), 1):
                     vehicle_id = tour.get("vehicleId", "")
                     # MATSim numbers drivers in plan order, independently of tour IDs.
                     event_id = f"freight_{carrier_id}_veh_{vehicle_id}_{index}"
-                    fleet[event_id] = PlannedVehicle(types.get(vehicle_id, ""), stage, mode)
+                    if "hagridOvertime" in attrs and event_id not in charges:
+                        raise ValueError(f"{event_id}: missing overtime charge in scored carrier XML")
+                    fleet[event_id] = PlannedVehicle(
+                        types.get(vehicle_id, ""), stage, mode, charges.get(event_id)
+                    )
         if stage != "delivery":
             continue
 

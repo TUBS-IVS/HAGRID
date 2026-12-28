@@ -12,7 +12,7 @@ Der Anwender bearbeitet eine einzige JSON-Datei. Sie legt fest, wo umgeschlagen 
 
 ## Bedienung im ersten Ausbau
 
-1. Unter `run.activeVariants` die gewünschten Varianten wählen. Im Beispiel ist nur `kombiniert` ausgewählt. Für den vollständigen Vergleich genügt `["basis", "white_label", "lastenrad", "kombiniert"]`.
+1. Unter `run.activeVariants` die gewünschten Varianten wählen. Im Beispiel ist nur `combined` ausgewählt. Für den vollständigen Vergleich genügt `["baseline", "white_label", "cargo_bike", "combined"]`.
 2. Unter `whiteLabel` die kooperierenden Dienste auswählen. Ein optionaler zentraler Umschlaghub und ein Preis je Paket sind unabhängig einstellbar. Der Schalter in jeder Variante entscheidet, ob die Bündelung gilt.
 3. Unter `sites` einen oder mehrere Mikrohubs mit Koordinaten, Anschlüssen, Öffnungszeiten, Kapazität, Dauer und Kosten des Umschlags eintragen.
 4. Unter `chains` je Transportkette die zugelassenen Pakete, die feste Quelle und Fahrzeuge pro Betreiber sowie die Reihenfolge der Fahrten festlegen. Zur Aktivierung genügt die Kennung der Kette in `activeChains`. Eine leere Liste lässt die normale Van-Zustellung aktiv.
@@ -30,7 +30,7 @@ Die Prüfung zeigt vor dem Routing je Variante die verwendeten Anbieter, Quellen
 | Fragestellung | Änderung in der Datei |
 |---|---|
 | Gleiche Zuteilung mit und ohne White Label vergleichen | In zwei Varianten dieselbe Kette aktivieren und jeweils `whiteLabel` auf `true` oder `false` setzen. |
-| Lastenräder nur für Hermes, DHL weiter im Verbund | `chains.rad_mitte.eligibility.providers` auf `["hermes"]` setzen. Die White-Label-Gruppe bleibt gleich. |
+| Lastenräder nur für Hermes, DHL weiter im Verbund | `chains.bike_mitte.eligibility.providers` auf `["hermes"]` setzen. Die White-Label-Gruppe bleibt gleich. |
 | Nur in Hannover und Laatzen per Rad zustellen | `eligibility.municipalities` auf `["Hannover", "Laatzen"]` setzen. Zusätzlich gilt die tatsächliche Reichweite im Radnetz. |
 | Anderen Standort testen | Den Eintrag unter `sites` ändern. Für einen direkten Vergleich beide Standorte und zwei Ketten unter verschiedenen IDs in derselben Datei führen. |
 | Noch einen Mikrohub gleichzeitig nutzen | Weiteren Standort und Kette mit eigener Quelle, Flotte und Priorität definieren. Beide Ketten in derselben Variante aktivieren. |
@@ -51,7 +51,7 @@ Eine Datei enthält alle **Versuchsentscheidungen**. Straßennetz, Radnetz, best
 | `byOperator` | Je ausführendem Betreiber die feste Herkunft und verfügbaren Fahrzeuge | Bei Bündelung gilt die Quelle des gemeinsamen Betreibers |
 | `stages` | Die eigentlichen Transportvorgänge mit Modus und Zeitgrenzen | `feeder/car` und `delivery/cargobike` |
 
-Kennungen wie `kombiniert` oder `rad_mitte` sind frei wählbare Namen. Es gibt keine Sonderlogik für diese Namen. Die Bündelung bestimmt **wer** fährt. Eine Zielregel bestimmt **wohin** das Paket gehen soll. Die Transportkette bestimmt **über welche Standorte und mit welchen Verkehrsmitteln** es dorthin gelangt. Gerade deshalb lässt sich etwa eine Packstation später aus einer Van- oder einer Radtour beliefern.
+Kennungen wie `combined` oder `bike_mitte` sind frei wählbare Namen. Es gibt keine Sonderlogik für diese Namen. Die Bündelung bestimmt **wer** fährt. Eine Zielregel bestimmt **wohin** das Paket gehen soll. Die Transportkette bestimmt **über welche Standorte und mit welchen Verkehrsmitteln** es dorthin gelangt. Gerade deshalb lässt sich etwa eine Packstation später aus einer Van- oder einer Radtour beliefern.
 
 HAGRID wendet die Regeln an. jsprit 1.8 plant je Betreiber, Ausgangspunkt, Stufe und Netzmodus getrennte Touren. MATSim 2025.0 simuliert die gemeinsam genutzten Straßen und die Radwege in einer QSim und prüft die tatsächlichen Übergaben. Die Umsetzung nutzt Java 21, das bestehende MATSim-Freight-Modul, Jackson wie in `CarrierServiceMerger`, Maven, JUnit 5 und AssertJ sowie die vorhandene Python-Auswertung. Die heutige [White-Label-Anleitung](../../../runs/hannover/white-label.md) bleibt für den bisherigen Startweg gültig.
 
@@ -69,10 +69,10 @@ Die erste Ausbaustufe vergleicht **vorgegebene** Varianten. Standortsuche, optim
 
 | Variante | Ausführender Betreiber | Zustellung |
 |---|---|---|
-| A · `basis` | Ursprünglicher Paketdienst | Van |
+| A · `baseline` | Ursprünglicher Paketdienst | Van |
 | B · `white_label` | Ausgewählte Dienste gemeinsam als `wl` | Van |
-| C · `lastenrad` | Ursprünglicher Paketdienst | Rad ab Mikrohub, übrige Pakete per Van |
-| D · `kombiniert` | `wl` und unabhängige Paketdienste | Rad oder Van nach den jeweils freigegebenen Regeln |
+| C · `cargo_bike` | Ursprünglicher Paketdienst | Rad ab Mikrohub, übrige Pakete per Van |
+| D · `combined` | `wl` und unabhängige Paketdienste | Rad oder Van nach den jeweils freigegebenen Regeln |
 
 A gegen C und B gegen D zeigen jeweils die Wirkung der Mikrohub-Zustellung. A gegen B und C gegen D zeigen die Wirkung der Bündelung. Für die Kombination zusätzlich die Wechselwirkung `(D − B) − (C − A)` je Kennzahl berichten. Hub, Kostensatz und alle übrigen Parameter der jeweils verglichenen Versuchspaare festhalten.
 
@@ -80,17 +80,17 @@ A gegen C und B gegen D zeigen jeweils die Wirkung der Mikrohub-Zustellung. A ge
 
 ```json
 {
-  "basis":       { "whiteLabel": false, "activeChains": [] },
+  "baseline":    { "whiteLabel": false, "activeChains": [] },
   "white_label": { "whiteLabel": true,  "activeChains": [] },
-  "lastenrad":   { "whiteLabel": false, "activeChains": ["rad_mitte"] },
-  "kombiniert":  { "whiteLabel": true,  "activeChains": ["rad_mitte"] }
+  "cargo_bike":  { "whiteLabel": false, "activeChains": ["bike_mitte"] },
+  "combined":    { "whiteLabel": true,  "activeChains": ["bike_mitte"] }
 }
 ```
 
 Der Ausschnitt zeigt nur das Objekt `variants`. Der Name links identifiziert den Versuch. Der Inhalt rechts bestimmt das Verhalten. Die Auswahl erfolgt ausschließlich über `run.activeVariants`. Im Beispiel sind je acht jsprit-Iterationen in der Planung und eine in der MATSim-Neuplanung für einen kurzen Funktionstest angesetzt. Die Werte sind keine Empfehlung für wissenschaftliche Vergleichsläufe.
 
-- **Gebiet und Identität.** `region_hannover` steht für die 21 Gemeinden der Region Hannover, `stadt_hannover` für die Stadt. Das Gebiet bestimmt die Nachfrage. Die Kette im Beispiel ist auf Kunden in der Stadt Hannover begrenzt. Außerhalb fahren reguläre Vans. Die Freigabe für eine Gemeinde ersetzt keine Erreichbarkeitsprüfung. Als Laufkennung dienen bestehendes Basiskonzept, Datum und Varianten-ID als Tag. Keine Zufallsziehung darf bei gesetztem Vergleichs-Seed vom Tag abhängen.
-- **Betreiber.** Zuerst anhand des ursprünglichen Anbieters prüfen, ob eine Sendung für die Kette infrage kommt. Danach den ausführenden Betreiber der Variante bestimmen. In der Variante `lastenrad` fahren DHL und Hermes mit je einem Rad ab demselben Mikrohub. DHL speist diesen aus Anderten, Hermes aus Langenhagen. In `kombiniert` übernimmt `wl` beide Mengen mit zusammen zwei Rädern und Quelle Anderten. Die inaktiven Einträge aus `byOperator` belegen keine Fahrzeuge. Amazon gehört im Beispiel zu `wl`, bleibt aber von der Radregel ausgeschlossen. UPS bleibt unabhängig.
+- **Gebiet und Identität.** `hannover_region` steht für die 21 Gemeinden der Region Hannover, `hannover_city` für die Stadt. Das Gebiet bestimmt die Nachfrage. Die Kette im Beispiel ist auf Kunden in der Stadt Hannover begrenzt. Außerhalb fahren reguläre Vans. Die Freigabe für eine Gemeinde ersetzt keine Erreichbarkeitsprüfung. Als Laufkennung dienen bestehendes Basiskonzept, Datum und Varianten-ID als Tag. Keine Zufallsziehung darf bei gesetztem Vergleichs-Seed vom Tag abhängen.
+- **Betreiber.** Zuerst anhand des ursprünglichen Anbieters prüfen, ob eine Sendung für die Kette infrage kommt. Danach den ausführenden Betreiber der Variante bestimmen. In der Variante `cargo_bike` fahren DHL und Hermes mit je einem Rad ab demselben Mikrohub. DHL speist diesen aus Anderten, Hermes aus Langenhagen. In `combined` übernimmt `wl` beide Mengen mit zusammen zwei Rädern und Quelle Anderten. Die inaktiven Einträge aus `byOperator` belegen keine Fahrzeuge. Amazon gehört im Beispiel zu `wl`, bleibt aber von der Radregel ausgeschlossen. UPS bleibt unabhängig.
 - **Standort.** `sites.mh_mitte` beschreibt einen physischen Ort. Seine 60 Tagesplätze gelten gemeinsam für alle aktiven Betreiber. Pro Modus enthält `access` entweder eine explizite `linkId` oder eine maximale Suchdistanz `maxSnapDistanceM`. Im Beispiel sind es 100 m zum Straßen- und 50 m zum Radanschluss. Für die Suche getrennt nach Modus zulässige gerichtete Links verwenden, Hin- und Rückweg prüfen und die Wahl protokollieren. Kein gültiger Anschluss innerhalb der Grenze bedeutet Eingabefehler.
 - **Zuteilung.** Alle Bedingungen in `eligibility` gelten gemeinsam. Innerhalb einer Liste reicht ein Treffer. `providers` bezieht sich auf den ursprünglichen Anbieter. `stopTypes` bezieht sich auf das Zustellziel aus der Nachfrage. Die Kette erlaubt zu Hause zugestellte B2B- und B2C-Pakete bis 10 kg. Die Einweggrenze beträgt 3.000 m im Radnetz, die gesamte Radtour höchstens 16.000 m. Eine Paketmenge darf höchstens einer Kette zugeordnet werden. Für Konflikte gilt die Reihenfolge aus Aufgabe 4.
 - **Quelle, Flotte und Zeit.** `byOperator[operator].sourceId` verweist auf ein freigegebenes Depot oder den gemeinsamen Umschlaghub. Die Quelle ist unabhängig vom optionalen ersten White-Label-Umschlag. Bei einer Quelle außerhalb des gewählten zentralen Hubs muss die bestehende Versorgung des Depots zeitlich davor liegen. Die erste Stufe beginnt dort. Jede weitere Stufe startet am Zielort ihrer Vorgängerin. Die Übergabe wechselt bei Bedarf den Netzanschluss am selben Standort. `vehicleCounts` referenziert die Stufen über ihre IDs. Die Zahlen begrenzen die verfügbaren Fahrzeuge. Leere Touren entfallen. `vehicleSize` bestimmt den Fahrzeugtyp und seine Kapazität. Pro Hub und Betreiber ist in Version 1 genau eine Quelle und eine Welle vorgesehen. Mehrere gleichzeitig aktive Definitionen für dasselbe Paar sind unzulässig.
@@ -149,7 +149,7 @@ Für die erste Version empfehle ich eine feste Freigabezeit je Hub und Betreiber
 
 **Datenlage.** Das für die White-Label-Prüfung verwendete `recovered-basecase-network.xml.gz` enthält genau 544.514 Links mit ausschließlich `car`. In der dort eingesetzten `HAGRID_vehicleTypes2.0.xml` fehlt `ct_cep_bike`. Im archivierten Original sind 23 Pakete, 4,167 m/s, Modus `cargobike` und Skill `conventional` hinterlegt. Das sind Bestandswerte, keine kalibrierten Annahmen für künftige Räder. Das kleine bisherige QSim-Testnetz ist künstlich. Für den Hannover-Nachweis sind ein belastbares gerichtetes Radnetz, geprüfte Mikrohubstandorte und die freigegebenen Fahrzeugdaten erforderlich. Als Erstes die in `HannoverPaths` vorgesehene Datei `cargobike_network_zones_MH_V3_clean.xml.gz` auf Herkunft, Stand, Modi, Geschwindigkeiten, Zufahrten und räumliche Abdeckung prüfen. Kein Umbenennen von Autolinks als Ersatz.
 
-**Stadt und Region getrennt vergleichen.** Der bisherige Runner nutzt `Hannover` und damit die Stadt. Für `region_hannover` die expliziten 21 Gemeinden aus `Region` verwenden. Der Sonderwert `ALL` umgeht in `RegionFilter` die Geometrie- und PLZ-Prüfung. Bei der Netzreduktion zuerst das vollständige Netz als Referenz behalten. Ein untersuchter regionaler Zuschnitt mit 10 km Puffer umfasste 137.289 Straßenlinks und enthielt die vier regionalen Zufahrten und alle bisher geprüften Zubringerwege. Das belegt keine Gleichwertigkeit für neue Standorte oder dynamische Umleitungen. Vor einem Vergleich die Netze für die Vereinigung aller ausgewählten Standorte, Quellen und Relationen aufbereiten und für alle Varianten mit demselben Modus identisch halten.
+**Stadt und Region getrennt vergleichen.** Der bisherige Runner nutzt `Hannover` und damit die Stadt. Für `hannover_region` die expliziten 21 Gemeinden aus `Region` verwenden. Der Sonderwert `ALL` umgeht in `RegionFilter` die Geometrie- und PLZ-Prüfung. Bei der Netzreduktion zuerst das vollständige Netz als Referenz behalten. Ein untersuchter regionaler Zuschnitt mit 10 km Puffer umfasste 137.289 Straßenlinks und enthielt die vier regionalen Zufahrten und alle bisher geprüften Zubringerwege. Das belegt keine Gleichwertigkeit für neue Standorte oder dynamische Umleitungen. Vor einem Vergleich die Netze für die Vereinigung aller ausgewählten Standorte, Quellen und Relationen aufbereiten und für alle Varianten mit demselben Modus identisch halten.
 
 ## Umsetzung in acht überprüfbaren Änderungen
 
@@ -267,7 +267,7 @@ Neu in `hannover/pipeline/` sind `ScenarioFile.java` und `ScenarioFileLoader.jav
 Zu ändern sind `hannover/HAGRID2MATSimPipelineRunner.java`, `hannover/pipeline/ScenarioConfig.java`, `ScenarioRunner.java`, `hannover/util/SimulationBatGenerator.java`, `core/HagridConfig.java`, `core/util/Delivery.java`, `WeightGenerator.java` und in `hannover/demand/` die Klassen `LogisticsDataProcessor.java`, `ParcelCounts.java`, `DemandProcessor.java`, `DeliveryGenerator.java` und `CarrierGenerator.java`. Den Einstieg in `runs/hannover/run_stepA_v2dev.bat` ab Repository-Wurzel um die Argumentübergabe erweitern. Tests in `hannover/pipeline/ScenarioFileLoaderTest.java` (neu), `ScenarioConfigTest.java` und `hannover/demand/WhiteLabelDemandTest.java`.
 
 - [ ] **Vier Varianten aus einer Datei testen.** `resolvesSameChainForSingleAndPooledOperators()` prüft die vier Varianten aus dem Beispiel. A und B haben keine Radflotte. C ergibt die Quellen Anderten und Langenhagen und je ein Rad. D ergibt einmal Anderten und zwei Räder. `unusedBikeDataIsNotRequiredForBasecase()` startet A ohne Radnetz. `unknownTypeNeverStartsBasecase()` und `unknownVariantNeverStartsSweep()` prüfen den Abbruch ohne veröffentlichte Dateien.
-- [ ] **Laden und prüfen.** `ScenarioFileLoader.read(Path file)` liefert ein `ScenarioFile`. Jackson mit strikter Prüfung doppelter Schlüssel, unbekannter Felder, Datentypen und überzähliger Eingaben verwenden. Nur `schemaVersion=1` akzeptieren. Varianten-, Standort-, Ketten- und Stufen-IDs sind stabile Schlüssel. Listen der aktiven Varianten und Stufen dürfen keine Duplikate enthalten. Zeiten in `HH:mm` prüfen, Mengen und Kosten auf zulässige Werte prüfen. Ein Fehler benennt z. B. `chains.rad_mitte.stages[0].toSite` und die unbekannte ID.
+- [ ] **Laden und prüfen.** `ScenarioFileLoader.read(Path file)` liefert ein `ScenarioFile`. Jackson mit strikter Prüfung doppelter Schlüssel, unbekannter Felder, Datentypen und überzähliger Eingaben verwenden. Nur `schemaVersion=1` akzeptieren. Varianten-, Standort-, Ketten- und Stufen-IDs sind stabile Schlüssel. Listen der aktiven Varianten und Stufen dürfen keine Duplikate enthalten. Zeiten in `HH:mm` prüfen, Mengen und Kosten auf zulässige Werte prüfen. Ein Fehler benennt z. B. `chains.bike_mitte.stages[0].toSite` und die unbekannte ID.
 - [ ] **Varianten auflösen.** `ScenarioFileLoader.resolve(ScenarioFile file)` liefert ein `ResolvedExperiment` (Record in `ScenarioFileLoader`) mit den ausgewählten `ScenarioConfig`-Instanzen in der angegebenen Reihenfolge und den gemeinsamen `SimulationBatGenerator.SimulationSettings`. Den vorhandenen `ScenarioConfig.Builder` mit `cargoBike(CargoBikeConfig)` und `comparisonSeed(long)` ergänzen. Das bisherige Basiskonzept wird einmalig aus der Variante abgeleitet. Intern die bestehende White-Label-Konfiguration wiederverwenden. Bei deaktivierter Bündelung sind Hub und Gebühr der Gruppe wirkungslos. Keine neue Enumeration für jede Kombination anlegen.
 - [ ] **Quellen und Transportstufen prüfen.** Alle Referenzen innerhalb der Datei auflösen. Für aktive Kombinationen außerdem Stammdaten, Gebiet, Fahrzeuge und Netze prüfen. Eine gültige Kette in Version 1 hat einen Straßenzubringer zum Mikrohub und anschließend genau eine Radzustellung ab diesem Standort. Unbekannte Betreiber, widersprüchliche Quellen, fehlende Fahrzeuge, unerreichbare Anschlüsse, ungültige Zeitsprünge oder Zyklen verhindern den Start. Für die Zeitprüfung muss bereits `unloadBy + handlingSeconds ≤ releaseAt` gelten. Für A und B keine Radressourcen einlesen.
 - [ ] **Ein Startweg für beide Stufen.** `--scenario <Pfad>` übergibt die aufgelösten Varianten an `HAGRID.run(...)` und die Simulationswerte an `SimulationBatGenerator.generate(...)`. Die Einstellungen der Datei gelten durchgängig für Step A und Step B. Den Dateipfad vor einem eventuellen Verzeichniswechsel im Startskript auflösen. Für konfigurierbare Werte ohne explizite Angabe die dokumentierten Standardwerte zusammen mit der aufgelösten Variante speichern. Keine versteckten Überschreibungen durch das bisherige Java-Beispiel. Der bestehende Aufruf ohne Szenarioargument bleibt erhalten. `--validate-only` benötigt eine Datei, führt die Prüfungen aus und beendet den Prozess vor der Planung. Pfade mit Leerzeichen und den Fall einer fehlenden Datei testen.
@@ -335,7 +335,7 @@ Ein bestehendes Feld wie `stop_type=locker` beschreibt bereits einen vorgegebene
 ```json
 {
   "sites": {
-    "ps_nord": {
+    "locker_north": {
       "type": "parcelLocker",
       "location": { "crs": "EPSG:25832", "x": 550250, "y": 5800800 },
       "access": { "car": { "maxSnapDistanceM": 100 }, "cargobike": { "maxSnapDistanceM": 30 } },
@@ -343,11 +343,11 @@ Ein bestehendes Feld wie `stop_type=locker` beschreibt bereits einen vorgegebene
     }
   },
   "destinationRules": {
-    "abholung_nord": {
+    "pickup_north": {
       "providers": ["dhl", "hermes"],
       "segments": ["B2C"],
       "eligibleStopTypes": ["home"],
-      "targetSite": "ps_nord",
+      "targetSite": "locker_north",
       "maxWalkingDistanceM": 600,
       "onFull": "originalDestination"
     }
@@ -369,10 +369,10 @@ Ein Standort kann mehrere Funktionen übernehmen. Liegen Entladestelle und Mikro
 
 ```json
 {
-  "id": "tram_frueh",
+  "id": "early_tram",
   "type": "scheduledTransport",
   "mode": "cargoTram",
-  "toSite": "umschlag_mitte",
+  "toSite": "transfer_mitte",
   "lineId": "testlinie",
   "departures": [
     { "tripId": "t1", "departAt": "07:10", "arriveAt": "07:35", "capacityParcels": 200 },

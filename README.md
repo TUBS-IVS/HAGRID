@@ -102,7 +102,7 @@ The tree shows tracked content only.
 
 - `hagrid/` is an umbrella folder: `hagrid/demand/` holds the Python demand model (`model/`) and the archived notebook chain, `hagrid/simulation/` is the only Maven module. Java sources are organised along the two root packages `hagrid.core` and `hagrid.hannover`; inputs live under `hagrid/simulation/input/` (git-ignored).
 - `analysis/` holds the Python analyses, split into `common` (cross-study, e.g. run monitoring) and `hannover`.
-- `runs/` holds the Windows launch scripts (`runs/hannover/`); every script changes into the right directory itself.
+- `runs/` holds the Windows launch scripts. Configure Hannover scenarios in [logistics-concepts.json](runs/hannover/logistics-concepts.json). The [scenario guide](runs/hannover/logistics-concepts.md) covers White Label, microhubs, cargo bikes, delivery attempts and tour duration.
 - `external/` bundles third-party code: the `matsim-libs` fork as a submodule, and the `freight` POM shim.
 - `tools/` holds helper scripts for setup, migration and static checks that are not study-specific runs.
 - `docs/` holds the living project documentation (methods log, Obsidian export; the backlog files are local working files and not versioned) and the Superpowers specs and plans; `docs/legacy/hagrid/` keeps the pre-restructure module documentation unchanged, for reference only.
@@ -417,7 +417,7 @@ From the repository root:
 
 ```bat
 runs\hannover\run_demand_year.bat demand-2025
-runs\hannover\run_demand_decade.bat trend trend-innen trend-suburban saettigung saettigung-innen saettigung-suburban boom boom-innen boom-suburban
+runs\hannover\run_demand_decade.bat trend trend-infill trend-suburban saturation saturation-infill saturation-suburban boom boom-infill boom-suburban
 ```
 
 The year run simulates 2025 with its annual dashboard and copies the MATSim demand to

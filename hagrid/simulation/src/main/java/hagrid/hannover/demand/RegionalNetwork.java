@@ -64,6 +64,13 @@ final class RegionalNetwork {
   static Settings settings(Path file) throws IOException {
     var root = JSON.readTree(file.toFile());
     hagrid.hannover.pipeline.ScenarioFileLoader.routing(root.get("routing"));
+    if (root.has("run")) {
+      // The scenario loader validates all modal settings. Road reduction uses only these five.
+      var document = hagrid.hannover.pipeline.ScenarioFileLoader.read(file).document();
+      var n = document.network();
+      return new Settings(n.reductionEnabled(), n.roadBufferKm(), n.bikeBufferKm(),
+          n.preserveSupplyConnections(), n.reuseReducedNetwork());
+    }
     var network = root.path("network");
     if (!root.path("schemaVersion").isInt() || root.path("schemaVersion").intValue() != 1
         || !network.isObject() || network.size() != 5) {

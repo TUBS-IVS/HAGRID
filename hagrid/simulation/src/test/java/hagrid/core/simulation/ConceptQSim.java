@@ -3,12 +3,16 @@ package hagrid.core.simulation;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import hagrid.core.HagridConfig;
+import hagrid.core.Overtime;
 import hagrid.core.routing.ModeNetworks;
 import hagrid.core.routing.RoutingSolutions;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.matsim.api.core.v01.Id;
 import org.matsim.api.core.v01.events.handler.PersonStuckEventHandler;
 import org.matsim.api.core.v01.network.Network;
 import org.matsim.core.config.ConfigUtils;
@@ -25,6 +29,8 @@ import org.matsim.freight.carriers.CarriersUtils;
 import org.matsim.freight.carriers.controller.CarrierModule;
 import org.matsim.freight.carriers.events.eventhandler.CarrierServiceEndEventHandler;
 import org.matsim.freight.carriers.events.eventhandler.CarrierTourEndEventHandler;
+import org.matsim.freight.carriers.events.eventhandler.CarrierTourStartEventHandler;
+import org.matsim.vehicles.Vehicle;
 
 /** Exercise the Step A XML boundary, actual QSim vehicle movements and handoffs. */
 public final class ConceptQSim {
@@ -66,6 +72,14 @@ public final class ConceptQSim {
       stage.getCarriers().values().forEach(loaded::addCarrier);
     }
     HAGRIDScenarioBuilder.attachRoutingNetworks(scenario, bikes);
+    var allocation = settings.io().summaryDir().resolve("microhub-allocation.json");
+    if (Files.isRegularFile(allocation)) {
+      try {
+        scenario.addScenarioElement("parcelLedger", new ParcelLedger(scenario, allocation, settings.recovery()));
+      } catch (java.io.IOException e) {
+        throw new java.io.UncheckedIOException(e);
+      }
+    }
     var controler = new Controler(scenario);
     controler.addOverridingModule(new CarrierModule());
     controler.addOverridingModule(
@@ -78,6 +92,20 @@ public final class ConceptQSim {
         .getEvents()
         .addHandler((CarrierServiceEndEventHandler) event -> services.incrementAndGet());
     controler.getEvents().addHandler((CarrierTourEndEventHandler) event -> tours.incrementAndGet());
+    var starts = new HashMap<Id<Vehicle>, Double>();
+    var observed = new HashMap<String, Map<String, Double>>();
+    if (settings.overtime() != null) {
+      controler.getEvents().addHandler(
+          (CarrierTourStartEventHandler)
+              event -> starts.put(event.getVehicleId(), event.getTime()));
+      controler.getEvents().addHandler((CarrierTourEndEventHandler) event -> {
+        double seconds = event.getTime() - starts.remove(event.getVehicleId());
+        observed.computeIfAbsent(event.getCarrierId().toString(), key -> new HashMap<>())
+            .put(event.getVehicleId().toString(), seconds);
+      });
+      controler.addControlerListener(
+          (org.matsim.core.controler.listener.IterationStartsListener) event -> observed.clear());
+    }
     int expectedServices = 0;
     int expectedTours = 0;
     for (var carrier : loaded.getCarriers().values()) {
@@ -87,8 +115,38 @@ public final class ConceptQSim {
     }
     controler.run();
     assertThat(stuck.get()).isZero();
-    assertThat(services.get()).isEqualTo(expectedServices * 3);
+    if (settings.recovery() == null) assertThat(services.get()).isEqualTo(expectedServices * 3);
+    else assertThat(services.get()).isGreaterThanOrEqualTo(expectedServices * 3);
     assertThat(tours.get()).isEqualTo(expectedTours * 3);
+    if (settings.overtime() != null) {
+      int priced = 0;
+      for (var carrier : loaded.getCarriers().values()) {
+        var schedule = Overtime.forCarrier(carrier);
+        if (schedule.types().isEmpty()) continue;
+        priced++;
+        double seconds = 0;
+        var expected = new HashMap<String, Double>();
+        var durations = observed.get(carrier.getId().toString());
+        assertThat(durations).hasSize(carrier.getSelectedPlan().getScheduledTours().size());
+        for (var entry : durations.entrySet()) {
+          String id = entry.getKey();
+          String template = id.substring(("freight_" + carrier.getId() + "_veh_").length(),
+              id.lastIndexOf('_'));
+          var type = carrier.getCarrierCapabilities().getCarrierVehicles()
+              .get(Id.createVehicleId(template)).getType();
+          var rule = schedule.rule(type.getId().toString());
+          double duration = entry.getValue();
+          seconds += Math.max(0, duration - rule.regularSeconds());
+          expected.put(id, rule.premium(duration, type.getCostInformation().getCostsPerSecond()));
+        }
+        assertThat(carrier.getAttributes().getAttribute("overtimeSeconds")).isEqualTo(seconds);
+        assertThat(carrier.getAttributes().getAttribute("costOvertime"))
+            .isEqualTo(expected.values().stream().mapToDouble(Double::doubleValue).sum());
+        assertThat(carrier.getAttributes().getAttribute("overtimeByVehicle"))
+            .isEqualTo(Overtime.encodeCosts(expected));
+      }
+      assertThat(priced).isPositive();
+    }
     var networks = ModeNetworks.from(scenario);
     for (var carrier : loaded.getCarriers().values()) {
       networks.forMode(ModeNetworks.modeOf(carrier)).validate(carrier);

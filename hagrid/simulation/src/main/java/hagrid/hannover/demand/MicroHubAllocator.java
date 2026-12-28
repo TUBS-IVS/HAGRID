@@ -68,7 +68,7 @@ public final class MicroHubAllocator {
     }
   }
 
-  private record SearchKey(String hub, double speed) {}
+  private record SearchKey(String hub, String mode, double speed) {}
 
   private static final Comparator<Option> ORDER =
       Comparator.comparingInt((Option option) -> option.wave().rule().priority())
@@ -81,6 +81,19 @@ public final class MicroHubAllocator {
       CargoBikeConfig config,
       ModeRoutingContext bike,
       Map<String, Id<Link>> bikeHubLinks,
+      Function<MicroHubRule, Fleet> fleets,
+      double windowStart,
+      double windowEnd,
+      double serviceSeconds) {
+    return allocateByMode(deliveries, config, ignored -> bike, ignored -> bikeHubLinks,
+        fleets, windowStart, windowEnd, serviceSeconds);
+  }
+
+  static AllocationPlan allocateByMode(
+      Map<String, ArrayList<Delivery>> deliveries,
+      CargoBikeConfig config,
+      Function<String, ModeRoutingContext> networks,
+      Function<String, Map<String, Id<Link>>> hubLinks,
       Function<MicroHubRule, Fleet> fleets,
       double windowStart,
       double windowEnd,
@@ -105,7 +118,7 @@ public final class MicroHubAllocator {
       return new AllocationPlan(original, Map.of());
     }
 
-    var access = new BikeAccess(bike);
+    var access = new HashMap<String, BikeAccess>();
     var hubs = new HashMap<String, Integer>();
     var remaining = new HashMap<Group, Integer>();
     var loads = new HashMap<Group, Loads>();
@@ -114,6 +127,9 @@ public final class MicroHubAllocator {
     for (var rule : config.rules()) {
       String id = rule.hub().id();
       var group = new Group(rule.operator(), rule.sourceId(), id, rule.chainId());
+      var bike = networks.apply(rule.deliveryMode());
+      var bikeHubLinks = hubLinks.apply(rule.deliveryMode());
+      access.computeIfAbsent(rule.deliveryMode(), mode -> new BikeAccess(bike));
       var hub =
           bikeHubLinks.containsKey(id) ? bike.network().getLinks().get(bikeHubLinks.get(id)) : null;
       if (hub == null || !hub.getAllowedModes().contains(bike.mode())) {
@@ -127,7 +143,7 @@ public final class MicroHubAllocator {
       Fleet fleet = fleets.apply(rule);
       remaining.put(group, fleet.places(rule));
       if (rule.bikeProfile() != null) loads.put(group, new Loads(rule.bikeCount()));
-      var key = new SearchKey(id, fleet.bikeSpeedMps());
+      var key = new SearchKey(id, rule.deliveryMode(), fleet.bikeSpeedMps());
       var reach =
           searches.computeIfAbsent(
               key,
@@ -138,7 +154,7 @@ public final class MicroHubAllocator {
                         .mapToDouble(MicroHubRule::maxOneWayM)
                         .max()
                         .orElseThrow();
-                return new BikeAccess.Reach(hub, fleet.bikeSpeedMps(), limit);
+                return new BikeAccess.Reach(hub, fleet.bikeSpeedMps(), limit, rule.deliveryMode());
               });
       waves.add(new Wave(rule, group, fleet, reach));
     }
@@ -147,7 +163,7 @@ public final class MicroHubAllocator {
     var decisions = new HashMap<String, Decision>();
     for (var stops : original.values()) {
       for (var stop : stops) {
-        List<Link> nearest = null;
+        var byMode = new HashMap<String, List<Link>>();
         for (var wave : waves) {
           var rule = wave.rule();
           if (!eligible(stop, rule)) {
@@ -165,10 +181,9 @@ public final class MicroHubAllocator {
                       new Option(wave, null, Double.POSITIVE_INFINITY, Reason.PARCEL_WEIGHT)));
               continue;
             }
-            if (nearest == null) {
-              nearest = access.nearest(stop.getCoordinate());
-            }
             if (trip == null) {
+              var nearest = byMode.computeIfAbsent(rule.deliveryMode(),
+                  mode -> access.get(mode).nearest(stop.getCoordinate()));
               // A partial graph must not move remote customers to its boundary.
               trip = BikeAccess.distance(nearest.getFirst(), stop.getCoordinate()) <= rule.maxCustomerSnapM()
                   ? chooseDirection(wave, nearest, windowStart, windowEnd, serviceSeconds)

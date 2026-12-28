@@ -75,7 +75,7 @@ public class Router {
     private static final String CACHE_FILE_PREFIX = "carrier_";
     private static final String CACHE_FILE_SUFFIX = ".xml"; // plain xml (no gzip)
     // version removed from file name pattern per requirement; keep constant if needed for future invalidation
-    private static final String CACHE_VERSION = "v2";
+    private static final String CACHE_VERSION = "v3";
     // =================================================
 
     private static final boolean CACHE_IO_AVAILABLE = initCacheIoFlag();
@@ -695,6 +695,10 @@ public class Router {
             CarrierPlan restored = cached.getSelectedPlan();
             targetCarrier.addPlan(restored);
             targetCarrier.setSelectedPlan(restored);
+            HAGRIDRouterUtils.recordUTurnPenalty(targetCarrier, getUTurnPenaltyCost());
+            HAGRIDRouterUtils.recordUnassignedJobs(targetCarrier, List.of());
+            copyAttrIfExists(cached, targetCarrier, "cacheVersion");
+            copyAttrIfExists(cached, targetCarrier, "routingSettings");
             copyAttrIfExists(cached, targetCarrier, "jspritIterations");
             copyAttrIfExists(cached, targetCarrier, "jspritComputationTime");
             // compute and store deliveries
@@ -724,7 +728,7 @@ public class Router {
         }
         for (String name : List.of("routingNetworkId", "sourceId", "destinationHub", "waveId", "operator",
                 "maxTourM", "releaseAt", "unloadBy", "returnBy", "handlingSeconds", "supplyStage",
-                "payloadKg", "serviceSecondsPerStop", "serviceSecondsPerParcel")) {
+                hagrid.core.Overtime.ATTRIBUTE, "payloadKg", "serviceSecondsPerStop", "serviceSecondsPerParcel")) {
             Object value = carrier.getAttributes().getAttribute(name);
             if (value != null) settings.add(name).add(value.toString());
         }
@@ -746,7 +750,8 @@ public class Router {
                             .add(String.valueOf(cost.getCostsPerSecond()))
                             .add(String.valueOf(VehicleUtils.getCostsPerSecondInService(cost)))
                             .add(String.valueOf(VehicleUtils.getCostsPerSecondWaiting(cost)))
-                            .add(CarriersUtils.getSkills(type).toString());
+                            .add(new java.util.TreeSet<>(RoutingSolutions.normalizedSkills(
+                                    CarriersUtils.getSkills(type))).toString());
                 });
         try {
             var digest = MessageDigest.getInstance("SHA-256");
@@ -769,7 +774,8 @@ public class Router {
             if (file == null) return;
             Path tmp = file.resolveSibling(file.getFileName().toString() + ".tmp");
             long t0 = System.currentTimeMillis();
-            new CarrierPlanWriter(wrapper).write(tmp.toString()); // plain xml
+            // The normal HH:mm:ss export truncates fractional durations and departures.
+            new CarrierPlanWriter(wrapper).writeWithTimeInSeconds(tmp.toString());
             try {
                 Files.move(tmp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
             } catch (Exception e) {

@@ -40,7 +40,7 @@ import java.util.LinkedHashSet;
 /** Replays the initial and returned plans before comparing them on their actual departure times. */
 public class DepartureTimeReScheduler
     implements AlgorithmStartsListener, IterationStartsListener, AlgorithmEndsListener {
-  private final int maxRouteDuration;
+  private final TourDuration duration;
   private SolutionCostCalculator objective;
   private VehicleRoutingProblemSolution initial;
 
@@ -62,7 +62,11 @@ public class DepartureTimeReScheduler
   }
 
   public DepartureTimeReScheduler(int maxRouteDuration) {
-    this.maxRouteDuration = maxRouteDuration;
+    this(new TourDuration(maxRouteDuration));
+  }
+
+  public DepartureTimeReScheduler(TourDuration duration) {
+    this.duration = duration;
   }
 
   @Override
@@ -124,7 +128,7 @@ public class DepartureTimeReScheduler
       updateActivityTimes(route, problem.getTransportCosts(), problem.getActivityCosts());
       double end = route.getEnd().getArrTime();
       if (!Double.isFinite(end) || end > route.getVehicle().getLatestArrival()
-          || end - route.getDepartureTime() > maxRouteDuration) return;
+          || end - route.getDepartureTime() > duration.limit(route.getVehicle())) return;
       for (var stop : route.getActivities()) {
         if (!Double.isFinite(stop.getEndTime())
             || stop.getArrTime() > stop.getTheoreticalLatestOperationStartTime()) return;

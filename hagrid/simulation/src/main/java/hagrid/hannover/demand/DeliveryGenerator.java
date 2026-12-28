@@ -244,6 +244,7 @@ public class DeliveryGenerator implements Runnable {
     String type = Objects.toString(feature.getAttribute("stop_type"), "home").trim().toLowerCase(Locale.ROOT);
     return Delivery.builder()
         .id(id + "_" + operator + "_" + segment)
+        .originalStopId(id)
         .coordinate(new Coord(point.getX(), point.getY()))
         .provider(operator)
         .parcelType(segment)

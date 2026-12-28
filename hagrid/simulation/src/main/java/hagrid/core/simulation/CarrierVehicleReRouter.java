@@ -21,6 +21,7 @@ import hagrid.core.routing.HAGRIDRouterUtils;
 import hagrid.core.routing.ModeNetworks;
 import hagrid.core.routing.ModeRoutingContext;
 import hagrid.core.routing.RoutingSolutions;
+import hagrid.core.routing.TourDuration;
 import hagrid.core.routing.UTurnSoftConstraint;
 import hagrid.core.routing.ZoneBasedTransportCosts;
 import java.util.ArrayList;
@@ -152,7 +153,12 @@ public final class CarrierVehicleReRouter implements AutoCloseable {
   /** Constraints of the solve loop, built from THIS re-router's own penalty. */
   ConstraintManager constraintManagerFor(
       VehicleRoutingProblem vrp, StateManager stateManager, Network network) {
-    ConstraintManager cm = buildConstraintManager(vrp, stateManager, network, uTurnPenaltyCost);
+    return constraintManagerFor(vrp, stateManager, network, new TourDuration(MAXROUTEDURATION));
+  }
+
+  private ConstraintManager constraintManagerFor(VehicleRoutingProblem vrp, StateManager stateManager,
+      Network network, TourDuration duration) {
+    ConstraintManager cm = buildConstraintManager(vrp, stateManager, network, uTurnPenaltyCost, duration);
     constraintManagerObserver.accept(cm);
     return cm;
   }
@@ -166,8 +172,14 @@ public final class CarrierVehicleReRouter implements AutoCloseable {
       StateManager stateManager,
       Network network,
       double uTurnPenaltyCost) {
+    return buildConstraintManager(vrp, stateManager, network, uTurnPenaltyCost,
+        new TourDuration(MAXROUTEDURATION));
+  }
+
+  private static ConstraintManager buildConstraintManager(VehicleRoutingProblem vrp,
+      StateManager stateManager, Network network, double uTurnPenaltyCost, TourDuration duration) {
     ConstraintManager constraintManager =
-        HAGRIDRouterUtils.createConstraints(vrp, stateManager, MAXROUTEDURATION);
+        HAGRIDRouterUtils.createConstraints(vrp, stateManager, duration);
 
     if (network != null && uTurnPenaltyCost > 0.0) {
       constraintManager.addConstraint(new UTurnSoftConstraint(network, uTurnPenaltyCost));
@@ -278,11 +290,13 @@ public final class CarrierVehicleReRouter implements AutoCloseable {
 
         StateManager stateManager = new StateManager(vrp);
 
-        ConstraintManager constraintManager = constraintManagerFor(vrp, stateManager, vrpNetwork);
+        var duration = TourDuration.forCarrier(carrier);
+        ConstraintManager constraintManager = constraintManagerFor(vrp, stateManager, vrpNetwork, duration);
 
         HAGRIDRouterUtils.addRangeLimit(carrier, vrp, stateManager, constraintManager);
         var builder = Jsprit.Builder.newInstance(vrp)
             .setStateAndConstraintManager(stateManager, constraintManager);
+        duration.configure(builder, vrp);
         HAGRIDRouterUtils.applySeedOverride(builder);
         VehicleRoutingAlgorithm algorithm = builder.buildAlgorithm();
 
@@ -297,7 +311,7 @@ public final class CarrierVehicleReRouter implements AutoCloseable {
             .getAlgorithmListeners()
             .addListener(new StopWatch(), VehicleRoutingAlgorithmListeners.Priority.HIGH);
 
-        algorithm.addListener(new DepartureTimeReScheduler(MAXROUTEDURATION));
+        algorithm.addListener(new DepartureTimeReScheduler(duration));
 
         CarrierPlan plan;
         try {

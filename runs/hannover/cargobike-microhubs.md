@@ -1,11 +1,13 @@
 # White Label und Lastenräder in Hannover
 
-Die [Beispieldatei](../../docs/superpowers/plans/2026-12-23-hagrid-scenario.example.json) enthält vier Varianten für den 13. Mai 2025. Die Koordinaten und Flottenzahlen sind Versuchsparameter. Die Messungen und die Grenzen der Datengrundlage stehen im [gemeinsamen Plan](../../docs/superpowers/plans/2026-12-24-hagrid-jsprit18-logistik.md).
+Die [Beispieldatei](../../docs/superpowers/plans/2026-12-23-hagrid-scenario.example.json) enthält vier Varianten für den 13. Mai 2025. Die Koordinaten und Flottenzahlen sind Versuchsparameter. Die Messungen und die Grenzen der Datengrundlage stehen im [gemeinsamen Plan](../../docs/superpowers/plans/2026-12-24-hagrid-jsprit18-logistics.md).
+
+Für regionale Läufe mit dem SUMO-Radnetz die [aktuelle Konfiguration](logistics-concepts.json) und die [Anleitung](logistics-concepts.md) verwenden. Die ältere Vorlage oben benötigt den Fahrzeugtyp `ct_cep_bike`. Am Beispielstandort `mh_mitte` findet HAGRID im regionalen Netz innerhalb von 50 m keinen geeigneten Radlink. Vor einem eigenen Lauf einen erreichbaren Standort wählen.
 
 ## Einen Lauf vorbereiten
 
-1. Die JSON-Datei kopieren und unter `run.activeVariants` die gewünschten Varianten in Ausführungsreihenfolge eintragen. Für einen ersten Versuch ohne Radnetz genügt `["basis", "white_label"]`.
-2. Datum und Gebiet setzen. `region_hannover` wählt alle 21 Gemeinden, `stadt_hannover` nur die Stadt. Dieselben Daten und denselben `run.comparisonSeed` für alle verglichenen Varianten verwenden. Der Seed bestimmt Gewichte und Zustellversuche. Für die Suche ist `routing.jsprit.seed` zuständig.
+1. Die JSON-Datei kopieren und unter `run.activeVariants` die gewünschten Varianten in Ausführungsreihenfolge eintragen. Für einen ersten Versuch ohne Radnetz genügt `["baseline", "white_label"]`.
+2. Datum und Gebiet setzen. `hannover_region` wählt alle 21 Gemeinden, `hannover_city` nur die Stadt. Dieselben Daten und denselben `run.comparisonSeed` für alle verglichenen Varianten verwenden. Der Seed bestimmt Gewichte und Zustellversuche. Für die Suche ist `routing.jsprit.seed` zuständig.
 3. Für Radvarianten die Standortkoordinaten, Depotkennungen, Zeitfenster und Flotten mit den eigenen Eingabedaten abgleichen. Als Koordinatensystem gilt EPSG:25832. Der Betriebsstandort eines Zustellunternehmens wird über die bestehende Hubtabelle aufgelöst.
 4. Eine mit Java 21 gebaute HAGRID-Version mit jsprit 1.8 verwenden. In der Repository-Wurzel prüft der folgende Windows-Aufruf die gewählte Datei vor dem Start. Das Skript erwartet das aktuelle Paket unter `hagrid/simulation/target/hagrid-1.0-SNAPSHOT.jar` sowie die Eingaben unter `hagrid/simulation/input/hannover`.
 
@@ -20,10 +22,10 @@ Nach erfolgreicher Prüfung startet derselbe Befehl ohne `--validate-only` die P
 
 | Variante | Bündelung | Aktive Ketten | Zustellung |
 |---|---|---|---|
-| `basis` | aus | keine | Anbieter mit Vans |
+| `baseline` | aus | keine | Anbieter mit Vans |
 | `white_label` | an | keine | Ausgewählte Anbieter teilen Vans und Versorgung |
-| `lastenrad` | aus | `rad_mitte` | Getrennte Betreiber, Rad und Van |
-| `kombiniert` | an | `rad_mitte` | Gemeinsamer Betreiber `wl`, Rad und Van |
+| `cargo_bike` | aus | `bike_mitte` | Getrennte Betreiber, Rad und Van |
+| `combined` | an | `bike_mitte` | Gemeinsamer Betreiber `wl`, Rad und Van |
 
 `whiteLabel.providers` bestimmt die beteiligten Anbieter. Nur sie werden zusammengefasst. `transshipmentHubId` bestimmt den optionalen Umschlagpunkt. `costPerParcelEur` bepreist den White-Label-Umschlag. Der Mikrohub hat einen eigenen Satz `handlingCostPerParcelEur`. Beide Gebühren fallen für unterschiedliche Übergaben an. Bei 100 gepoolten Paketen und 30 Radpaketen ergeben 0,125 EUR und 0,10 EUR genau 15,50 EUR. Eine Zubringerlieferung zählt nicht erneut als Kundenpaket.
 
@@ -39,7 +41,7 @@ Nach erfolgreicher Prüfung startet derselbe Befehl ohne `--validate-only` die P
 
 ## Dasselbe Netz in beiden Stufen verwenden
 
-Das [Regionalnetz Hannover mit SUMO 1.25.0](bike/region-hannover.md) liefert die Datei
+Das [Regionalnetz Hannover mit SUMO 1.25.0](bike/hannover-region.md) liefert die Datei
 `hannover-cargobike.xml.gz` für `-Dhagrid.network.cargobike`. Nach dem Zuschnitt
 verbindet HAGRID abgeschnittene Randstücke und getrennte Bediengebiete über
 vorhandene gerichtete Radlinks. Die Verbindung muss für Hin- und Rückwege möglich

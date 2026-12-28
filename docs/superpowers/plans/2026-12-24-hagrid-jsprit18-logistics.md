@@ -1,16 +1,224 @@
-# HAGRID mit jsprit 1.8 – gemeinsamer Umsetzungsplan
+# HAGRID – Logistikkonzepte konfigurieren, simulieren und vergleichen
+
+**Ziel** ist eine Szenariodatei, in der sich die unterstützten Konzepte
+unabhängig auswählen und kombinieren lassen. Ein Versuch kann nur Vans
+enthalten. Ein anderer bündelt Dienste, liefert über ein Stadtverteilzentrum
+und verteilt an Haustüren, Paketshops und Packstationen. Änderungen an
+Standorten, Teilnehmern, Mengen, Flotten oder Kombinationen sollen ohne
+Java-Änderung möglich sein.
+
+## Wie ein Versuch aussehen soll
+
+Der gemeinsame Ausgangspunkt ist dieselbe Paketnachfrage. Für jedes Paket
+beantwortet eine Variante drei getrennte Fragen.
+
+1. **Wer führt den Auftrag aus?** Der Herkunftsanbieter bleibt gespeichert.
+   Eine Kooperation kann die Ausführung für ausgewählte Anbieter übernehmen.
+   Die übrigen Dienste arbeiten wie bisher.
+2. **Wohin wird zugestellt?** Das ursprüngliche Ziel bleibt erhalten. Eine
+   aktive Regel kann ein geeignetes Paket zu einem Abholort umlenken.
+3. **Wie kommt das Paket dorthin?** Eine Transportkette bestimmt Quelle,
+   Zwischenstationen, Umschläge, Verkehrsmittel und letzte Zustellung.
+   Sowohl Van als auch Lastenrad können dasselbe Ziel bedienen, sofern der
+   jeweilige Zugang und die Betriebsregeln es erlauben.
+
+Zum Beispiel lässt sich die Wirkung einer neuen Packstation zuerst mit
+getrennten Paketdiensten und derselben Van-Flotte
+untersuchen. Danach kann man bei derselben Stationsregel White Label
+einschalten. Erst ein dritter Vergleich ändert die Fahrzeugwahl. In jedem
+Versuch werden die tatsächlich nötigen Touren neu geplant.
+
+| Entscheidung in der Szenariodatei | Heute in Version 1 | Nächster Ausbau |
+| --- | --- | --- |
+| Versuchsrahmen und Varianten | `run.activeVariants`, Datum, Gebiet, Seeds, Planung und QSim. Pro Variante `whiteLabel` und `activeChains`. | Betreibergruppen, Zielregeln und Ketten je Variante unabhängig referenzieren. |
+| Anbieter und Kooperation | Eine gemeinsame Gruppe `wl` aus ausgewählten Anbietern. Optionaler Umschlaghub und Kosten je Paket. | Mehrere benannte Gruppen und direkte oder gebündelte Versorgung je Variante. Widersprüchliche Zuständigkeit für dasselbe Paket ablehnen. |
+| Orte und Anschlüsse | Bestehende Depots aus Stammdaten, `sites` für Mikrohubs mit Straßen- und Radzugang. | Standorte mit mehreren Funktionen, etwa Stadtverteilzentrum, Umschlagstelle, Shop, Packstation oder Tramhalt. Lager und Kapazitäten je realem Ort teilen. |
+| Ziel und Teilnahme | `home`, `shop` und `locker` aus der Nachfrage dienen als Filter. | Abholorte mit Einzugsgebiet, Annahmebereitschaft, Paketgröße, Öffnung und Belegung auswählen. |
+| Wege, Flotten und Betrieb | `vanDelivery`, Rad- und Hubprofile, je Betreiber feste Quelle, Fahrzeuge, Zeitfenster und Wellen. Zusätzliche Ketten bestehen aus Straßenzubringer und Radzustellung. | Unterstützte Stufen in Reihenfolge verbinden. Fahrzeugprofile für Lkw, Van, E-Van und Rad, später fahrplangebundene Fahrten. Straße, Rad und Schiene getrennt prüfen. |
+| Kosten und Ersatzregeln | Fahrzeugkosten, Umschläge, Standortkosten und begründete Van-Reserve im bisherigen Modell. | Zeit, Personal, Fahrzeuge, Flächen und Übergaben über die ganze Kette bilanzieren. Ersatz bei vollem Ziel, fehlendem Fahrzeug oder verpasstem Anschluss getrennt definieren. |
+
+Netze, Fahrpläne, Depotstammdaten, Geodaten und Nachfrage bleiben referenzierte
+Eingaben. In der Szenariodatei stehen alle Versuchsentscheidungen. Die
+aufgelöste Konfiguration und Eingabestände werden pro Variante festgehalten.
+So kann ein Lauf aus denselben Daten reproduziert werden.
+
+### Bereits heute konfigurierbar
+
+Die [Beispieldatei](2026-12-23-hagrid-scenario.example.json) definiert vier
+Grundvarianten. In der [Hannover-Profildatei](../../../runs/hannover/bike/hannover-profiles.json)
+erlaubt die Gruppe `wl` DHL, Hermes und Amazon. Die Kette `linden40` lässt
+nur DHL und Hermes zu. Ein Amazon-Paket kann also gemeinsam per Van zugestellt
+werden, obwohl es für diese Radkette ausscheidet.
+
+Die Grenze liegt in [ScenarioFileLoader.java](../../../hagrid/simulation/src/main/java/hagrid/hannover/pipeline/ScenarioFileLoader.java).
+`validateChain` verlangt genau zwei Stufen, `feeder/car` und
+`delivery/cargobike`, mit `vanDelivery` als Rückfall. `resolveRules`
+übersetzt die Auswahl in Radregeln. Mehrere Einträge in `activeChains`
+aktivieren alternative Ketten. Sie hängen deren Stufen nicht aneinander.
+
+### Beispiel für den Ausbau
+
+Für eine neue Packstation sollen dieselbe Zielregel und derselbe Standort
+in mehreren Varianten verwendbar sein. Die neuen Namen sind Entwürfe für
+die nächste Schemaversion. Die zusätzlichen Regeln sind in Version 1
+noch nicht ausführbar.
+
+| Variante | Ausführung | Zielregel | Transport der ausgewählten Pakete |
+| --- | --- | --- | --- |
+| `baseline` | Getrennt | Originalziel | Depot → Van |
+| `station` | Getrennt | Abholung Nord | Depot → Van |
+| `station_wl` | Gemeinsame Gruppe | Abholung Nord | Gemeinsame Versorgung → Depot → Van |
+| `station_wl_ev` | Gleiche Gruppe | Abholung Nord | Gleiche Versorgung → Depot → E-Van |
+| `station_wl_microhub` | Gleiche Gruppe | Abholung Nord | Zubringer → Mikrohub → Rad oder Van |
+| `station_wl_tram` | Gleiche Gruppe | Abholung Nord | Zubringer → Verladung → Cargo-Tram → Umschlag am Mikrohub → Rad oder Van |
+
+**Entwurf für den Abschnitt `variants` einer künftigen Datei.** Drei der
+Varianten zeigen, welche Einstellungen sich beim Vergleich ändern. Die
+referenzierten Gruppen, Regeln und Ketten würden einmal in derselben Datei
+definiert. Ohne aktive Zusatzkette gilt die reguläre Van-Zustellung.
+
+```json
+{
+  "variants": {
+    "station": {
+      "activeCooperations": [],
+      "activeDestinationRules": ["pickup_north"],
+      "activeChains": []
+    },
+    "station_wl": {
+      "activeCooperations": ["alliance"],
+      "activeDestinationRules": ["pickup_north"],
+      "activeChains": []
+    },
+    "station_wl_tram": {
+      "activeCooperations": ["alliance"],
+      "activeDestinationRules": ["pickup_north"],
+      "activeChains": ["tram_with_delivery"]
+    }
+  }
+}
+```
+
+In diesem Beispiel bestimmt `alliance` die teilnehmenden Anbieter und den
+optionalen gemeinsamen Umschlag. `pickup_north` verweist auf die Station
+und bestimmt die zulässigen Pakete. `tram_with_delivery` enthält die geordnete
+Folge der Transportstufen. Beim Wechsel zu einer anderen Packstation
+ändert sich die Standortreferenz der Zielregel. Die Kooperation und die
+Transportkette können gleich bleiben, sofern die neue Station erreichbar ist.
+
+Bei nicht teilnehmenden Kunden bleibt das ursprüngliche Ziel bestehen.
+Ist ein Fach voll, greift die Zielregel. Ist das Paket für das Rad zu
+schwer, kann ein Van dieselbe Packstation beliefern. Der Wechsel des
+Fahrzeugs darf keine zweite Fachreservierung oder Zustellung erzeugen.
+
+## Gemeinsamer Umsetzungsplan
+
+Die Arbeitspakete knüpfen an die [frühere Konzeptplanung](2026-12-23-hagrid-cargobike-microhubs.md) an.
+Die dortigen Entwürfe für Zielregeln und fahrplangebundene Stufen werden
+weiterverwendet. Der [Routingplan](2026-12-24-hagrid-routing-parallelism.md)
+und die [Messungen zum Radnetz](2026-12-26-hagrid-bicycle.md) behandeln
+technische Teilaufgaben. Stand der folgenden Planung ist `4e1583b`.
+
+### Stand der Arbeitspakete 01 bis 03 am 26. Dezember
+
+[Konfiguration und Bedienung](../../../runs/hannover/logistics-concepts.md) und
+[Beispiel mit sieben Varianten](../../../runs/hannover/logistics-concepts.json)
+liegen neben den Hannover-Startskripten. Die Nummerierung unten bleibt erhalten.
+
+- **01** Version 2 löst benannte Kooperationen, Ketten, Profile und eine optionale Regel für erfolglose Hausbesuche auf. Die vier alten Varianten liefern beim Laden dieselben fachlichen Regeln. Pro Variante bleibt es bei höchstens einem Verbund und einer Fehlzustellungsregel. Ein regionaler Ergebnisvergleich beider Dateiversionen steht aus.
+- **02** Die Paketbilanz erfasst auch reine Van-Fälle. Der Kundenlink wird nach dem Laden aus XML geprüft. Die letzte Iteration liefert die Serviceereignisse und Ausgänge einschließlich Rückläufen. Kosten werden je Carrier, Umschlag und reservierter Flotte ausgewiesen. Es gibt keine anteilige Kostenzuordnung zu Einzelpaketen.
+- **03** Zubringer und Übergabe funktionieren im kleinen QSim-Fall mit einem E-Van ab Hub ohne Radnetz. Rad- und Straßenwellen teilen die Standortkapazität. Im E-Van-Profil sind Kosten und Fahrzeugdaten konfigurierbar. Batterie und Laden bleiben offen.
+- **Fehlzustellung** Die Varianten ändern die Rückfahrt des betroffenen Fahrers beim letzten planmäßigen Stopp. Das erfordert eine kleine Erweiterung des lokalen MATSim-Freight-Submoduls. Der reguläre Suchlauf mit jsprit 1.8 bleibt unverändert. Die vorab geplante Zielwahl aus 04 ist weiterhin offen.
+
+#### Kleiner Systemtest zur Rückfahrt
+
+Je zwei frische JVMs in der Reihenfolge Referenz, Shop, Zweitversuch und umgekehrt. Je Prozess derselbe synthetische Ring, drei Pakete, White Label, Zubringer, ein Hub-Van und ein regulärer Van. Gemessen wurden der Prozessstart, die Planung, XML und die QSim-Iterationen 24 bis 26 gemeinsam. Java 21, vier sichtbare Prozessoren, zwei Routing-Threads, Heaplimit 1.500 MiB, Seed 42. Der Spitzenwert ist der Windows-Arbeitsspeicher des Prozesses einschließlich JVM. Die Messung erfolgte vor Ergänzung der optionalen, hier nicht bindenden Shop-Entfernungsgrenze.
+
+| Fall | Laufzeit in s | Spitzen-RAM in MiB | Touren inkl. Versorgung | Zustell-km | Zusatzstopps | Ergebnis |
+| --- | --- | --- | --- | --- | --- | --- |
+| Referenz | 14,66 / 13,43 | 502,5 / 501,7 | 5 | 0,8 | 0 | 3 regulär |
+| Shop auf der Rückfahrt | 14,49 / 13,74 | 441,0 / 567,4 | 5 | 0,8 | 2 | 3 im Shop |
+| Beide Versuche erfolglos | 13,71 / 14,07 | 474,6 / 534,4 | 5 | 1,6 | 2 | 3 zurück |
+
+Die Versorgung fuhr stets 1,2 km. Alle Fahrten endeten. Die drei fehlgeschlagenen Pakete blieben auf ihren beiden Zustellfahrzeugen. Separate QSim-Tests prüfen die erfolgreiche Wiederholung mit Rad und Van, den letzten freien Shopplatz sowie unzureichende Zeit. Der Ring misst keinen regionalen Leistungsunterschied. Für die Region fehlen insbesondere die Verteilung der Abwesenheiten, reale Shopzugänge und ein Vergleich der Rechenzeit bei vielen gleichzeitigen Fehlschlägen.
+
+- [ ] **01 · Szenariodatei verallgemeinern.** Bestehende Dateien weiterhin
+  lesen. Für die nächste Version benannte Kooperationen, Zielregeln, Orte,
+  Fahrzeugprofile und geordnete Stufen auflösen. Eine Variante referenziert
+  nur die benötigten Einträge. `--validate-only` soll pro Variante die
+  tatsächlichen Betreiber, Quellen, Zugänge, benötigten Netze, Kapazitäten
+  und Zeitketten zeigen. Fehlende Referenzen, unzulässige Übergänge und
+  mehrdeutige Zuordnungen vor der Tourenplanung melden. Die vier alten
+  Grundvarianten müssen mit beiden Darstellungen dieselben Ergebnisse liefern.
+- [ ] **02 · Den Paketweg von der Nachfrage bis zum Ereignis verfolgen.**
+  Vor der Bündelung ID, Anbieter, B2B/B2C, Ziel, Zeitfenster und Gewicht
+  sichern. Je Variante Betreiber, gewähltes Ziel, zulässige Kette und
+  gegebenenfalls Ersatzentscheidung festhalten. Pro Stufe Zugang, Abgang,
+  Zeit, Kapazität und Kosten abgleichen. Van-Fälle ohne Radbericht in die
+  gemeinsame Auswertung aufnehmen. Ein vertauschtes Ziel bei gleicher ID
+  oder eine doppelte Zustellung müssen im Test auffallen.
+- [ ] **03 · Bestehende Transporte unabhängig vom letzten Fahrzeug nutzen.**
+  Den heutigen Zubringer und Umschlag zuerst mit einer Van-Zustellung ab
+  demselben Hub prüfen. Dieser Fall muss ohne Radnetz funktionieren.
+  Quelle pro Hub und Betreiber, Vorabendmodell, Wellen, Öffnungszeiten
+  und Übergaben beibehalten. Gemeinsame Fahrzeuge und Flächen nur einmal
+  buchen. E-Vans als eigenes Profil erproben. Reichweite, Laden und Energie
+  erst mit passenden Betriebsdaten modellieren.
+- [ ] **04 · Packstationen und Shops ergänzen.** Nach der Nachfrageerzeugung
+  und vor der Tourenzuteilung das Ziel auswählen. Fußweg der Empfänger
+  und Lieferweg getrennt prüfen. Fächer nach Größe bis zur Abholung
+  reservieren, Shop-Annahme nach Öffnungszeit und Kapazität prüfen.
+  Beim letzten freien Fach über zwei Anbieter und zwei Ketten darf nur ein
+  Paket gewinnen. Das andere behält gemäß Beispielregel das Originalziel.
+  Eine tatsächliche Abholfahrt der Empfänger ist eine eigene Modellannahme.
+- [ ] **05 · Mehrstufige Transporte und Cargo-Tram ergänzen.** Transport
+  zwischen getrennten Orten ausdrücklich mit Zeit und Kosten abbilden.
+  Fahrplan, Schienenzugang und verfügbare Plätze je realer Fahrt prüfen.
+  Bei Verladebereitschaft um 07:11 Uhr darf keine Buchung um 07:10 Uhr
+  entstehen. Bei Ankunft um 08:05 Uhr und 15 Minuten Umschlag ist der
+  Anschluss frühestens um 08:20 Uhr erlaubt. Verpassten Anschluss gemäß
+  konfigurierter Regel behandeln oder die Variante als undurchführbar melden.
+- [ ] **06 · Konzepte einzeln und in Kombination vergleichen.** Jede neue
+  Funktion mit einer passenden Referenz und identischer Ausgangsnachfrage
+  testen. Erst die vier Grundvarianten, danach Zielwechsel, zusätzliche
+  Stufen und Kombinationen. Kosten, Zeiten, Auslastung und motorisierte
+  Kilometer einschließlich sämtlicher Zubringer ausweisen. Bei Packstationen
+  den zusätzlich betrachteten oder fehlenden Abholverkehr kenntlich machen.
+  Reine Teststandorte und angenommene Preise als solche ausweisen.
+- [ ] **07 · Später Konfigurationen optimieren.** Zuerst eine kleine Menge
+  zulässiger Varianten vollständig durchrechnen. Dann Standorte,
+  Kooperationen, Quellen, Zielregeln, Gebiete, Flotten und Wellen variieren.
+  Eine Vorauswahl nach FOCA gegen die vollständige Suche testen. Varianten
+  über weitere Tage und Seeds prüfen. Kosten je Zustellung, Servicequalität,
+  Van-Reserve und motorisierte Kilometer als getrennte Ziele zeigen.
+  Energie und Emissionen nur mit belastbaren Verbrauchswerten ergänzen.
+  Das Ergebnis sind wiederverwendbare Szenariodateien für die besten
+  geprüften Kombinationen. Eine Gewichtung der Ziele bleibt offen.
+
+**Aufgabenteilung.** HAGRID löst die Regeln auf und führt die Paketbilanz.
+jsprit 1.8 plant die flexiblen Touren. Bei der Tram gilt der Fahrplan.
+MATSim Freight und QSim liefern die tatsächlichen Fahrten für die Prüfung
+der Übergaben. Die Abbildung des Schienenbetriebs in QSim ist beim Ausbau
+festzulegen. MATSim Freight Logistics/LSP wird relevant, wenn mehrere
+Transportstufen gemeinsam geplant werden sollen. Neues Betriebsverhalten
+benötigt jeweils eine Implementierung und einen Test. Weitere Kombinationen
+bereits unterstützter Bausteine sollen allein mit der JSON-Datei auskommen.
+
+**Laufzeit und RAM** werden bei jeder Änderung einzeln mitgemessen.
+Für eine technische Optimierung bleiben Suchbudget und Tourenqualität
+gleich. Bei einer neuen Logistikvariante dürfen sich Touren ändern.
+Die ursprüngliche Nachfrage und die vollständige Zustellung bleiben
+verbindlich. Die [Prüfungen für den regionalen Vergleich](2026-12-26-hagrid-bicycle.md#technische-prüfungen-für-den-regionalen-vergleich)
+beschreiben Messbedingungen und Gegenproben.
+
+## Bisherige Umsetzung und Messungen mit jsprit 1.8
+
+Die nachfolgenden Einträge dokumentieren den ersten Ausbau und seine
+Prüfungen. Für neue Logistikkonzepte gilt der gemeinsame Umsetzungsplan oben.
 
 > **For agentic workers:** Use superpowers:executing-plans for each implementation session. Track changes and checks in this document. Keep benchmark runs sequential.
 
-**Ziel** – Dieselbe Nachfrage mit normalen Vans, White Label, Lastenrädern über Mikrohubs und der Kombination beider Konzepte planen, simulieren und vergleichen. Ein Paket hat genau eine letzte Zustellung. Die Zahl der vorangehenden Umschläge hängt von seiner Kette ab.
-
-**Architektur** – Aus einer Szenariodatei entstehen pro Variante eindeutige Betreiber, Quellen und Transportstufen. HAGRID teilt die Pakete vor der Optimierung zu. jsprit 1.8 plant die Touren auf dem jeweils zulässigen Netz. MATSim Freight prüft die zeitlichen Übergaben in jeder Iteration.
-
-**Technik** – Java 21, jsprit 1.8, MATSim Freight 2025.0, SUMO 1.25.0 als Netzvergleich, Jackson, Maven, JUnit 5 und Python.
-
-**Geltungsbereich** – Dieses Dokument führt den [Routingplan](2026-12-24-hagrid-routing-parallelisierung.md) und den [Konzeptplan](2026-12-23-hagrid-cargobike-microhubs.md) zusammen. Beide bleiben als fachliche Spezifikation und Messprotokoll erhalten. Ab jetzt gilt nur die nachstehende Reihenfolge für die Abnahme. Gemeinsame Abschnitte werden einmal umgesetzt. Änderungen am jsprit-Suchverfahren sind ausgeschlossen.
-
-## Arbeitsstand und Reihenfolge
+## Arbeitsstand des ersten Ausbaus
 
 Ausgangsstand auf `codex/jsprit-18-hagrid-fixes` ist `5f7de94`. Die Schritte sind nach Abhängigkeiten geordnet. Unabhängige Entwicklung ist möglich, wenn jede Messung mit einem isolierten Build und ohne gleichzeitigen Benchmark erfolgt. Ein Häkchen bedeutet, dass auch die zugehörigen Prüfungen bestanden sind.
 
@@ -47,7 +255,7 @@ Ausgangsstand auf `codex/jsprit-18-hagrid-fixes` ist `5f7de94`. Die Schritte sin
 
 ## Messprotokoll
 
-Der stabile Pool-Ausgangsstand wurde mit 434 HAGRID-Tests und den dokumentierten [vierzehn Poolläufen](2026-12-24-hagrid-routing-parallelisierung.md) geprüft. Die beiden ausgewählten Läufe benötigten 148,00 und 140,74 s, der Spitzenwert lag bei 3.470,2 und 3.226,0 MiB. Alle 233 Touren waren gleich.
+Der stabile Pool-Ausgangsstand wurde mit 434 HAGRID-Tests und den dokumentierten [vierzehn Poolläufen](2026-12-24-hagrid-routing-parallelism.md) geprüft. Die beiden ausgewählten Läufe benötigten 148,00 und 140,74 s, der Spitzenwert lag bei 3.470,2 und 3.226,0 MiB. Alle 233 Touren waren gleich.
 
 ### Messreihe vom 24. Dezember
 
@@ -203,7 +411,7 @@ Die alte Zusammenlegung nach Anbieter konnte den vorab bestimmten Standort wechs
 
 ### Gemeinsame Szenarioprüfung
 
-Der JSON-Start für `region_hannover` wendet jetzt den Geometrie- und PLZ-Filter auf alle 21 explizit genannten Gemeinden an. Das frühere `ALL` umging die Filterung. Im Messdatensatz stehen 201.747 Pakete vor und 201.725 nach der Filterung. Die Stadt bleibt auf Hannover beschränkt.
+Der JSON-Start für `hannover_region` wendet jetzt den Geometrie- und PLZ-Filter auf alle 21 explizit genannten Gemeinden an. Das frühere `ALL` umging die Filterung. Im Messdatensatz stehen 201.747 Pakete vor und 201.725 nach der Filterung. Die Stadt bleibt auf Hannover beschränkt.
 
 Im ersten Radlauf erschienen lediglich die Van-Pakete in den beiden XML-Zwischenständen. Die korrigierten Momentaufnahmen vor und nach dem Zusammenfassen der Stopps schließen die Radservices ohne Touren ein. Die Versorgung plant weiterhin auf der endgültigen Zuteilung. Ausgefallene Radwellen sind aus beiden Momentaufnahmen entfernt.
 

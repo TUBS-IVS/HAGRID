@@ -41,6 +41,7 @@ from hagrid_output_analysis.config import (
 )
 from hagrid_output_analysis.models import Carrier
 from hagrid_output_analysis.utils import (
+    PlannedVehicle,
     extract_main_area_type,
     extract_provider,
     extract_veh_size,
@@ -194,6 +195,8 @@ def calculate_costs(
     df: pd.DataFrame,
     vtypes: dict | None = None,
     time_cost_per_sec: float | None = None,
+    *,
+    fleet: dict[str, PlannedVehicle] | None = None,
 ) -> pd.DataFrame:
     """Vectorised cost calculation.
 
@@ -232,6 +235,13 @@ def calculate_costs(
 
     overtime = (out["Tour Duration"] - 7.5 * 3600).clip(lower=0)
     out["overtime_cost"] = overtime * tc
+    if fleet:
+        # Use the charge for this actual driver, including zero and late returns.
+        charges = {key: plan.overtime_eur for key, plan in fleet.items()
+                   if plan.overtime_eur is not None}
+        if charges:
+            recorded = out["vehicle_id"].map(charges)
+            out["overtime_cost"] = recorded.fillna(out["overtime_cost"])
     out["vehicle_cost"] = (
         out["vehicle_fix_cost"]
         + out["vehicle_km_cost"]

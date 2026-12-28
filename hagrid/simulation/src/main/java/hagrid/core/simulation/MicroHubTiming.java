@@ -38,6 +38,8 @@ final class MicroHubTiming
       int b2c,
       int feeders,
       int bikes,
+      int vans,
+      double vanUtilization,
       double feederUtilization,
       double bikeUtilization,
       double lastUnload,
@@ -67,9 +69,9 @@ final class MicroHubTiming
   MicroHubTiming(Carriers carriers) {
     for (var carrier : carriers.getCarriers().values()) {
       var attrs = carrier.getAttributes();
-      if (!isFeeder(carrier)
-          && !("cargobike".equals(attrs.getAttribute("carrierMode"))
-              && attrs.getAttribute("destinationHub") != null)) {
+      boolean hubDelivery = attrs.getAttribute("supplyStage") == null
+          && attrs.getAttribute("waveId") != null && attrs.getAttribute("destinationHub") != null;
+      if (!isFeeder(carrier) && !hubDelivery) {
         continue;
       }
       var group =
@@ -170,6 +172,9 @@ final class MicroHubTiming
   @Override
   public void handleEvent(CarrierServiceEndEvent event) {
     var stop = new Stop(event.getCarrierId(), event.getServiceId());
+    var carrier = monitored.get(event.getCarrierId());
+    if (carrier != null && event.getServiceId().toString().startsWith("recovery_")
+        && !carrier.getServices().containsKey(event.getServiceId())) return;
     if (monitored.containsKey(event.getCarrierId()) || sources.containsKey(stop)) {
       record(stops, stop, event.getVehicleId(), event.getTime());
     }
@@ -249,6 +254,7 @@ final class MicroHubTiming
     private final double rate;
     private int feeders;
     private int bikes;
+    private int vans;
     private int inbound;
     private int delivered;
     private int inboundB2b;
@@ -338,7 +344,8 @@ final class MicroHubTiming
           inboundB2b += business;
           feederCapacity += capacity;
         } else {
-          bikes++;
+          if ("car".equals(carrier.getAttributes().getAttribute("carrierMode"))) vans++;
+          else bikes++;
           delivered += load;
           deliveredB2b += business;
           bikeCapacity += capacity;
@@ -367,8 +374,10 @@ final class MicroHubTiming
           inbound - inboundB2b,
           feeders,
           bikes,
+          vans,
+          vans == 0 ? 0 : delivered / bikeCapacity,
           inbound / feederCapacity,
-          delivered / bikeCapacity,
+          bikes == 0 ? 0 : delivered / bikeCapacity,
           lastUnload,
           handling,
           release,

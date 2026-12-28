@@ -272,6 +272,57 @@ class RoutingIntegrityTest {
   }
 
   @Test
+  void timeMutationDiscardsCopyThatCannotReturnBeforeTheLimit() {
+    var c = carrier(1, 28800, 0, 39000);
+    new hagrid.core.Overtime(Map.of("*", Map.of("*",
+        new hagrid.core.Overtime.Rule(7, 8, 9, 25, 50)))).attach(c, "dhl");
+    plan(c, ThreadingType.FIXED_THREAD_POOL);
+    var original = c.getSelectedPlan();
+    original.setScore(-100.0); // In MATSim the selected plan has already been scored.
+    var before = c.getPlans().size();
+    TravelTime congested = (link, t, p, v) -> 2000;
+    try (var router = new CarrierVehicleReRouter(network, network, types, congested, true,
+        Map.of("car", costs(congested)), 1, 0)) {
+      var strategy = ReplanningStrategies.timeAllocationStrategy(router);
+      strategy.init(() -> 25);
+      strategy.run(c);
+      strategy.finish();
+    }
+    assertSame(original, c.getSelectedPlan());
+    assertEquals(before, c.getPlans().size());
+    assertTrue(RoutingSolutions.isScheduleFeasible(c, original, costs(times)));
+  }
+
+  @Test
+  void plannedAndReplannedOvertimeIncludesTheLastLegAndRejectsLateMutations() {
+    var c = carrier(1, 28800, 0, 39000);
+    new hagrid.core.Overtime(Map.of("*", Map.of("*",
+        new hagrid.core.Overtime.Rule(7, 8, 9, 25, 50)))).attach(c, "dhl");
+    plan(c, ThreadingType.FIXED_THREAD_POOL);
+    var original = c.getSelectedPlan();
+    var costs = costs(times);
+    var module = new CarrierVehicleReRouter(
+        network, network, types, times, true, Map.of("car", costs), 1, 0).createModule();
+    module.prepareReplanning(() -> 25);
+    module.handlePlan(original);
+    module.finishReplanning();
+    assertTrue(RoutingSolutions.isScheduleFeasible(c, original, costs));
+    var scheduled = original.getScheduledTours().iterator().next();
+    var trip = new ReturnRepair.Trip(c, scheduled, Id.createVehicleId("driver"), 100);
+    assertEquals(32500, trip.shiftEnd(true));
+    assertEquals(32500, trip.shiftEnd(false));
+    hagrid.core.Overtime.STANDARD.attach(c, "dhl");
+    assertEquals(27100, trip.shiftEnd(true));
+    assertEquals(25300, trip.shiftEnd(false));
+    assertFalse(RoutingSolutions.isScheduleFeasible(c, original, costs));
+    new hagrid.core.Overtime(Map.of("*", Map.of("*",
+        new hagrid.core.Overtime.Rule(7, 8, 9, 25, 50)))).attach(c, "dhl");
+    var leg = (org.matsim.freight.carriers.Tour.Leg) scheduled.getTour().getTourElements().getLast();
+    leg.setExpectedTransportTime(3601);
+    assertFalse(RoutingSolutions.isScheduleFeasible(c, original, costs));
+  }
+
+  @Test
   void respectsLastReplanningIterationAfterActivation() {
     var module =
         new CarrierVehicleReRouter(

@@ -2,8 +2,11 @@ package hagrid.core.simulation;
 
 import com.google.inject.Inject;
 import com.google.inject.Provider;
+import hagrid.core.Overtime;
 import hagrid.core.WhiteLabelStage;
+import hagrid.core.routing.RoutingSolutions;
 import hagrid.core.routing.VRPTransportCostsFactory;
+import java.util.HashMap;
 import java.util.Map;
 import org.matsim.api.core.v01.Scenario;
 import org.matsim.api.core.v01.TransportMode;
@@ -125,8 +128,35 @@ public class ReplanningStrategies implements Provider<CarrierStrategyManager>, S
    */
   private void addTimeAllocationAndReroutingStrategy(
       CarrierStrategyManager carrierStrategyManager, CarrierVehicleReRouter router) {
-    GenericPlanStrategyImpl<CarrierPlan, Carrier> strategy =
-        new GenericPlanStrategyImpl<>(new KeepSelected<>());
+    var eligible = timeAllocationStrategy(router);
+    carrierStrategyManager.addStrategy(eligible, null, 0.5);
+    carrierStrategyManager.addChangeRequest(stopReplanning, eligible, null, 0);
+  }
+
+  static GenericPlanStrategy<CarrierPlan, Carrier> timeAllocationStrategy(
+      CarrierVehicleReRouter router) {
+    // MATSim copies the selection before changing its departure. Keep a valid fallback
+    // if time-dependent travel or a new wait makes the mutated copy infeasible.
+    var previous = new HashMap<HasPlansAndId<CarrierPlan, Carrier>, CarrierPlan>();
+    var strategy = new GenericPlanStrategyImpl<CarrierPlan, Carrier>(new KeepSelected<>()) {
+      @Override
+      public void run(HasPlansAndId<CarrierPlan, Carrier> agent) {
+        if (agent instanceof Carrier carrier
+            && carrier.getAttributes().getAttribute(Overtime.ATTRIBUTE) != null) {
+          previous.put(agent, agent.getSelectedPlan());
+        }
+        super.run(agent);
+      }
+
+      @Override
+      public void finish() {
+        try {
+          super.finish();
+        } finally {
+          previous.clear();
+        }
+      }
+    };
     strategy.addStrategyModule(new CarrierTimeAllocationMutator.Factory().build());
     // Keep MATSim's separate mutation and rerouting phases, including their random draw order.
     strategy.addStrategyModule(
@@ -141,14 +171,18 @@ public class ReplanningStrategies implements Provider<CarrierStrategyManager>, S
                     costs.getRouter(), costs.getNetwork(), costs.getTravelTime())
                 .build()
                 .handlePlan(plan);
+            var carrier = plan.getCarrier();
+            var fallback = previous.get(carrier);
+            if (fallback != null && !RoutingSolutions.isScheduleFeasible(carrier, plan, costs)) {
+              carrier.setSelectedPlan(fallback);
+              carrier.removePlan(plan);
+            }
           }
 
           @Override
           public void finishReplanning() {}
         });
-    var eligible = excludeFeeders(strategy);
-    carrierStrategyManager.addStrategy(eligible, null, 0.5);
-    carrierStrategyManager.addChangeRequest(stopReplanning, eligible, null, 0);
+    return excludeFeeders(strategy);
   }
 
   /**

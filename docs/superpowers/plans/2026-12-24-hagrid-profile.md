@@ -45,7 +45,7 @@ wurde ohne Lockerung der Grenzen geprüft.
 
 ### Kleiner durchgängiger Vergleich
 
-Der Prüffall übernimmt aus dem [Netztest](../../../runs/hannover/bike/region-hannover.md)
+Der Prüffall übernimmt aus dem [Netztest](../../../runs/hannover/bike/hannover-region.md)
 das reale Radnetz mit 3 km Puffer um das Bediengebiet von Linden. Der Straßenring
 und die drei Pakete sind synthetisch. Die Eingabeprüfung oben und der Tourentest
 sind getrennte Prüfungen. Die Zeitmessungen verwenden das bisherige Netz ohne

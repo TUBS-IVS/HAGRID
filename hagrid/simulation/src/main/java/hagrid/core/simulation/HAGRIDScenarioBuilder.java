@@ -89,6 +89,7 @@ public class HAGRIDScenarioBuilder {
         LOGGER.info("[8/8] Loading carriers and routing networks");
         CarriersUtils.loadCarriersAccordingToFreightConfig(scenario);
         attachRoutingNetworks(scenario, simConfig::getBikeNetworkPath);
+        ParcelLedger.attach(scenario, simConfig.getPreprocessingRunDir());
         logFreightInfos(scenario);
 
     Duration totalDuration = Duration.between(buildStart, Instant.now());

@@ -106,6 +106,36 @@ class WhiteLabelSupplyTest {
         return hub;
     }
 
+    @Test
+    void depotUsesTheRoutableRoadInsteadOfTheCloserCycleway(@TempDir Path temp) throws Exception {
+        var road = org.matsim.core.network.NetworkUtils.createNetwork();
+        var factory = road.getFactory();
+        var a = factory.createNode(Id.createNodeId("road-a"), new Coord(500000, 5800050));
+        var b = factory.createNode(Id.createNodeId("road-b"), new Coord(500100, 5800050));
+        road.addNode(a);
+        road.addNode(b);
+        road.addLink(factory.createLink(Id.createLinkId("road"), a, b));
+        var scenario = ScenarioUtils.createScenario(ConfigUtils.createConfig());
+        scenario.addScenarioElement("carFilteredNetwork", road);
+        var mixed = scenario.getNetwork();
+        var c = mixed.getFactory().createNode(Id.createNodeId("cycle-a"), new Coord(500000, 5800000));
+        var d = mixed.getFactory().createNode(Id.createNodeId("cycle-b"), new Coord(500100, 5800000));
+        mixed.addNode(c);
+        mixed.addNode(d);
+        var cycleway = mixed.getFactory().createLink(Id.createLinkId("cycle"), c, d);
+        cycleway.setAllowedModes(java.util.Set.of("cargobike"));
+        mixed.addLink(cycleway);
+        var csv = temp.resolve("hubs.csv");
+        Files.writeString(csv, "header\n500050;5800000;DHL;Depot;ZB;Street;30159;South\n");
+        var data = Guice.createInjector(binder -> {
+            binder.bind(Scenario.class).toInstance(scenario);
+            binder.bind(HagridConfig.class).toInstance(config);
+        }).getInstance(LogisticsDataProcessor.class)
+                .readDataFromFile(csv.toString(), LogisticsDataProcessor.DataType.HUB);
+        assertThat(data.values()).singleElement().satisfies(h ->
+                assertThat(h.getLink()).isEqualTo(Id.createLinkId("road")));
+    }
+
     private Carriers generate() {
         generator.run();
         var supply = (Carriers) scenario.getScenarioElement("supply");
@@ -276,6 +306,32 @@ class WhiteLabelSupplyTest {
         });
         assertThat(to(parsed, "transfer")).isEqualTo(120);
         assertThat(to(parsed, "depot")).isEqualTo(120);
+    }
+
+    @Test
+    void reserveShortensOnlyThePlannedTransferAndKeepsTheEveningInbound() {
+        config.setWhiteLabel(new hagrid.core.WhiteLabelConfig(java.util.List.of("dhl", "amazon"),
+                "dhl_hannover_anderten", 0));
+        config.supply().setTransfer(new hagrid.core.WhiteLabelStage.TransferWindow("05:30", 10));
+        hub("dhl_hannover_anderten", "wl", "transfer", 0);
+        hub("amazon_garbsen", "wl", "depot", 120);
+        var supply = generate();
+        assertThat(supply.getCarriers()).hasSize(2);
+        for (var carrier : supply.getCarriers().values()) {
+            boolean inbound = "inbound".equals(carrier.getAttributes().getAttribute("supplyStage"));
+            int start = inbound ? 72000 : 19800;
+            int deadline = inbound ? 86400 : 27300;
+            assertThat(carrier.getCarrierCapabilities().getCarrierVehicles().values())
+                    .singleElement().satisfies(vehicle -> {
+                        assertThat(vehicle.getEarliestStartTime()).isEqualTo(start);
+                        assertThat(vehicle.getLatestEndTime()).isEqualTo(deadline);
+                    });
+            assertThat(carrier.getServices().values()).isNotEmpty().allSatisfy(service -> {
+                assertThat(service.getServiceStartTimeWindow().getStart()).isEqualTo(start);
+                assertThat(service.getServiceStartTimeWindow().getEnd() + service.getServiceDuration())
+                        .isEqualTo(deadline);
+            });
+        }
     }
 
     @Test

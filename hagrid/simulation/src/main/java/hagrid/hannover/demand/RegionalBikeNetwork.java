@@ -41,6 +41,7 @@ final class RegionalBikeNetwork {
         var rules =
             ScenarioFileLoader.resolve(scenario).scenarios().stream()
                 .flatMap(variant -> variant.cargoBike().rules().stream())
+                .filter(MicroHubRule::usesBike)
                 .distinct()
                 .toList();
         clip(network, rules, options.bikeBufferKm() * 1000);

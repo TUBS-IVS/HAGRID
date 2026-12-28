@@ -1,5 +1,6 @@
 package hagrid.core.simulation;
 
+import hagrid.core.Overtime;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.matsim.api.core.v01.Id;
@@ -29,6 +30,7 @@ import org.matsim.freight.carriers.events.CarrierServiceStartEvent;
 import org.matsim.freight.carriers.events.CarrierShipmentDeliveryStartEvent;
 import org.matsim.freight.carriers.events.CarrierShipmentPickupStartEvent;
 import org.matsim.freight.carriers.events.CarrierTourEndEvent;
+import org.matsim.freight.carriers.events.CarrierTourStartEvent;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.HashSet;
@@ -74,6 +76,9 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
         double handlingCosts = 0.0;
         /** Penalty for exceeding maximum work duration. */
         double overtimeCosts = 0.0;
+        double overtimeSeconds;
+        int overLimitTours;
+        final Map<String, Double> overtimeByVehicle = new java.util.TreeMap<>();
         /** Penalty for missed time windows. */
         double timeWindowPenaltyCosts = 0.0;
         /** Total distance driven (meters). */
@@ -115,6 +120,12 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
             carrier.getAttributes().putAttribute("costTime", tracker.timeCosts);
             carrier.getAttributes().putAttribute("costActivity", tracker.activityCosts);
             carrier.getAttributes().putAttribute("costOvertime", tracker.overtimeCosts);
+            carrier.getAttributes().putAttribute("overtimeSeconds", tracker.overtimeSeconds);
+            carrier.getAttributes().putAttribute("overLimitTours", tracker.overLimitTours);
+            if (!tracker.overtimeByVehicle.isEmpty()) {
+                carrier.getAttributes().putAttribute("overtimeByVehicle",
+                        Overtime.encodeCosts(tracker.overtimeByVehicle));
+            }
             carrier.getAttributes().putAttribute("costTimeWindowPenalty", tracker.timeWindowPenaltyCosts);
             carrier.getAttributes().putAttribute("totalDistanceMeters", tracker.totalDistanceMeters);
             carrier.getAttributes().putAttribute("totalTravelTimeSeconds", tracker.totalTravelTimeSeconds);
@@ -153,33 +164,64 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
         private final double missedTimeWindowPenalty = 5.0;
         private final double maxWorkDuration = 7.5 * 3600;
 
+        private record Shift(double start, Overtime.Rule rule, double rate) {}
+
+        private final Carrier carrier;
+        private final Overtime.Schedule schedule;
+        private final Map<Id<Vehicle>, Shift> shifts = new HashMap<>();
         private final Map<Id<Vehicle>, Double> firstService = new HashMap<>();
         private final Set<Id<Vehicle>> overtimeCharged = new HashSet<>();
 
         public DriversActivityScoring(CarrierCostTracker costTracker) {
-            this(costTracker, 0.008);
+            this(costTracker, Overtime.DEFAULT_SERVICE_RATE, null);
         }
 
         DriversActivityScoring(CarrierCostTracker costTracker, double timeParameter) {
+            this(costTracker, timeParameter, null);
+        }
+
+        DriversActivityScoring(CarrierCostTracker costTracker, double timeParameter, Carrier carrier) {
             this.costTracker = costTracker;
             this.timeParameter = timeParameter;
+            this.carrier = carrier;
+            this.schedule = Overtime.forCarrier(carrier);
         }
 
         @Override
         public void finish() { }
 
-        // MATSim assigns a distinct simulation vehicle to each freight driver. FreightActivity
-        // itself has no driver ID, so track overtime from its corresponding start event.
+        // MATSim assigns each driver a simulation vehicle, even for a shared fleet template.
         @Override
         public void handleEvent(Event event) {
-            if (event instanceof CarrierTourEndEvent end) {
+            if (event instanceof CarrierTourStartEvent start && !schedule.types().isEmpty()) {
+                var type = vehicleFor(carrier, start.getVehicleId()).getType();
+                var rule = schedule.rule(type.getId().toString());
+                if (rule != null) {
+                    shifts.put(start.getVehicleId(),
+                            new Shift(start.getTime(), rule, type.getCostInformation().getCostsPerSecond()));
+                }
+            } else if (event instanceof CarrierTourEndEvent end) {
+                var shift = shifts.remove(end.getVehicleId());
+                if (shift != null) {
+                    double duration = end.getTime() - shift.start();
+                    // Leg and activity scoring already cover the base costs.
+                    double premium = shift.rule().premium(duration, shift.rate());
+                    score -= premium;
+                    costTracker.overtimeCosts += premium;
+                    costTracker.overtimeByVehicle.merge(end.getVehicleId().toString(), premium, Double::sum);
+                    costTracker.overtimeSeconds += Math.max(0, duration - shift.rule().regularSeconds());
+                    if (duration > shift.rule().maxSeconds()) {
+                        costTracker.overLimitTours++;
+                    }
+                    return;
+                }
                 firstService.remove(end.getVehicleId());
                 overtimeCharged.remove(end.getVehicleId());
             } else if (event instanceof CarrierServiceStartEvent
                     || event instanceof CarrierShipmentPickupStartEvent
                     || event instanceof CarrierShipmentDeliveryStartEvent) {
                 var vehicle = ((AbstractCarrierEvent) event).getVehicleId();
-                if (vehicle == null) return;
+                if (vehicle == null || shifts.containsKey(vehicle)) return;
                 double start = firstService.computeIfAbsent(vehicle, ignored -> event.getTime());
                 if (event.getTime() - start > maxWorkDuration && overtimeCharged.add(vehicle)) {
                     score -= missedTimeWindowPenalty;
@@ -308,7 +350,7 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
             // Only replay streams without traffic-exit events can have unmatched arrivals.
             active.forEach((id, leg) -> {
                 if (Double.isFinite(leg.replaySeconds)) {
-                    charge(vehicleFor(id), network.getLinks().get(leg.entered).getLength(), leg.replaySeconds);
+                    charge(vehicleFor(carrier, id), network.getLinks().get(leg.entered).getLength(), leg.replaySeconds);
                 }
             });
             active.clear();
@@ -335,25 +377,10 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
             } else if (event instanceof VehicleLeavesTrafficEvent end) {
                 var current = active.remove(end.getVehicleId());
                 if (current != null && current.entered != null) {
-                    charge(vehicleFor(end.getVehicleId()), network.getLinks().get(current.entered).getLength(),
+                    charge(vehicleFor(carrier, end.getVehicleId()), network.getLinks().get(current.entered).getLength(),
                             end.getTime() - current.departure);
                 }
             }
-        }
-
-        private CarrierVehicle vehicleFor(Id<Vehicle> id) {
-            var fleet = carrier.getCarrierCapabilities().getCarrierVehicles();
-            var vehicle = fleet.get(id);
-            if (vehicle != null) return vehicle;
-            // CarrierAgent creates one simulation vehicle per driver, even with an infinite fleet.
-            String prefix = "freight_" + carrier.getId() + "_veh_";
-            String driver = id.toString();
-            int suffix = driver.lastIndexOf('_');
-            if (driver.startsWith(prefix) && suffix > prefix.length()) {
-                vehicle = fleet.get(Id.createVehicleId(driver.substring(prefix.length(), suffix)));
-            }
-            if (vehicle == null) throw new IllegalStateException("Unknown freight vehicle " + id);
-            return vehicle;
         }
 
         @Override
@@ -375,7 +402,7 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
                 distance += network.getLinks().get(link).getLength();
             }
             distance += network.getLinks().get(route.getEndLinkId()).getLength();
-            charge(vehicleFor(route.getVehicleId()), distance, leg.getTravelTime().seconds());
+            charge(vehicleFor(carrier, route.getVehicleId()), distance, leg.getTravelTime().seconds());
             if (uTurnPenaltyCost > 0) {
                 int count = countUTurns(route);
                 score -= count * uTurnPenaltyCost;
@@ -427,6 +454,21 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
 
 	}
 
+
+    private static CarrierVehicle vehicleFor(Carrier carrier, Id<Vehicle> id) {
+        var fleet = carrier.getCarrierCapabilities().getCarrierVehicles();
+        var vehicle = fleet.get(id);
+        if (vehicle != null) return vehicle;
+        // CarrierAgent creates one simulation vehicle per driver, even with an infinite fleet.
+        String prefix = "freight_" + carrier.getId() + "_veh_";
+        String driver = id.toString();
+        int suffix = driver.lastIndexOf('_');
+        if (driver.startsWith(prefix) && suffix > prefix.length()) {
+            vehicle = fleet.get(Id.createVehicleId(driver.substring(prefix.length(), suffix)));
+        }
+        if (vehicle == null) throw new IllegalStateException("Unknown freight vehicle " + id);
+        return vehicle;
+    }
 
     static class TollScoring implements SumScoringFunction.BasicScoring, SumScoringFunction.ArbitraryEventScoring {
 
@@ -493,9 +535,9 @@ public class ScoringFunctions implements CarrierScoringFunctionFactory{
 		SimpleDriversLegScoring driverLegScoring = new SimpleDriversLegScoring(carrier, network, uTurnPenaltyCost, costTracker);
 		VehicleEmploymentScoring vehicleEmployment = new VehicleEmploymentScoring(carrier, costTracker);
 		double serviceRate = carrier.getAttributes().getAttribute("payloadKg") == null
-				? 0.008 : carrier.getCarrierCapabilities().getCarrierVehicles().values()
+				? Overtime.DEFAULT_SERVICE_RATE : carrier.getCarrierCapabilities().getCarrierVehicles().values()
 						.iterator().next().getType().getCostInformation().getCostsPerSecond();
-		DriversActivityScoring actScoring = new DriversActivityScoring(costTracker, serviceRate);
+		DriversActivityScoring actScoring = new DriversActivityScoring(costTracker, serviceRate, carrier);
 		CostAttributeWriter costWriter = new CostAttributeWriter(carrier, costTracker);
 		sf.addScoringFunction(driverLegScoring);
 		sf.addScoringFunction(vehicleEmployment);

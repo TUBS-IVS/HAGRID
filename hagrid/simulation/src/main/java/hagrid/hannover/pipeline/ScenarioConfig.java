@@ -74,7 +74,23 @@ public final class ScenarioConfig {
   private final Experiment experiment;
 
   record Experiment(Path file, ScenarioFile.Network network,
-      hagrid.hannover.util.SimulationBatGenerator.SimulationSettings simulation) {}
+      hagrid.hannover.util.SimulationBatGenerator.SimulationSettings simulation,
+      hagrid.core.DeliveryRecovery recovery, hagrid.core.WhiteLabelStage.TransferWindow transfer,
+      hagrid.core.Overtime overtime) {}
+
+  public hagrid.core.WhiteLabelStage.TransferWindow transfer() {
+    return experiment == null || experiment.transfer() == null
+        ? hagrid.core.WhiteLabelStage.TransferWindow.DEFAULT : experiment.transfer();
+  }
+
+  public hagrid.core.Overtime overtime() {
+    return experiment == null || experiment.overtime() == null
+        ? hagrid.core.Overtime.STANDARD : experiment.overtime();
+  }
+
+  public hagrid.core.DeliveryRecovery recovery() {
+    return experiment == null ? null : experiment.recovery();
+  }
 
   Experiment experiment() {
     return experiment;

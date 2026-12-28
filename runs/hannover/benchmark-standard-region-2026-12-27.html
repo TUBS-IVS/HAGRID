@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tourdauer in der Region Hannover | HAGRID</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f5ee;color:#192f34;font:16px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1060px,96%);margin:clamp(16px,4vw,48px) auto;padding:0 12px}
+header,.tools,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between}
+header{border-top:5px solid #027567;padding-top:12px;font-size:.81rem;letter-spacing:.08em;text-transform:uppercase}
+h1{font-weight:690;font-size:clamp(1.7rem,4vw,2.7rem);line-height:1.15;letter-spacing:-.03em;margin:28px 0 8px}
+p{margin:6px 0 18px;max-width:85ch}select{font:inherit;color:inherit;padding:7px 10px;border:1px solid #92a6a4;background:white;border-radius:4px}label{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-weight:600}.panel{background:white;border:1px solid #d5deda;border-radius:8px;padding:clamp(10px,2.2vw,24px);margin-top:16px}
+.table{overflow-x:auto}table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:.95rem}th,td{text-align:right;border-bottom:1px solid #dbe1de;padding:.6em .7em}
+th:first-child{text-align:left}thead th{font-weight:500;color:#4e6264}tr:nth-child(2){background:#e8f4ef}
+.legend{justify-content:flex-start;gap:24px;padding-bottom:12px;font-weight:600}
+.mark{display:inline-block;width:11px;height:11px;background:var(--ink);border-radius:2px;margin-right:6px}
+.a{--ink:#687b8f}.b{--ink:#007566}.c{--ink:#b15024}
+.plot{display:grid;grid-template-columns:repeat(8,1fr);gap:10px;align-items:end}
+.col{text-align:center}.col:nth-child(n+3){background:#fcf7f1}.bars{height:184px;display:flex;align-items:end;justify-content:center;gap:4px;border-bottom:1px solid #aeb9b5;padding:20px 4px 0}
+.bar{position:relative;background:var(--ink);width:26%;max-width:30px;border-radius:2px 2px 0 0}
+.bar span{font-size:.77rem;line-height:1;position:absolute;bottom:calc(100% + 4px);left:50%;transform:translateX(-50%);color:var(--ink);font-weight:650}
+.bin{font-size:.86rem;padding:8px 0;white-space:nowrap}h2{font-size:1.15rem;margin:0 0 10px}small,footer{font-size:.88rem;color:#486063}footer{margin:16px 0}a{color:#02615b}
+@media(max-width:850px){.plot{grid-template-columns:repeat(4,1fr)}.bars{height:120px}.bin{font-size:.78rem}}@media(max-width:490px){.plot{grid-template-columns:repeat(2,1fr)}.bars{height:95px}.legend{gap:12px}main{padding:0 3px}}
+</style>
+<main>
+<header><strong>HAGRID · Region Hannover</strong><span>Simulationstag 13. Mai 2025</span></header>
+<h1>Wie lange sind die Zusteller unterwegs?</h1>
+<p>Die tatsächliche Tourzeit reicht von der Abfahrt bis zur Rückkehr. Ab sieben Stunden zählt jede weitere Minute als Mehrzeit.</p>
+<div class="tools">
+<label for="group">Auswahl
+<select id="group">
+<option value="all">Alle Zustelltouren</option>
+<optgroup label="Ursprüngliche Zustelladressen"><option>Stadt</option><option>Umland</option><option>Gemischt</option></optgroup>
+<optgroup label="Shopstopp"><option value="mitShop">Mit Shopstopp</option><option value="ohneShop">Ohne Shopstopp</option></optgroup>
+<optgroup label="Betreiber"><option value="wl">White Label</option><option value="dpd">DPD</option><option value="fedex">FedEx</option><option value="gls">GLS</option><option value="ups">UPS</option></optgroup>
+</select></label>
+<label for="metric">Balken
+<select id="metric"><option value="count">Anzahl Touren</option><option value="share">Anteil in Prozent</option></select></label>
+</div>
+<section class="panel table" aria-live="polite">
+<table><thead><tr><th>Planung</th><th>Touren</th><th>Über 7 h</th><th>Anteil</th><th>Über 8 h</th><th>Über 9 h</th><th>Mehrzeit</th></tr></thead><tbody id="metrics"></tbody></table>
+</section>
+<section class="panel">
+<h2 id="heading">Verteilung der Tourdauer</h2>
+<div class="legend"><span><i class="mark a"></i>Alt</span><span><i class="mark b"></i>Standard</span><span><i class="mark c"></i>Flex</span></div>
+<div class="plot" id="plot" aria-live="polite"></div>
+<small>Angaben in Stunden und Minuten. Die obere Grenze gehört zum jeweiligen Intervall. Hell hinterlegte Gruppen liegen über sieben Stunden.</small>
+</section>
+<footer>Die Gruppen können je nach Variante unterschiedlich zusammengesetzt sein. Der Zeitvergleich umfasst die letzte Simulationsiteration. Für eine Bewertung der Shopwirkung sind die Touren mit und ohne Shopstopp nur eingeschränkt vergleichbar. · <a href="benchmark-standard-region-2026-12-27-tours.csv">Einzeltouren als CSV</a> · <a href="benchmark-standard-region-2026-12-27.csv">Kosten und Laufzeiten als CSV</a></footer>
+</main>
+<script>
+const data = {"all": [[1477, 395, 184.21, 18, 0, 767, 315, 97, 156, 124, 16, 2, 0], [1477, 397, 186.38, 19, 0, 768, 312, 99, 156, 123, 16, 3, 0], [1421, 413, 427.08, 171, 74, 676, 332, 87, 68, 87, 58, 39, 74]], "dpd": [[150, 95, 46.24, 10, 0, 39, 16, 17, 47, 21, 10, 0, 0], [150, 97, 47.7, 10, 0, 39, 14, 19, 46, 22, 10, 0, 0], [138, 84, 100.12, 44, 15, 30, 24, 8, 14, 18, 16, 13, 15]], "fedex": [[101, 49, 26.58, 0, 0, 37, 15, 4, 22, 23, 0, 0, 0], [101, 49, 26.51, 1, 0, 37, 15, 5, 21, 22, 1, 0, 0], [88, 47, 64.82, 28, 13, 29, 12, 3, 5, 11, 8, 7, 13]], "gls": [[132, 79, 45.85, 4, 0, 43, 10, 5, 32, 38, 4, 0, 0], [132, 79, 44.79, 3, 0, 43, 10, 7, 32, 37, 3, 0, 0], [118, 71, 98.0, 39, 21, 35, 12, 6, 7, 19, 11, 7, 21]], "ups": [[175, 104, 53.18, 3, 0, 50, 21, 17, 42, 42, 2, 1, 0], [175, 104, 53.38, 3, 0, 50, 21, 17, 42, 42, 2, 1, 0], [161, 89, 120.43, 53, 25, 47, 25, 9, 8, 19, 16, 12, 25]], "wl": [[919, 68, 12.35, 1, 0, 598, 253, 54, 13, 0, 0, 1, 0], [919, 68, 14.0, 2, 0, 599, 252, 51, 15, 0, 0, 2, 0], [916, 122, 43.7, 7, 0, 535, 259, 61, 34, 20, 7, 0, 0]], "Stadt": [[619, 90, 48.24, 6, 0, 458, 71, 17, 26, 41, 6, 0, 0], [619, 92, 48.95, 5, 0, 458, 69, 20, 23, 44, 5, 0, 0], [614, 91, 59.07, 20, 0, 432, 91, 24, 17, 30, 15, 5, 0]], "Umland": [[802, 282, 123.92, 10, 0, 287, 233, 76, 122, 74, 8, 2, 0], [802, 282, 124.73, 12, 0, 288, 232, 75, 125, 70, 9, 3, 0], [750, 302, 350.83, 144, 73, 221, 227, 60, 45, 53, 41, 30, 73]], "Gemischt": [[56, 23, 12.05, 2, 0, 22, 11, 4, 8, 9, 2, 0, 0], [56, 23, 12.7, 2, 0, 22, 11, 4, 8, 9, 2, 0, 0], [57, 20, 17.18, 7, 1, 23, 14, 3, 6, 4, 2, 4, 1]], "mitShop": [[294, 31, 8.56, 0, 0, 200, 63, 12, 16, 3, 0, 0, 0], [311, 32, 7.43, 0, 0, 212, 67, 16, 16, 0, 0, 0, 0], [415, 91, 40.82, 8, 0, 219, 105, 37, 26, 20, 6, 2, 0]], "ohneShop": [[1183, 364, 175.64, 18, 0, 567, 252, 85, 140, 121, 16, 2, 0], [1166, 365, 178.95, 19, 0, 556, 245, 83, 140, 123, 16, 3, 0], [1006, 322, 386.26, 163, 74, 457, 227, 50, 42, 67, 52, 37, 74]]};
+const names = ["Alt", "Standard", "Flex"];
+const bins = ["Bis 6:00", "6:00–7:00", "7:00–7:15", "7:15–7:30", "7:30–8:00", "8:00–8:30", "8:30–9:00", "Über 9:00"];
+const el = id => document.getElementById(id);
+const fmt = (v, d = 0) => v.toLocaleString("de-DE", {maximumFractionDigits:d,minimumFractionDigits:d});
+function draw() {
+  const rows = data[el("group").value];
+  const share = el("metric").value === "share";
+  const values = rows.map(r => r.slice(5).map(n => share ? 100*n/r[0] : n));
+  const top = Math.max(1,...values.flat());
+  el("heading").textContent = share ? "Anteil der Touren in Prozent" : "Anzahl der Touren je Dauerklasse";
+  el("metrics").innerHTML = rows.map(([n,over,h,eight,nine],i) =>
+    '<tr><th scope="row">'+names[i]+'</th>'+[fmt(n),fmt(over),fmt(100*over/n,1)+' %',fmt(eight),fmt(nine),fmt(h,2)+' h'].map(x=>'<td>'+x+'</td>').join("")+'</tr>').join("");
+  el("plot").innerHTML = bins.map((bin,j) => '<div class="col"><div class="bars">'+values.map((v,i) =>
+    '<div class="bar '+ "abc"[i] +'" style="height:'+100*v[j]/top+'%" title="'+ names[i]+' · '+bin+'"><span>'+fmt(v[j],share?1:0)+'</span></div>').join("")+'</div><div class="bin">'+bin+'</div></div>').join("");
+}
+el("group").addEventListener("change",draw);
+el("metric").addEventListener("change",draw);
+draw();
+</script>
+</html>

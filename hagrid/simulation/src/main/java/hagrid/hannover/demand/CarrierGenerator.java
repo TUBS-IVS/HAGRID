@@ -888,6 +888,7 @@ public class CarrierGenerator implements Runnable {
                         final int minVehicleCap = hagridConfig.getMinVehicleCapacity(provider);
                         final Id<Link> linkId = NetworkUtils.getNearestLinkExactly(
                                         subNetwork, carrierDelivery.getCoordinate()).getId();
+                        if (hagridConfig.trackParcels()) carrierDelivery.setCustomerLinkId(linkId.toString());
                         for (int first = 0; first < amount; first += minVehicleCap) {
                                 int size = Math.min(amount - first, minVehicleCap);
                                 createdServices.add(addAndGetCarrierService(carrier, linkId, effectiveRate, size,
@@ -971,7 +972,7 @@ public class CarrierGenerator implements Runnable {
                         service.getAttributes().putAttribute("weights", weights.stream()
                                         .map(String::valueOf).collect(Collectors.joining(";")));
                         List<Delivery.Parcel> parcels = null;
-                        if (hagridConfig.comparisonSeed() != null || hagridConfig.cargoBike().enabled()) {
+                        if (hagridConfig.comparisonSeed() != null || hagridConfig.trackParcels()) {
                                 parcels = carrierDelivery.getParcels().subList(first, endIndex);
                                 boolean business = carrierDelivery.getParcelType() == ParcelType.B2B;
                                 service.getAttributes().putAttribute("b2b", business ? capacityDemand : 0);
@@ -979,7 +980,22 @@ public class CarrierGenerator implements Runnable {
                                 service.getAttributes().putAttribute("parcelIds", JSON.writeValueAsString(
                                                 parcels.stream().map(Delivery.Parcel::id).toList()));
                         }
-                        if (rate < 100.0) determineMissedParcels(service, rate, parcels);
+                        if (hagridConfig.recovery() != null) {
+                                if (carrierDelivery.getParcelType() == ParcelType.B2C
+                                                && carrierDelivery.getDeliveryMode() == Delivery.DeliveryMode.HOME) {
+                                        var address = carrierDelivery.getOriginalStopId() == null
+                                                        ? carrierDelivery.getId()
+                                                        : carrierDelivery.getOriginalStopId();
+                                        var batch = parcels;
+                                        var indices = java.util.stream.IntStream.range(0, capacityDemand)
+                                                .filter(i -> hagridConfig.recovery().absent(
+                                                        hagridConfig.comparisonSeed(), address, batch.get(i).provider()))
+                                                .mapToObj(Integer::toString).collect(Collectors.joining(";"));
+                                        if (!indices.isEmpty()) {
+                                                service.getAttributes().putAttribute("missedParcelIndices", indices);
+                                        }
+                                }
+                        } else if (rate < 100.0) determineMissedParcels(service, rate, parcels);
                         CarriersUtils.addSkill(service, "cargobike".equals(CarriersUtils.getCarrierMode(carrier))
                                         ? "cargoBike" : "conventional");
                         CarriersUtils.addService(carrier, service);
@@ -1064,6 +1080,8 @@ public class CarrierGenerator implements Runnable {
                 int start = hagridConfig.getDeliveryStartTime(provider);
                 int end = hagridConfig.getDeliveryEndTime(provider);
                 int maxRouteDuration = hagridConfig.getMaxRouteDuration();
+                var overtime = hagridConfig.overtime() == null ? null
+                                : hagridConfig.overtime().attach(carrier, provider);
 
                 List<String> vehicleSizes = hagridConfig.getVehicleSizesForProvider(provider);
                 List<Integer> dispatchHours = hagridConfig.getDispatchHours(provider);
@@ -1075,7 +1093,7 @@ public class CarrierGenerator implements Runnable {
                                         CarrierVehicle vehicle = carrierVehicleFactory.createCEPVehicle(
                                                         closestHub.getLink(),
                                                         closestHub.getId().toString(), startTime, maxRouteDuration,
-                                                        sizeAlias, readyAt);
+                                                        sizeAlias, readyAt, overtime);
                                         CarriersUtils.addCarrierVehicle(carrier, vehicle);
                                 }
                         }
@@ -1085,7 +1103,7 @@ public class CarrierGenerator implements Runnable {
                                         CarrierVehicle vehicle = carrierVehicleFactory.createCEPVehicle(
                                                         closestHub.getLink(),
                                                         closestHub.getId().toString(), startTime, maxRouteDuration,
-                                                        sizeAlias, readyAt);
+                                                        sizeAlias, readyAt, overtime);
                                         CarriersUtils.addCarrierVehicle(carrier, vehicle);
                                 }
                         }

@@ -1,6 +1,6 @@
 # runs/
 
-Kampagnenskripte fuer Simulationslaeufe.
+Die [Hannover-Konfiguration](hannover/logistics-concepts.json) enthält die Logistikvarianten. Die [Anleitung](hannover/logistics-concepts.md) beschreibt den Start und die Vorbereitung der Paketshops.
 
 ## Kurzer Ausgabe-Root
 

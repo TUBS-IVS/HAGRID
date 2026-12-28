@@ -22,7 +22,7 @@ public final class ParcelFlowBalance {
       String depot = text(carrier, "hubId");
       String provider = text(carrier, "provider");
       Group bike =
-          "cargobike".equals(CarriersUtils.getCarrierMode(carrier)) ? group(carrier) : null;
+          carrier.getAttributes().getAttribute("waveId") != null ? group(carrier) : null;
       for (var service : carrier.getServices().values()) {
         for (String id : parcels.read(service)) {
           var expected = parcels.assignment(id);

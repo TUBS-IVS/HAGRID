@@ -27,6 +27,121 @@ class ScenarioFileLoaderTest {
   }
 
   @Test
+  void transferReserveMustLeaveTimeForTheMorningRun() throws Exception {
+    var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+    var root = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(
+        ScenarioExample.read("runs/hannover/logistics-concepts.json"));
+    var transfer = root.withObject("/run/planning/transfer");
+    transfer.put("startAt", "05:30").put("returnReserveMinutes", 10);
+    var scenario = load(root.toString()).scenarios().getFirst();
+    var config = new hagrid.core.HagridConfig();
+    new ScenarioRunner(scenario).applyScenarioConfig(config, "basecase",
+        java.time.LocalDate.of(2025, 5, 13), null);
+    assertThat(config.supply().transfer().start()).isEqualTo(19800);
+    assertThat(config.supply().transfer().plannedReturn()).isEqualTo(27300);
+    transfer.put("returnReserveMinutes", 135);
+    assertThatThrownBy(() -> load(root.toString())).hasMessageContaining("transfer");
+    transfer.put("returnReserveMinutes", -1);
+    assertThatThrownBy(() -> load(root.toString())).hasMessageContaining("transfer");
+  }
+
+  @Test
+  void shippedStandardPricesActualOvertimeAndOnlyPlansLongerToursOnRequest() throws Exception {
+    var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+    var root = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(
+        ScenarioExample.read("runs/hannover/logistics-concepts.json"));
+    assertThat(load(root.toString()).scenarios()).allMatch(s -> !s.overtime().flexible());
+    root.withObject("/run").putArray("activeVariants").add("parcel_shop").add("parcel_shop_flex");
+    var scenarios = load(root.toString()).scenarios();
+    assertThat(scenarios.getFirst().overtime().flexible()).isFalse();
+    assertThat(scenarios.getLast().overtime().flexible()).isTrue();
+    var standard = scenarios.getFirst().overtime().rules().get("*").get("*");
+    assertThat(standard.regularHours()).isEqualTo(7);
+    assertThat(standard.shopBufferMinutes()).isEqualTo(30);
+    root.put("defaultOvertimeProfile", "flex");
+    assertThat(load(root.toString()).scenarios()).allMatch(s -> s.overtime().flexible());
+    root.put("defaultOvertimeProfile", "missing");
+    assertThatThrownBy(() -> load(root.toString())).hasMessageContaining("defaultOvertimeProfile");
+    var rules = scenarios.getLast().overtime().rules().get("*");
+    assertThat(rules.get("*").maxSeconds()).isEqualTo(32400);
+    assertThat(rules.get("ct_cep_160_l").hourlyRateEur()).isEqualTo(28.8);
+    assertThat(scenarios.getFirst().recovery()).isEqualTo(scenarios.getLast().recovery());
+  }
+
+  @Test
+  void overtimeProfileOnlyAppliesToSelectedVariantsAndRejectsBadReferences() throws Exception {
+    var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+    var root = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(ScenarioExample.read());
+    root.put("schemaVersion", 2);
+    root.withObject("/run").putArray("activeVariants").add("baseline").add("white_label");
+    root.putObject("cooperations").set("alliance", root.remove("whiteLabel"));
+    for (var entry : root.withObject("/variants")) {
+      var variant = (com.fasterxml.jackson.databind.node.ObjectNode) entry;
+      var groups = variant.putArray("activeCooperations");
+      if (variant.remove("whiteLabel").asBoolean()) groups.add("alliance");
+    }
+    var selected = root.withObject("/variants/white_label");
+    selected.put("overtimeProfile", "flex");
+    assertThatThrownBy(() -> load(root.toString())).hasMessageContaining("overtimeProfile");
+    var profile = root.putObject("overtimeProfiles").putObject("flex");
+    var rule = profile.putObject("defaultRule").put("regularHours", 7).put("secondTierHours", 8)
+        .put("maxHours", 9).put("firstPercent", 25).put("secondPercent", 50);
+    var provider = profile.putObject("byProvider").putObject("wl");
+    provider.putObject("*").put("hourlyRateEur", 28.8);
+    provider.putObject("bike").put("maxHours", 8.5).put("shopBufferMinutes", 12);
+    var scenarios = load(root.toString()).scenarios();
+    assertThat(scenarios.getFirst().overtime().flexible()).isFalse();
+    assertThat(scenarios.getLast().overtime().flexible()).isTrue();
+    var rules = scenarios.getLast().overtime().rules();
+    assertThat(rules.get("wl").get("bike").maxHours()).isEqualTo(8.5);
+    assertThat(rules.get("wl").get("bike").hourlyRateEur()).isEqualTo(28.8);
+    assertThat(rules.get("wl").get("bike").firstPercent()).isEqualTo(25);
+    assertThat(rules.get("*").get("*").regularHours()).isEqualTo(7);
+    assertThat(rules.get("wl").get("bike").shopBufferMinutes()).isEqualTo(12);
+    rule.put("shopBufferMinutes", -1);
+    assertThatThrownBy(() -> load(root.toString())).hasMessageContaining("shopBufferMinutes");
+    rule.put("shopBufferMinutes", 10);
+    rule.put("regularHours", 9);
+    assertThatThrownBy(() -> load(root.toString())).hasMessageContaining("overtime");
+  }
+
+  @Test
+  void namedCooperationPreservesFourLegacyVariantsAndRejectsAmbiguousRules() throws Exception {
+    var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+    var root = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(ScenarioExample.read());
+    var active = root.withObject("/run").putArray("activeVariants");
+    active.add("baseline").add("white_label").add("cargo_bike").add("combined");
+    var old = load(root.toString()).scenarios();
+    root.put("schemaVersion", 2);
+    root.putObject("cooperations").set("alliance", root.remove("whiteLabel"));
+    for (var entry : root.withObject("/variants")) {
+      var variant = (com.fasterxml.jackson.databind.node.ObjectNode) entry;
+      var groups = variant.putArray("activeCooperations");
+      if (variant.remove("whiteLabel").asBoolean()) groups.add("alliance");
+    }
+    var named = load(root.toString()).scenarios();
+    assertThat(named).hasSize(4);
+    for (int i = 0; i < old.size(); i++) {
+      var before = old.get(i);
+      var after = named.get(i);
+      assertThat(after.getConcepts()).isEqualTo(before.getConcepts());
+      var concept = after.getConcepts().getFirst();
+      assertThat(after.getWhiteLabel(concept)).usingRecursiveComparison()
+          .isEqualTo(before.getWhiteLabel(concept));
+      assertThat(after.cargoBike().rules()).isEqualTo(before.cargoBike().rules());
+      assertThat(after.recovery()).isNull();
+    }
+    var chosen = root.withObject("/variants/baseline").putArray("activeDestinationRules");
+    chosen.add("unknown");
+    assertThatThrownBy(() -> load(root.toString())).hasMessageContaining("activeDestinationRules");
+    chosen.add("other");
+    assertThatThrownBy(() -> load(root.toString())).hasMessageContaining("overlapping");
+    chosen.removeAll();
+    root.withObject("/variants/baseline").putArray("activeCooperations").add("missing");
+    assertThatThrownBy(() -> load(root.toString())).hasMessageContaining("activeCooperations");
+  }
+
+  @Test
   void bicycleContribIsExplicitAndCannotStackWithManualSpeeds() throws Exception {
     var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
     var root = mapper.readTree(ScenarioExample.read());
@@ -51,7 +166,7 @@ class ScenarioFileLoaderTest {
         .put("parcels", 40).put("payloadKg", 100).put("lengthM", 2.7).put("maxSpeedKmh", 25)
         .put("serviceSecondsPerStop", 120).put("serviceSecondsPerParcel", 0)
         .put("fixedEurPerDay", 15).put("eurPerHour", 20).put("eurPerKm", 0.04);
-    var delivery = (com.fasterxml.jackson.databind.node.ObjectNode) root.at("/chains/rad_mitte/stages/1");
+    var delivery = (com.fasterxml.jackson.databind.node.ObjectNode) root.at("/chains/bike_mitte/stages/1");
     delivery.put("bikeProfile", "city");
     var site = (com.fasterxml.jackson.databind.node.ObjectNode) root.at("/sites/mh_mitte");
     var profile = root.putObject("hubProfiles").putObject("small");
@@ -80,15 +195,15 @@ class ScenarioFileLoaderTest {
     var root = mapper.readTree(ScenarioExample.read());
     var hub = (com.fasterxml.jackson.databind.node.ObjectNode) root.at("/sites/mh_mitte");
     hub.put("reloadSeconds", 600);
-    var morning = (com.fasterxml.jackson.databind.node.ObjectNode) root.at("/chains/rad_mitte/stages/1");
+    var morning = (com.fasterxml.jackson.databind.node.ObjectNode) root.at("/chains/bike_mitte/stages/1");
     morning.put("returnBy", "11:00");
-    var later = root.at("/chains/rad_mitte").deepCopy();
+    var later = root.at("/chains/bike_mitte").deepCopy();
     var feeder = (com.fasterxml.jackson.databind.node.ObjectNode) later.at("/stages/0");
     feeder.put("departAt", "10:20").put("unloadBy", "10:50").put("returnBy", "11:15");
     var delivery = (com.fasterxml.jackson.databind.node.ObjectNode) later.at("/stages/1");
     delivery.put("releaseAt", "11:10").put("returnBy", "16:00");
     ((com.fasterxml.jackson.databind.node.ObjectNode) root.at("/chains")).set("noon", later);
-    ((com.fasterxml.jackson.databind.node.ArrayNode) root.at("/variants/kombiniert/activeChains"))
+    ((com.fasterxml.jackson.databind.node.ArrayNode) root.at("/variants/combined/activeChains"))
         .add("noon");
     assertThat(load(root.toString()).scenarios().getFirst().cargoBike().rules()).hasSize(2);
     delivery.put("releaseAt", "11:09");
@@ -100,12 +215,12 @@ class ScenarioFileLoaderTest {
     var configs =
         load(ScenarioExample.read()
                 .replace(
-                    "[\"kombiniert\"]",
-                    "[\"basis\", \"white_label\", \"lastenrad\", \"kombiniert\"]"))
+                    "[\"combined\"]",
+                    "[\"baseline\", \"white_label\", \"cargo_bike\", \"combined\"]"))
             .scenarios();
     assertThat(configs)
         .extracting(ScenarioConfig::getTag)
-        .containsExactly("basis", "white_label", "lastenrad", "kombiniert");
+        .containsExactly("baseline", "white_label", "cargo_bike", "combined");
     assertThat(configs.get(0).cargoBike().enabled()).isFalse();
     assertThat(configs.get(1).cargoBike().enabled()).isFalse();
     assertThat(configs.get(0).getWhiteLabel("basecase").costPerParcel()).isZero();
@@ -139,8 +254,20 @@ class ScenarioFileLoaderTest {
   }
 
   @Test
+  void legacyAreaNamesStillSelectTheSameMunicipalities() throws IOException {
+    var example = ScenarioExample.read();
+    for (var entry : java.util.Map.of(
+        "hannover_region", "region_hannover", "hannover_city", "stadt_hannover").entrySet()) {
+      var current = example.replace("hannover_region", entry.getKey());
+      var previous = current.replace(entry.getKey(), entry.getValue());
+      assertThat(load(previous).scenarios().getFirst().getFilterRegions())
+          .isEqualTo(load(current).scenarios().getFirst().getFilterRegions());
+    }
+  }
+
+  @Test
   void cityKeepsOnlyHannoverAndRejectsOutOfAreaChains() throws IOException {
-    var city = ScenarioExample.read().replace("region_hannover", "stadt_hannover");
+    var city = ScenarioExample.read().replace("hannover_region", "hannover_city");
     assertThat(load(city).scenarios().getFirst().getFilterRegions()).isEqualTo("HANNOVER");
     assertThatThrownBy(() -> load(city.replace("\"Hannover\"", "\"Garbsen\"")))
         .isInstanceOf(IllegalArgumentException.class)
@@ -162,8 +289,8 @@ class ScenarioFileLoaderTest {
             json.replace("\"maxCustomerSnapM\": 50", "\"maxCustomerSnapM\": -1"),
             json.replace("08:30", "8:30"),
             json.replace("EPSG:25832", "EPSG:4326"),
-            json.replace("\"kombiniert\"]", "\"kombiniert\",\"kombiniert\"]"),
-            json.replace("\"id\": \"zustellung\"", "\"id\": \"zubringer\""),
+            json.replace("\"combined\"]", "\"combined\",\"combined\"]"),
+            json.replace("\"id\": \"delivery\"", "\"id\": \"feeder\""),
             json.replace("\"wl\":", "\"ups\":"),
             json.replace("\"type\": \"feeder\"", "\"type\": \"tram\""),
             json.replace("maxTourM", "maxToursM"))) {
@@ -171,7 +298,7 @@ class ScenarioFileLoaderTest {
     }
     assertThatThrownBy(
             () -> load(json.replace("\"toSite\": \"mh_mitte\"", "\"toSite\": \"missing\"")))
-        .hasMessageContaining("chains.rad_mitte.stages[0].toSite")
+        .hasMessageContaining("chains.bike_mitte.stages[0].toSite")
         .hasMessageContaining("missing");
   }
 
@@ -212,7 +339,7 @@ class ScenarioFileLoaderTest {
   @Test
   void unknownVariantNeverStartsSweep() throws Exception {
     Path file = temp.resolve("my scenario.json");
-    Files.writeString(file, ScenarioExample.read().replace("[\"kombiniert\"]", "[\"unknown\"]"));
+    Files.writeString(file, ScenarioExample.read().replace("[\"combined\"]", "[\"unknown\"]"));
     assertThatThrownBy(
             () -> HAGRID2MATSimPipelineRunner.main(new String[] {"--scenario", file.toString()}))
         .hasMessageContaining("unknown");
@@ -231,7 +358,7 @@ class ScenarioFileLoaderTest {
     Files.writeString(
         file,
         ScenarioExample.read()
-            .replace("[\"kombiniert\"]", "[\"basis\"]")
+            .replace("[\"combined\"]", "[\"baseline\"]")
             .replace("\"feeder\"", "\"tram\""));
     assertThatThrownBy(
             () ->
@@ -275,12 +402,12 @@ class ScenarioFileLoaderTest {
               .replace("\"", "");
       assertThat(spec)
           .contains(
-              "concept=white_label,date=2025-05-13,tag=kombiniert",
+              "concept=white_label,date=2025-05-13,tag=combined",
               "maxIter=2,jspritIter=1",
               "zoneCaching=true",
               "seed=42");
       assertThat(SimulationRunnerUtils.parseScenario(spec).getRunId())
-          .isEqualTo("WHITE_LABEL_13052025_kombiniert");
+          .isEqualTo("WHITE_LABEL_13052025_combined");
     } finally {
       if (bike == null) System.clearProperty("hagrid.network.cargobike");
       else System.setProperty("hagrid.network.cargobike", bike);
@@ -299,8 +426,22 @@ class ScenarioFileLoaderTest {
     Path folder = temp.resolve("run");
     ScenarioRunner.reserveOutput(folder, first);
     ScenarioRunner.reserveOutput(folder, first);
+    Path manifest = folder.resolve("scenario.json");
+    var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+    var tree = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(manifest.toFile());
+    tree.set("schemaVersion", tree.remove("schemaVersion"));
+    String reordered = mapper.writeValueAsString(tree);
+    Files.writeString(manifest, reordered);
+    ScenarioRunner.reserveOutput(folder, first);
+    assertThat(Files.readString(manifest)).isEqualTo(reordered);
     assertThatThrownBy(() -> ScenarioRunner.reserveOutput(folder, changed))
         .hasMessageContaining("run");
+    Files.writeString(manifest, reordered + "{}");
+    assertThatThrownBy(() -> ScenarioRunner.reserveOutput(folder, first))
+        .isInstanceOf(java.io.UncheckedIOException.class);
+    Files.writeString(manifest, "{\"schemaVersion\":0," + reordered.substring(1));
+    assertThatThrownBy(() -> ScenarioRunner.reserveOutput(folder, first))
+        .isInstanceOf(java.io.UncheckedIOException.class);
   }
 
   @Test
@@ -333,14 +474,14 @@ class ScenarioFileLoaderTest {
     Files.writeString(
         file,
         ScenarioExample.read()
-            .replace("[\"kombiniert\"]", "[\"basis\"]")
+            .replace("[\"combined\"]", "[\"baseline\"]")
             .replace("\"reductionEnabled\": true", "\"reductionEnabled\": false"));
     String saved = System.setProperty("hagrid.pipeline.root", temp.toString());
     try {
       HAGRID2MATSimPipelineRunner.main(
           new String[] {"--scenario", file.toString(), "--validate-only"});
       assertThat(temp.resolve("run_hagrid_sim.bat")).doesNotExist();
-      assertThat(temp.resolve("hagrid-output/BASECASE_13052025_basis")).doesNotExist();
+      assertThat(temp.resolve("hagrid-output/BASECASE_13052025_baseline")).doesNotExist();
       Path hubs = Files.createDirectories(input.resolve("hubs")).resolve("KEP-hubs_v3.csv");
       Files.writeString(
           hubs,

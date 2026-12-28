@@ -9,6 +9,29 @@ public enum WhiteLabelStage {
     TRANSFER(0, 6 * 3600, 7 * 3600 + 45 * 60),
     DELIVERY(0, TRANSFER.end, 24 * 3600);
 
+    /** The planning reserve is consumed by traffic. The actual return deadline stays at 07:45. */
+    public record TransferWindow(String startAt,
+            @com.fasterxml.jackson.annotation.JsonProperty(required = true) int returnReserveMinutes) {
+        public static final TransferWindow DEFAULT = new TransferWindow("06:00", 0);
+
+        public TransferWindow {
+            if (startAt == null || !startAt.matches("[01][0-9]:[0-5][0-9]")
+                    || returnReserveMinutes < 0
+                    || java.time.LocalTime.parse(startAt).toSecondOfDay()
+                            + 60L * returnReserveMinutes >= TRANSFER.end()) {
+                throw new IllegalArgumentException("Invalid run.planning.transfer window");
+            }
+        }
+
+        public int start() {
+            return java.time.LocalTime.parse(startAt).toSecondOfDay();
+        }
+
+        public int plannedReturn() {
+            return TRANSFER.end() - returnReserveMinutes * 60;
+        }
+    }
+
     public static final String SUPPLY_SUBPOPULATION = "white_label_supply";
 
     private final int dayOffset;
@@ -27,6 +50,14 @@ public enum WhiteLabelStage {
 
     public int end() {
         return end;
+    }
+
+    public int planningStart(TransferWindow transfer) {
+        return this == TRANSFER ? transfer.start() : start;
+    }
+
+    public int planningEnd(TransferWindow transfer) {
+        return this == TRANSFER ? transfer.plannedReturn() : end;
     }
 
     public void mark(Carrier carrier) {

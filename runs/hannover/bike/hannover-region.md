@@ -106,7 +106,7 @@ die 362.864 MATSim-Links. Die Summe von 35.933,663 km zählt jede Fahrtrichtung
 und lässt Kopien aus. Die Längenangabe beschreibt keine Radweglänge im baulichen Sinn.
 
 Für jeden Knoten sind Hin- und Rückweg zum Knoten `cb_25529748` am Almstadtweg
-nachgewiesen. Das [Prüfprotokoll](region-hannover.audit.json) enthält je Gemeinde
+nachgewiesen. Das [Prüfprotokoll](hannover-region.audit.json) enthält je Gemeinde
 eine Beispielroute zum nächstgelegenen Netzknoten am inneren Repräsentativpunkt
 der Gemeindefläche. Diese Stichproben belegen keine Erreichbarkeit jeder Adresse
 oder eine realistische Tourreichweite.

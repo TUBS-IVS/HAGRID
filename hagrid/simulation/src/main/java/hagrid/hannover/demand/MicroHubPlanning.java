@@ -50,10 +50,21 @@ public final class MicroHubPlanning {
   }
 
   public void prepare(boolean merge, boolean route) {
-    if (!config.cargoBike().enabled()) return;
+    if (!config.trackParcels()) return;
+    if (!config.cargoBike().enabled()) {
+      Map<String, ArrayList<Delivery>> deliveries =
+          HAGRIDUtils.getScenarioElementAs("deliveries", scenario);
+      var original = new LinkedHashMap<String, List<Delivery>>();
+      deliveries.forEach((key, stops) -> original.put(key, List.copyOf(stops)));
+      plan = new AllocationPlan(original, Map.of());
+      scenario.addScenarioElement("microHubAllocation", plan);
+      routed = route;
+      return;
+    }
     var networks = ModeNetworks.from(scenario);
     var road = networks.forMode(TransportMode.car);
-    var bike = networks.forMode(ModeNetworks.CARGO_BIKE);
+    var bike = config.cargoBike().needsBikeNetwork()
+        ? networks.forMode(ModeNetworks.CARGO_BIKE) : null;
     Map<Id<Hub>, Hub> sources = HAGRIDUtils.getScenarioElementAs("hubList", scenario);
     Map<Group, MicroHubRule> rules = new LinkedHashMap<>();
     for (var rule : config.cargoBike().rules()) {
@@ -66,7 +77,9 @@ public final class MicroHubPlanning {
             "Invalid road source " + rule.sourceId() + " for " + rule.operator());
       }
       roadLinks.computeIfAbsent(hub.id(), id -> resolve(road, hub, hub.car()));
-      bikeLinks.computeIfAbsent(hub.id(), id -> resolve(bike, hub, hub.cargobike()));
+      if (rule.usesBike()) {
+        bikeLinks.computeIfAbsent(hub.id(), id -> resolve(bike, hub, hub.cargobike()));
+      }
       var group = new Group(rule.operator(), rule.sourceId(), hub.id(), rule.chainId());
       if (rules.putIfAbsent(group, rule) != null) {
         throw new IllegalArgumentException("Duplicate bike wave " + group);
@@ -76,16 +89,18 @@ public final class MicroHubPlanning {
     CarrierVehicleTypes types = HAGRIDUtils.getScenarioElementAs("carrierVehicleTypes", scenario);
     Map<String, VehicleType> fleetTypes = new HashMap<>();
     for (var rule : rules.values()) {
-      fleetTypes.computeIfAbsent(rule.chainId(), ignored -> bikeType(types, rule));
+      fleetTypes.computeIfAbsent(rule.chainId(), ignored -> rule.usesBike() || rule.bikeProfile() != null
+          ? deliveryType(types, rule)
+          : MicroHubFeederGenerator.roadType(types, rule.deliveryVehicleSize(), false));
     }
     Map<String, ArrayList<Delivery>> original =
         HAGRIDUtils.getScenarioElementAs("deliveries", scenario);
     plan =
-        MicroHubAllocator.allocate(
+        MicroHubAllocator.allocateByMode(
             original,
             config.cargoBike(),
-            bike,
-            bikeLinks,
+            networks::forMode,
+            mode -> TransportMode.car.equals(mode) ? roadLinks : bikeLinks,
             rule -> fleet(types, fleetTypes.get(rule.chainId()), rule),
             config.getDeliveryTimeWindowStart(),
             config.getDeliveryTimeWindowEnd(),
@@ -97,20 +112,34 @@ public final class MicroHubPlanning {
         .forEach(
             (group, stops) -> {
               var carrier = createWave(rules.get(group), fleetTypes.get(group.chainId()),
-                  bikeLinks.get(group.hubId()));
+                  (rules.get(group).usesBike() ? bikeLinks : roadLinks).get(group.hubId()));
+              if (config.overtime() != null) {
+                config.overtime().attach(carrier, rules.get(group).operator());
+              }
               services.addBikeStops(carrier, stops, rates);
               bikes.addCarrier(carrier);
               groups.put(carrier.getId(), group);
             });
     var beforeMerge = serviceInputs(bikes);
-    if (merge) CarrierServiceMerger.mergeOnNetwork(bikes, bike.network(), config, true);
+    var wavesByMode = new LinkedHashMap<String, Carriers>();
+    for (var wave : bikes.getCarriers().values()) {
+      wavesByMode.computeIfAbsent(ModeNetworks.modeOf(wave), ignored -> new Carriers())
+          .addCarrier(wave);
+    }
+    if (merge) {
+      wavesByMode.forEach((mode, waves) -> CarrierServiceMerger.mergeOnNetwork(
+          waves, networks.forMode(mode).network(), config, true));
+    }
     if (route && !groups.isEmpty()) {
       var router = new Router(ThreadingType.FIXED_THREAD_POOL, null, config, types);
-      for (var id : router.planBikeWaves(bikes, bike)) {
-        plan = plan.demote(groups.get(id));
-        bikes.getCarriers().remove(id);
-        beforeMerge.getCarriers().remove(id);
+      for (var batch : wavesByMode.entrySet()) {
+        for (var id : router.planBikeWaves(batch.getValue(), networks.forMode(batch.getKey()))) {
+          plan = plan.demote(groups.get(id));
+          bikes.getCarriers().remove(id);
+          beforeMerge.getCarriers().remove(id);
+        }
       }
+      if (wavesByMode.containsKey(TransportMode.car)) road.fleetWillChange();
       scenario.addScenarioElement("bikeRoutingMetrics", List.copyOf(router.getMetrics()));
     }
     scenario.addScenarioElement(
@@ -156,8 +185,10 @@ public final class MicroHubPlanning {
     Carriers delivery = HAGRIDUtils.getScenarioElementAs("carriers", scenario);
     Carriers supply = HAGRIDUtils.getScenarioElementAs("supply", scenario);
     var snapshots = (BikeInputs) scenario.getScenarioElement("bikeInputs");
-    snapshots.before().getCarriers().clear();
-    snapshots.after().getCarriers().clear();
+    if (snapshots != null) {
+      snapshots.before().getCarriers().clear();
+      snapshots.after().getCarriers().clear();
+    }
     bikes.getCarriers().values().forEach(delivery::addCarrier);
     ParcelFlowBalance.verify(delivery, supply, plan);
     MicroHubReport.write(config, ModeNetworks.from(scenario), plan, roadLinks, bikeLinks, routed);
@@ -178,7 +209,7 @@ public final class MicroHubPlanning {
     return resolve(context.serviceLinks(), context.mode(), hub, access);
   }
 
-  static Id<Link> resolve(
+  public static Id<Link> resolve(
       Map<Id<Link>, ? extends Link> links, String mode, MicroHub hub, MicroHub.Access access) {
     if (access.linkId() != null) {
       var id = Id.createLinkId(access.linkId());
@@ -201,17 +232,20 @@ public final class MicroHubPlanning {
     throw new IllegalArgumentException("No " + mode + " access for " + hub.id() + ": " + access);
   }
 
-  private static VehicleType bikeType(CarrierVehicleTypes types, MicroHubRule rule) {
+  private static VehicleType deliveryType(CarrierVehicleTypes types, MicroHubRule rule) {
     var profile = rule.bikeProfile();
     if (profile == null) return new CarrierVehicleFactory(types).getVehicleType("bike");
-    var id = Id.create("ct_cep_bike_" + rule.chainId(), VehicleType.class);
+    var id = Id.create("ct_cep_" + rule.deliveryVehicleSize() + "_" + rule.chainId(), VehicleType.class);
     var type = VehicleUtils.createVehicleType(id);
-    type.setNetworkMode(ModeNetworks.CARGO_BIKE);
+    type.setNetworkMode(rule.deliveryMode());
+    if ("electricVan".equals(rule.deliveryVehicleSize())) {
+      type.getEngineInformation().getAttributes().putAttribute("fuelType", "electricity");
+    }
     type.setLength(profile.lengthM());
     type.setMaximumVelocity(profile.maxSpeedKmh() / 3.6);
     type.getCapacity().setOther(profile.parcels());
     type.getAttributes().putAttribute("payloadKg", profile.payloadKg());
-    CarriersUtils.setSkills(type, java.util.Set.of("cargoBike"));
+    CarriersUtils.setSkills(type, java.util.Set.of(rule.usesBike() ? "cargoBike" : "conventional"));
     var costs = type.getCostInformation();
     double rate = profile.eurPerHour() / 3600;
     costs.setFixedCost(profile.fixedEurPerDay())
@@ -227,9 +261,9 @@ public final class MicroHubPlanning {
 
   private static Carrier createWave(MicroHubRule rule, VehicleType type, Id<Link> home) {
     var hub = rule.hub();
-    String key = "cargobike_" + rule.operator() + "_" + rule.chainId() + "_" + hub.id();
+    String key = (rule.usesBike() ? "cargobike_" : "hubvan_") + rule.operator() + "_" + rule.chainId() + "_" + hub.id();
     var carrier = CarriersUtils.createCarrier(Id.create(key, Carrier.class));
-    CarriersUtils.setCarrierMode(carrier, ModeNetworks.CARGO_BIKE);
+    CarriersUtils.setCarrierMode(carrier, rule.deliveryMode());
     carrier.getCarrierCapabilities().setFleetSize(FleetSize.FINITE);
     for (int i = 1; i <= rule.bikeCount(); i++) {
       var vehicle =

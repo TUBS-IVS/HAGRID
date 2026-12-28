@@ -117,7 +117,7 @@ public class NetworkProcessor implements Runnable {
                     scenario,
                     carFilteredNetwork,
                     parcelServiceNetwork,
-                    hagridConfig.cargoBike().enabled() ? RegionalBikeNetwork.prepare(hagridConfig) : null,
+                    hagridConfig.cargoBike().needsBikeNetwork() ? RegionalBikeNetwork.prepare(hagridConfig) : null,
                     CarrierRouter::createNetworkCosts);
 
         } catch (Exception e) {

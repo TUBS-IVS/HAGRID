@@ -80,7 +80,7 @@ public class SupplyCarrierGenerator implements Runnable {
             carrierVehicleFactory = new CarrierVehicleFactory(vehicleTypes);
 
             // Create supply carriers based on existing carriers
-            AllocationPlan plan = hagridConfig.cargoBike().enabled()
+            AllocationPlan plan = hagridConfig.trackParcels()
                     ? HAGRIDUtils.getScenarioElementAs("microHubAllocation", scenario) : null;
             parcels = plan == null ? null : new SupplyParcels(plan);
             loads.clear();
@@ -434,7 +434,8 @@ public class SupplyCarrierGenerator implements Runnable {
             var stage = isTransfer(carrier) ? WhiteLabelStage.TRANSFER : WhiteLabelStage.INBOUND;
             stage.mark(carrier);
             CarriersUtils.addCarrierVehicle(carrier,
-                    carrierVehicleFactory.createSupplyVehicle(carrier.getId().toString(), linkId, stage));
+                    carrierVehicleFactory.createSupplyVehicle(carrier.getId().toString(), linkId, stage,
+                            hagridConfig.supply().transfer()));
             return;
         }
         CarrierVehicle carrierVehicleEarly = carrierVehicleFactory.createSupplyVehicle(carrier.getId().toString(),
@@ -462,11 +463,12 @@ public class SupplyCarrierGenerator implements Runnable {
             throw new IllegalStateException("Missing delivery link " + link + " for hub " + hubId);
         }
         var stage = WhiteLabelStage.of(carrier);
-        if (stage != null && durationPerStop > stage.end() - stage.start()) {
+        var transfer = hagridConfig.supply().transfer();
+        if (stage != null && durationPerStop > stage.planningEnd(transfer) - stage.planningStart(transfer)) {
             throw new IllegalArgumentException("Unloading time exceeds the " + stage + " window");
         }
         TimeWindow window = stage == null ? TimeWindow.newInstance(0, 24 * 3600)
-                : TimeWindow.newInstance(stage.start(), stage.end() - durationPerStop);
+                : TimeWindow.newInstance(stage.planningStart(transfer), stage.planningEnd(transfer) - durationPerStop);
         for (int i = 0; demand > 0; i++) {
             int amount = Math.min(demand, supplyVehCap);
             var serviceId = Id.create(hubId.replace("/", "_") + "_" + i, CarrierService.class);

@@ -14,7 +14,10 @@ import com.graphhopper.jsprit.core.problem.solution.route.activity.ServiceActivi
 import com.graphhopper.jsprit.core.problem.solution.route.activity.TimeWindow;
 import com.graphhopper.jsprit.core.problem.vehicle.Vehicle;
 import com.graphhopper.jsprit.core.problem.vehicle.VehicleImpl;
+import com.graphhopper.jsprit.core.problem.vehicle.VehicleTypeImpl;
 import com.graphhopper.jsprit.core.util.CrowFlyCosts;
+import hagrid.core.Overtime;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -55,6 +58,60 @@ class InsertionTimingTest {
     var constraint = new TimeWindowConstraintWithDriverTime(states(costs), costs, 25200);
     assertEquals(FULFILLED, constraint.fulfilled(context, route.getStart(), stop, route.getEnd(), 0));
     assertEquals(1, calls.get());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"short,long,3600,true", "long,short,3600,false", "long,short,1800,true"})
+  void vehicleSwitchUsesCandidateShiftAndTravelTimes(
+      String from, String to, int candidateTravel, boolean feasible) {
+    var original = vehicle(from);
+    var candidate = vehicle(to);
+    var duration = new TourDuration(25200, new Overtime.Schedule(Map.of(
+        "short", new Overtime.Rule(5, 6, 7, 25, 50),
+        "long", new Overtime.Rule(6, 7, 8, 25, 50))));
+    var costs = new CrowFlyCosts(null) {
+      @Override
+      public double getTransportTime(Location a, Location b, double time, Driver d, Vehicle v) {
+        return a == b ? 0 : v == candidate ? candidateTravel : 3600;
+      }
+
+      @Override
+      public double getBackwardTransportTime(Location a, Location b, double time, Driver d, Vehicle v) {
+        return getTransportTime(a, b, time, d, v);
+      }
+    };
+    var first = Service.Builder.newInstance("first").setLocation(STOP).setServiceTime(14400).build();
+    var last = Service.Builder.newInstance("last").setLocation(STOP).setServiceTime(3600).build();
+    var extra = Service.Builder.newInstance("extra").setLocation(STOP).setServiceTime(3600).build();
+    var problem = VehicleRoutingProblem.Builder.newInstance().addVehicle(original)
+        .addVehicle(candidate).addJob(first).addJob(last).addJob(extra).setRoutingCost(costs).build();
+    var existing = VehicleRoute.Builder.newInstance(original)
+        .setJobActivityFactory(problem.getJobActivityFactory()).addService(first).addService(last).build();
+    existing.getEnd().setArrTime(25200);
+    var states = new StateManager(problem);
+    HAGRIDRouterUtils.createConstraints(problem, states, duration);
+    states.reCalculateStates(existing);
+    var insertion = new JobInsertionContext(existing, extra, candidate, existing.getDriver(), 0);
+    var previous = existing.getActivities().getFirst();
+    var next = existing.getActivities().getLast();
+    var added = ServiceActivity.newInstance(extra);
+    added.setTheoreticalLatestOperationStartTime(extra.getTimeWindow().getEnd());
+    double departure = candidateTravel + 14400;
+    var windows = new TimeWindowConstraintWithDriverTime(states, costs, duration);
+    var max = new MaxRouteDurationConstraint(duration, states, costs);
+    assertEquals(feasible, windows.fulfilled(insertion, previous, added, next, departure) == FULFILLED);
+    assertEquals(feasible, max.fulfilled(insertion, previous, added, next, departure) == FULFILLED);
+    if (feasible) {
+      // The short shift at seven hours and the long shift at eight both cost EUR 15 extra.
+      double expectedChange = from.equals("short") ? 0 : 10;
+      assertEquals(expectedChange, max.marginalCost(insertion, previous, added, next, departure), 1e-8);
+    }
+  }
+
+  private static Vehicle vehicle(String type) {
+    return VehicleImpl.Builder.newInstance(type).setStartLocation(DEPOT)
+        .setType(VehicleTypeImpl.Builder.newInstance(type).setCostPerTransportTime(20.0 / 3600).build())
+        .setLatestArrival(40000).build();
   }
 
   @ParameterizedTest
